@@ -595,3 +595,86 @@ func TestCompactionPromptsTakeAnOverrideAsWritten(t *testing.T) {
 		t.Errorf("toolsLine with an empty override = %q", got)
 	}
 }
+
+type toolRoundLLM struct {
+	*compactingLLM
+	toolRound *provider.CompletionResponse
+}
+
+func (l *toolRoundLLM) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureTools }
+
+func (l *toolRoundLLM) Complete(ctx context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
+	l.mu.Lock()
+	if resp := l.toolRound; resp != nil && !req.Compaction {
+		l.toolRound = nil
+		l.requests = append(l.requests, req)
+		l.mu.Unlock()
+		return resp, nil
+	}
+	l.mu.Unlock()
+	return l.compactingLLM.Complete(ctx, req)
+}
+
+type sizedResultExecutor struct{ content string }
+
+func (e *sizedResultExecutor) Execute(_ context.Context, call ToolCall) ToolResult {
+	return ToolResult{CallID: call.ID, Content: e.content}
+}
+
+func TestCompaction_ToolResultCrossingTheTriggerCompactsBeforeTheNextRound(t *testing.T) {
+	llm := &toolRoundLLM{compactingLLM: &compactingLLM{summary: "The user keeps a warehouse."}}
+	exec := &sizedResultExecutor{}
+	registry := NewToolRegistry()
+	if err := registry.Register(PluginCapability{Name: "inv", Actions: []Action{
+		native(Action{Name: "list", Description: "List items", ReadOnly: true}),
+	}}, exec); err != nil {
+		t.Fatal(err)
+	}
+	sessions := state.NewSessionStore("")
+	sessions.Create(state.SessionParams{ID: "probe"})
+	sessions.Create(state.SessionParams{ID: "s1"})
+	sink := &recordingEventSink{}
+	orch := NewWithRules(llm, noToolCalls(), registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{EventSink: sink})
+	if _, err := orch.Run(context.Background(), "probe", compactTurn); err != nil {
+		t.Fatal(err)
+	}
+	raw := estimateRequestTokens(llm.requests[0])
+	llm.requests, sink.events = nil, nil
+
+	llm.chain = []provider.ModelInfo{windowModel(compactModelA, raw*3/2)}
+	exec.content = strings.Repeat("row ", 4*raw)
+	llm.toolRound = &provider.CompletionResponse{ModelRef: compactModelA,
+		ToolCalls: []provider.ToolCall{{ID: "c1", Name: "inv__list", Arguments: map[string]string{}}}}
+
+	res, err := orch.Run(context.Background(), "s1", compactTurn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Response != "Answer." {
+		t.Errorf("response = %q, want the second round's answer", res.Response)
+	}
+	var order []bool
+	for _, r := range llm.requests {
+		order = append(order, r.Compaction)
+	}
+	if !reflect.DeepEqual(order, []bool{false, true, false}) {
+		t.Fatalf("request order (true = summary call) = %v, want the tool round, the summary, then the next round", order)
+	}
+	if first := estimateRequestTokens(llm.requests[0]); first >= raw*3/2*95/100 {
+		t.Fatalf("the first round's estimate %d must stay below the trigger", first)
+	}
+	next := llm.chats()[1]
+	var turn bool
+	for _, m := range next.Messages {
+		if m.Content == exec.content {
+			t.Error("the round after the compaction must not carry the tool result the summary replaced")
+		}
+		turn = turn || (m.Role == provider.RoleUser && m.Content == compactTurn)
+	}
+	if !turn {
+		t.Error("the round after the compaction must keep the turn's user message")
+	}
+	if started := eventPayloads[events.CompactionStartedPayload](t, sink.snapshot(), events.TypeCompactionStarted); len(started) != 1 {
+		t.Errorf("want one compaction_started, got %d", len(started))
+	}
+}

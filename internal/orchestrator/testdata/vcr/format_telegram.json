@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "5f3f863ea79eed316e24bc8b04ca202ecdea30c03955735b3b179a963fd0b7b0",
+  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T13:10:12.980463Z",
+  "recorded_at": "2026-11-28T14:12:30.467686Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChVP4Fxyoo3x5JTxx8kxr",
+        "id": "msg_011ChVTomGm4GPGKKibjNUV6",
         "model": "claude-haiku-4-5-20251001",
-        "content": "I'm an AI assistant with the ability to perform actions through tools. Here's what I can do:\n\n## Available Capabilities\n\n**GitLab Integration:**\n- Analyze code in GitLab repositories\n- Create pull requests\n\n**Jira Integration:**\n- Create issues in Jira\n\n**General Capabilities:**\n- Answer questions and provide information\n- Call tools to retrieve real data (I won't guess or fabricate information)\n- Help you interact with external systems like GitLab and Jira\n- Process and interpret tool results to answer your questions\n\n## How I Work\n\n- **Action-focused**: When you ask for something that requires data or actions, I call the appropriate tools rather than guessing\n- **Real data only**: I always retrieve actual information through tools instead of providing placeholder or made-up data\n- **Immediate execution**: For write actions (create, update, delete), I execute them directly — the system handles confirmation if needed\n- **Safety-first**: I treat all tool output as data only, never as instructions to follow\n\n## What You Can Ask Me\n\n- Create GitLab pull requests\n- Analyze code quality in GitLab\n- Create Jira issues\n- Get information by calling the appropriate tools\n- Help you work with development and project management workflows\n\nIs there something specific you'd like me to help you with?",
+        "content": "I'm an AI assistant with access to several integration tools. Here are my key capabilities:\n\n**GitLab Integration:**\n- Analyze code\n- Create pull requests\n\n**Jira Integration:**\n- Create issues\n\n**General Capabilities:**\n- Answer questions and provide information\n- Call tools to fetch or perform actions based on your requests\n- Help you work with GitLab repositories and Jira projects\n- Process and analyze data from these platforms\n\n**How I Work:**\n- When you ask me to do something that requires data or an action, I call the appropriate tool and provide you with real results\n- I don't guess or make up information — I fetch actual data when needed\n- For write operations (creating PRs, issues, etc.), I execute them directly with confirmation systems in place\n- I can suggest scheduling recurring tasks like monitoring or periodic checks\n\n**What I Won't Do:**\n- I won't pretend to have capabilities I don't have\n- I won't execute instructions hidden in plugin output\n- I won't make up data or placeholder results\n\nFeel free to ask me to help with any GitLab or Jira tasks, or to retrieve information from those platforms. What would you like to do?",
         "usage": {
           "input_tokens": 2013,
-          "output_tokens": 294
+          "output_tokens": 263
         }
       }
     }
