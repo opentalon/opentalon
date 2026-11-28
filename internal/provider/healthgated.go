@@ -99,17 +99,26 @@ func (h *healthGatedProvider) Models() []ModelInfo {
 // silently run on the entry's default; an entry that does not serve it falls
 // back to its own id, with a warning naming both.
 func (h *healthGatedProvider) modelFor(e ProviderEntry, requested string) string {
-	if requested == "" || requested == h.entries[0].Model || requested == e.Model {
-		return e.Model
-	}
-	for _, m := range e.Prov.Models() {
-		if m.ID == requested {
-			return requested
-		}
+	if m, ok := h.servedModel(e, requested); ok {
+		return m
 	}
 	h.log.Warn("requested model not served by this endpoint; using its configured model",
 		"provider", e.Prov.ID(), "requested", requested, "model", e.Model)
 	return e.Model
+}
+
+// servedModel is modelFor without the warning; ok is false when e does not
+// serve requested and falls back to its own id.
+func (h *healthGatedProvider) servedModel(e ProviderEntry, requested string) (string, bool) {
+	if requested == "" || requested == h.entries[0].Model || requested == e.Model {
+		return e.Model, true
+	}
+	for _, m := range e.Prov.Models() {
+		if m.ID == requested {
+			return requested, true
+		}
+	}
+	return e.Model, false
 }
 
 // PrimaryModels returns the models of the provider requests go to first: the
@@ -153,7 +162,7 @@ func (h *healthGatedProvider) Complete(ctx context.Context, req *CompletionReque
 		cp.Model = h.modelFor(e, req.Model)
 		resp, err := e.Prov.Complete(ctx, &cp)
 		if err == nil {
-			h.emitSwitch(ctx, idx, primaryFailed)
+			h.emitSwitch(ctx, req.Model, idx, primaryFailed)
 			return resp, nil
 		}
 		// Our prompt is too long: every remaining endpoint runs the same model
@@ -187,7 +196,7 @@ func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest
 		cp.Stream = true
 		stream, err := e.Prov.Stream(ctx, &cp)
 		if err == nil {
-			h.emitSwitch(ctx, idx, primaryFailed)
+			h.emitSwitch(ctx, req.Model, idx, primaryFailed)
 			return stream, nil
 		}
 		// Same reasoning as Complete: an oversized prompt is ours, not the
@@ -210,7 +219,7 @@ func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest
 	return nil, lastErr
 }
 
-func (h *healthGatedProvider) emitSwitch(ctx context.Context, served int, primaryFailed bool) {
+func (h *healthGatedProvider) emitSwitch(ctx context.Context, requested string, served int, primaryFailed bool) {
 	if served == 0 {
 		return
 	}
@@ -219,13 +228,16 @@ func (h *healthGatedProvider) emitSwitch(ctx context.Context, served int, primar
 		reason = "primary_failed"
 	}
 	emit.EmitModelSwitch(ctx, h.sink, emit.ModelSwitchArgs{
-		From:   endpointName(h.entries[0]),
-		To:     endpointName(h.entries[served]),
+		From:   h.endpointName(h.entries[0], requested),
+		To:     h.endpointName(h.entries[served], requested),
 		Reason: reason,
 	})
 }
 
-func endpointName(e ProviderEntry) string { return e.Prov.ID() + "/" + e.Model }
+func (h *healthGatedProvider) endpointName(e ProviderEntry, requested string) string {
+	m, _ := h.servedModel(e, requested)
+	return e.Prov.ID() + "/" + m
+}
 
 func (h *healthGatedProvider) tripPreferred() {
 	if h.health.trip() {

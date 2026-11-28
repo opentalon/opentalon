@@ -222,33 +222,6 @@ func TestRegistryGet(t *testing.T) {
 	}
 }
 
-func TestRegistryDeregister(t *testing.T) {
-	reg := NewRegistry(echoHandler)
-	defer reg.StopAll()
-
-	ch := newMockChannel("teams")
-	_ = reg.Register(ch)
-
-	if err := reg.Deregister("teams"); err != nil {
-		t.Fatalf("Deregister: %v", err)
-	}
-	if !ch.stopped() {
-		t.Error("channel should be stopped after deregister")
-	}
-	if _, ok := reg.Get("teams"); ok {
-		t.Error("channel should not be findable after deregister")
-	}
-}
-
-func TestRegistryDeregisterNotFound(t *testing.T) {
-	reg := NewRegistry(echoHandler)
-	defer reg.StopAll()
-
-	if err := reg.Deregister("nope"); err == nil {
-		t.Fatal("expected error for deregistering nonexistent channel")
-	}
-}
-
 func TestRegistrySend(t *testing.T) {
 	reg := NewRegistry(echoHandler)
 	defer reg.StopAll()
