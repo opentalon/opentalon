@@ -529,6 +529,8 @@ routing:
     - anthropic/claude-opus-4-6
 ```
 
+A request a fallback serves records one `model_switch` event in its session: `from` is the primary and `to` the fallback that served it, both as `<provider>/<model>`; `reason` is `primary_failed` when the primary failed during that request and `primary_unhealthy` when it was already marked unhealthy and not tried first.
+
 ### Model from the profile
 
 A whoami profile can name the model for its chat (`model` in the whoami

@@ -33,7 +33,7 @@ type Provider interface {
 
 ## Health-gated fallback
 
-With `routing.fallbacks`, the default chain is a health gate over `routing.primary` and the fallbacks (`NewHealthGatedProvider`). A request goes to the primary while it is healthy, else to the fallbacks in order, with the primary as the last resort. A failed request, other than one refused as too long, marks the primary unhealthy at once; the probe `NewProviderProbe` builds for the primary marks it healthy again after `routing.health.recover_after` healthy probes in a row. Configuration: [Failover chain](../configuration.md#failover-chain).
+With `routing.fallbacks`, the default chain is a health gate over `routing.primary` and the fallbacks (`NewHealthGatedProvider`). A request goes to the primary while it is healthy, else to the fallbacks in order, with the primary as the last resort. A failed request, other than one refused as too long, marks the primary unhealthy at once; the probe `NewProviderProbe` builds for the primary marks it healthy again after `routing.health.recover_after` healthy probes in a row. A request a fallback serves emits a `model_switch` event into the event sink `main` hands the gate. Configuration: [Failover chain](../configuration.md#failover-chain).
 
 ## Prompt Caching (Anthropic)
 

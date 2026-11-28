@@ -1738,7 +1738,7 @@ func buildProvider(cfg *config.Config, debugSink provider.DebugEventSink, debugR
 		"primary", cfg.Routing.Primary,
 		"fallbacks", cfg.Routing.Fallbacks,
 		"health_probe", probeURL)
-	gated := provider.NewHealthGatedProvider(context.Background(), entries, probe, health, slog.Default())
+	gated := provider.NewHealthGatedProvider(context.Background(), entries, probe, health, eventSink, slog.Default())
 	return provider.NewSelectingProvider(context.Background(), gated, modelID, selectable, health, slog.Default()), modelID, nil
 }
 

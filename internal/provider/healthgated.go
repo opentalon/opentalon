@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/opentalon/opentalon/internal/state/store/events/emit"
 )
 
 // ProviderEntry pairs a Provider with the model id used to address it. The
@@ -52,20 +54,22 @@ const (
 type healthGatedProvider struct {
 	entries []ProviderEntry // [0] preferred, [1:] fallbacks in priority order
 	health  *endpointHealth
+	sink    emit.Sink
 	log     *slog.Logger
 }
 
 // NewHealthGatedProvider wraps entries[0] (preferred) with entries[1:] as
 // ordered fallbacks. When probe is non-nil it starts a background goroutine
 // that probes the preferred endpoint every cfg.Interval; the goroutine stops
-// when ctx is done. It returns the Provider interface so the wrapper is a
-// drop-in replacement for a bare provider.
-func NewHealthGatedProvider(ctx context.Context, entries []ProviderEntry, probe HealthProbe, cfg HealthGateConfig, log *slog.Logger) Provider {
+// when ctx is done. A request a fallback serves emits a model_switch event
+// into sink. It returns the Provider interface so the wrapper is a drop-in
+// replacement for a bare provider.
+func NewHealthGatedProvider(ctx context.Context, entries []ProviderEntry, probe HealthProbe, cfg HealthGateConfig, sink emit.Sink, log *slog.Logger) Provider {
 	if log == nil {
 		log = slog.Default()
 	}
 	h := newEndpointHealth("preferred llm endpoint", probe, cfg, log)
-	hg := &healthGatedProvider{entries: entries, health: h, log: log}
+	hg := &healthGatedProvider{entries: entries, health: h, sink: sink, log: log}
 	if probe != nil {
 		go h.run(ctx)
 	}
@@ -142,12 +146,14 @@ func (h *healthGatedProvider) order() []int {
 
 func (h *healthGatedProvider) Complete(ctx context.Context, req *CompletionRequest) (*CompletionResponse, error) {
 	var lastErr error
+	primaryFailed := false
 	for _, idx := range h.order() {
 		e := h.entries[idx]
 		cp := *req
 		cp.Model = h.modelFor(e, req.Model)
 		resp, err := e.Prov.Complete(ctx, &cp)
 		if err == nil {
+			h.emitSwitch(ctx, idx, primaryFailed)
 			return resp, nil
 		}
 		// Our prompt is too long: every remaining endpoint runs the same model
@@ -160,6 +166,7 @@ func (h *healthGatedProvider) Complete(ctx context.Context, req *CompletionReque
 		}
 		lastErr = err
 		if idx == 0 {
+			primaryFailed = true
 			h.tripPreferred()
 		}
 		if len(h.entries) > 1 {
@@ -172,6 +179,7 @@ func (h *healthGatedProvider) Complete(ctx context.Context, req *CompletionReque
 
 func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest) (ResponseStream, error) {
 	var lastErr error
+	primaryFailed := false
 	for _, idx := range h.order() {
 		e := h.entries[idx]
 		cp := *req
@@ -179,6 +187,7 @@ func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest
 		cp.Stream = true
 		stream, err := e.Prov.Stream(ctx, &cp)
 		if err == nil {
+			h.emitSwitch(ctx, idx, primaryFailed)
 			return stream, nil
 		}
 		// Same reasoning as Complete: an oversized prompt is ours, not the
@@ -190,6 +199,7 @@ func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest
 		}
 		lastErr = err
 		if idx == 0 {
+			primaryFailed = true
 			h.tripPreferred()
 		}
 		if len(h.entries) > 1 {
@@ -199,6 +209,23 @@ func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest
 	}
 	return nil, lastErr
 }
+
+func (h *healthGatedProvider) emitSwitch(ctx context.Context, served int, primaryFailed bool) {
+	if served == 0 {
+		return
+	}
+	reason := "primary_unhealthy"
+	if primaryFailed {
+		reason = "primary_failed"
+	}
+	emit.EmitModelSwitch(ctx, h.sink, emit.ModelSwitchArgs{
+		From:   endpointName(h.entries[0]),
+		To:     endpointName(h.entries[served]),
+		Reason: reason,
+	})
+}
+
+func endpointName(e ProviderEntry) string { return e.Prov.ID() + "/" + e.Model }
 
 func (h *healthGatedProvider) tripPreferred() {
 	if h.health.trip() {
