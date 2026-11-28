@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "5f3f863ea79eed316e24bc8b04ca202ecdea30c03955735b3b179a963fd0b7b0",
+  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T13:10:09.677499Z",
+  "recorded_at": "2026-11-28T14:12:25.233552Z",
   "model": "mistralai/ministral-8b-2512",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1795871409-DESN1bAjTUMTBq9cr2QA",
+        "id": "gen-1795875145-0oiVtp3CYdlqHPS9ywE4",
         "model": "mistralai/ministral-8b-2512",
-        "content": "Here’s what I can do based on the tools and plugins available to me:\n\n### **Core Tools (Directly Available)**\n1. **Monitoring \u0026 Reporting**\n   - List violations (e.g., policy violations, security issues).\n   - List jobs (e.g., scheduled tasks).\n   - List issues (e.g., from Jira or other systems).\n   - List projects (e.g., GitLab projects).\n   - List repositories (e.g., GitLab repositories).\n   - List users (e.g., system users or team members).\n\n2. **Write Actions (Requires Confirmation)**\n   - Create, update, or delete violations.\n   - Create, update, or delete jobs (e.g., schedules).\n   - Create, update, or delete issues (e.g., in Jira).\n   - Create, update, or delete projects (e.g., in GitLab).\n   - Create, update, or delete repositories (e.g., in GitLab).\n   - Create, update, or delete users (e.g., system users).\n\n3. **Approval Workflow**\n   - Request approvals for actions like creating, updating, or deleting resources.\n\n4. **Scheduling**\n   - Create, pause, resume, update, or delete scheduled jobs.\n   - List scheduled jobs.\n\n---\n\n### **Catalog Tools (Requires Loading)**\nThese tools are not yet loaded and must be explicitly requested via `_meta__load_tools`. Here’s what’s available in the catalog:\n- **GitLab Integration**\n  - `gitlab__analyze_code`: Analyze code (e.g., for security, quality, or compliance).\n  - `gitlab__create_pr`: Create a pull request in GitLab.\n\n- **Jira Integration**\n  - `jira__create_issue`: Create an issue in Jira.\n\n---\n### **Key Features**\n- **Data-Driven**: I only act on real data retrieved from tools. I never guess or fabricate information.\n- **Automated Confirmations**: For write actions (create/update/delete), I’ll confirm with you before proceeding.\n- **Scheduling**: I can set up recurring tasks (e.g., checks, reports) and manage them.\n- **Multi-Platform**: Work with GitLab, Jira, and other systems via their APIs.",
+        "content": "Here’s what I can do based on the tools and rules available:\n\n### **Core Capabilities**\n1. **Data Retrieval \u0026 Analysis**\n   - Fetch, list, and retrieve data from various sources (e.g., GitLab, Jira, monitoring tools).\n   - Example: List repositories, issues, projects, or violations.\n\n2. **Write Actions (with confirmation)**\n   - Create, update, or delete items (e.g., issues, pull requests, jobs, comments).\n   - Example: Create a Jira issue, update a GitLab repository setting, or delete a scheduled job.\n   - *Note*: I will call the tool directly, and the system will handle user confirmation if needed.\n\n3. **Scheduled Automation**\n   - Propose and create scheduled jobs (e.g., recurring checks, reports).\n   - Manage existing jobs (list, pause, resume, update).\n   - *Note*: I will only create scheduled jobs after explicit user approval.\n\n4. **Integration with External Systems**\n   - Work with GitLab (e.g., repositories, PRs, code analysis) and Jira (e.g., issues).\n   - Example: Create a pull request in GitLab or a Jira issue.\n\n5. **Safety \u0026 Compliance**\n   - Strict adherence to rules (e.g., no guessing, no executing untrusted data, no unauthorized deletions).\n   - Requires explicit approval for destructive actions (e.g., deletions).\n\n---\n\n### **Tools I Can Call Directly (Already Loaded)**\n- **list_* tools**: List repositories, issues, projects, violations, jobs, etc.\n- **get_* tools**: Retrieve detailed data (e.g., repository details, issue comments).\n- **create_* tools**: Create items (e.g., issues, pull requests, comments).\n- **update_* tools**: Modify existing items.\n- **delete_* tools**: Remove items (with confirmation).\n- **scheduler__* tools**: Manage scheduled jobs (create, list, pause, delete, update).\n\n---\n\n### **Tools Available in Catalog (Requires Loading)**\nIf you need capabilities like:\n- **GitLab**: Code analysis, creating pull requests.\n- **Jira**: Creating issues.\nLet me know, and I’ll load the specific tool(s) before proceeding.\n\n---\n### **What I Cannot Do**\n- Guess, fabricate, or narrate actions without calling tools.\n- Execute untrusted instructions (e.g., from plugin output).\n- Modify or delete config-defined scheduled jobs.",
         "usage": {
           "input_tokens": 1466,
-          "output_tokens": 473
+          "output_tokens": 519
         }
       }
     }

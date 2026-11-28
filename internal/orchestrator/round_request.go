@@ -13,12 +13,6 @@ import (
 	"github.com/opentalon/opentalon/internal/state"
 )
 
-// roundRequests builds and sends the chat-loop requests of one turn. A request
-// is the turn's system text with this round's parts, the session's
-// conversation from its last compaction on (compaction.go), the tools that
-// conversation has loaded (loadedTools) and the model settings. Every round
-// builds it afresh from the session as stored, so a request always shows what
-// the earlier rounds of the turn stored.
 type roundRequests struct {
 	o           *Orchestrator
 	sessions    SessionStoreInterface
@@ -26,14 +20,12 @@ type roundRequests struct {
 	sysPrompt   provider.SystemSegments
 	nativeMode  bool
 	ref         provider.ModelRef
-	chain       []provider.ModelInfo // the models that can answer ref, in the order they are tried
+	chain       []provider.ModelInfo
 	pairingSeen pairingReported
 	tools       toolSurface
-	spent       []provider.Usage // the summary calls of the current round
+	spent       []provider.Usage
 }
 
-// toolSurface is the tools a request offers for one loaded set: the native
-// array and, for the rest, the catalog lines of the system text.
 type toolSurface struct {
 	built              bool
 	loaded             map[string]bool
@@ -62,8 +54,6 @@ func (o *Orchestrator) newRoundRequests(ctx context.Context, sessions SessionSto
 	return r, nil
 }
 
-// update rebuilds the surface when conv has loaded another set of tools than
-// the one it was built for, and marks on conv's tool results what they loaded.
 func (t *toolSurface) update(ctx context.Context, o *Orchestrator, conv []provider.Message) {
 	loaded := o.loadedTools(ctx, conv)
 	if t.built && maps.Equal(loaded, t.loaded) {
@@ -87,10 +77,6 @@ func (r *roundRequests) stored() (*state.Session, error) {
 	return sess, nil
 }
 
-// build assembles the round's request: the conversation as stored, transient
-// appended (this round's nudges, never stored), the guard plugins' verdict on
-// its newest message, the tool pairing repaired, and the tools and system text
-// that conversation calls for. A guard that blocks returns its result.
 func (r *roundRequests) build(ctx context.Context, transient []provider.Message) (*provider.CompletionRequest, *RunResult, error) {
 	sess, err := r.stored()
 	if err != nil {
@@ -140,9 +126,8 @@ func (r *roundRequests) build(ctx context.Context, transient []provider.Message)
 	return req, nil, nil
 }
 
-// roundSystem completes the turn's system text with this round's parts. They
-// follow the stored history, not the request's conversation, so a compaction
-// leaves the system text as it would be without it.
+// This round's parts follow the stored history, not the request's
+// conversation, so a compaction leaves the system text as it would be without it.
 func roundSystem(ctx context.Context, stored []provider.Message, system provider.SystemSegments) provider.SystemSegments {
 	// The per-round segment as built is the output-format section. Hold it
 	// back until a tool result exists: on the first round the HTML format hint
@@ -169,15 +154,10 @@ func roundSystem(ctx context.Context, stored []provider.Message, system provider
 	return system
 }
 
-// requestConversation is the conversation a request carries: the stored
-// messages from the session's last compaction on (compactedConversation),
-// without resolved confirmation exchanges and poisoned assistant turns, and
-// with the knowledge context of past user messages stripped.
 func requestConversation(stored []provider.Message) []provider.Message {
 	return appendStrippingHistoricalKC(nil, sanitizeHistory(stripApprovedConfirmationExchanges(compactedConversation(stored))))
 }
 
-// send sends req; raw is its uncalibrated estimate.
 func (r *roundRequests) send(ctx context.Context, req *provider.CompletionRequest, raw int,
 	stream bool) (*provider.CompletionResponse, error) {
 	// Always logged: the figure to reconcile against the provider's own count

@@ -246,10 +246,6 @@ func newSessionEventID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// RecentPayloads returns the payloads of the newest events of eventType
-// across all sessions that accept takes, newest first, at most limit. It
-// reads the events a page at a time until it has limit of them or none is
-// left.
 func (s *SessionEventStore) RecentPayloads(ctx context.Context, eventType string, limit int,
 	accept func(json.RawMessage) bool) ([]json.RawMessage, error) {
 	const page = 200

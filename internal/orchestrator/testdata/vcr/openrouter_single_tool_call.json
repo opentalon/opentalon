@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "5f3f863ea79eed316e24bc8b04ca202ecdea30c03955735b3b179a963fd0b7b0",
+  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T13:09:46.393021Z",
+  "recorded_at": "2026-11-28T14:11:57.36881Z",
   "model": "mistralai/ministral-8b-2512",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1795871386-cuHGvMBfwBYBOfnYLNwR",
+        "id": "gen-1795875117-0ICLDksS83oG4vsJE7jM",
         "model": "mistralai/ministral-8b-2512",
         "content": "",
         "tool_calls": [
           {
-            "id": "bqbsJyLEE",
+            "id": "acyaWlGNn",
             "name": "_meta__load_tools",
             "arguments": {
               "names": "gitlab__analyze_code"
@@ -73,7 +73,7 @@
             "content": "",
             "tool_calls": [
               {
-                "id": "bqbsJyLEE",
+                "id": "acyaWlGNn",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code"
@@ -84,7 +84,7 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "bqbsJyLEE"
+            "tool_call_id": "acyaWlGNn"
           }
         ],
         "tools": [
@@ -122,12 +122,12 @@
         ]
       },
       "response": {
-        "id": "gen-1795871386-QTCViRZjI4lhsIySkvWY",
+        "id": "gen-1795875118-bMDgI8r29rOXjfGf7aHM",
         "model": "mistralai/ministral-8b-2512",
         "content": "",
         "tool_calls": [
           {
-            "id": "9aUtSUUzL",
+            "id": "pwK030oAL",
             "name": "gitlab__analyze_code",
             "arguments": {
               "repo": "myrepo"
@@ -157,7 +157,7 @@
             "content": "",
             "tool_calls": [
               {
-                "id": "bqbsJyLEE",
+                "id": "acyaWlGNn",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code"
@@ -168,14 +168,14 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "bqbsJyLEE"
+            "tool_call_id": "acyaWlGNn"
           },
           {
             "role": "assistant",
             "content": "",
             "tool_calls": [
               {
-                "id": "9aUtSUUzL",
+                "id": "pwK030oAL",
                 "name": "gitlab__analyze_code",
                 "arguments": {
                   "repo": "myrepo"
@@ -186,7 +186,7 @@
           {
             "role": "tool",
             "content": "executed gitlab.analyze_code",
-            "tool_call_id": "9aUtSUUzL"
+            "tool_call_id": "pwK030oAL"
           }
         ],
         "tools": [
@@ -224,12 +224,12 @@
         ]
       },
       "response": {
-        "id": "gen-1795871387-pOxjAXp55pvxeGywmXIU",
+        "id": "gen-1795875122-rrtQAFxZ9nfPFPvmvN1t",
         "model": "mistralai/ministral-8b-2512",
-        "content": "The code in your repository `myrepo` has been analyzed. Would you like details on any specific findings or issues?",
+        "content": "The code in your repository **myrepo** has been analyzed.\n\nWould you like me to provide specific details about the analysis (e.g., vulnerabilities, best practices, or code quality)? Let me know how I can assist further!",
         "usage": {
           "input_tokens": 1686,
-          "output_tokens": 25
+          "output_tokens": 47
         }
       }
     }

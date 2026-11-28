@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "5f3f863ea79eed316e24bc8b04ca202ecdea30c03955735b3b179a963fd0b7b0",
+  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T13:09:50.613643Z",
+  "recorded_at": "2026-11-28T14:12:06.221624Z",
   "model": "mistralai/ministral-8b-2512",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1795871390-zcr1RtfEuJLHs70mZzy3",
+        "id": "gen-1795875126-GRaGoBQSG10FPBqhPc10",
         "model": "mistralai/ministral-8b-2512",
         "content": "",
         "tool_calls": [
           {
-            "id": "zWDxUQefE",
+            "id": "7JZQ0gfaI",
             "name": "_meta__load_tools",
             "arguments": {
               "names": "gitlab__analyze_code,jira__create_issue"
@@ -73,7 +73,7 @@
             "content": "",
             "tool_calls": [
               {
-                "id": "zWDxUQefE",
+                "id": "7JZQ0gfaI",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code,jira__create_issue"
@@ -84,7 +84,7 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\",\"jira__create_issue\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "zWDxUQefE"
+            "tool_call_id": "7JZQ0gfaI"
           }
         ],
         "tools": [
@@ -136,12 +136,12 @@
         ]
       },
       "response": {
-        "id": "gen-1795871391-uBNKjNf6vuzVsWAowdsN",
+        "id": "gen-1795875127-g5TAVcK0YpdVVZDVoQzY",
         "model": "mistralai/ministral-8b-2512",
         "content": "",
         "tool_calls": [
           {
-            "id": "tCrmGK0As",
+            "id": "BOoSiAtvU",
             "name": "gitlab__analyze_code",
             "arguments": {
               "repo": "myrepo"
@@ -171,7 +171,7 @@
             "content": "",
             "tool_calls": [
               {
-                "id": "zWDxUQefE",
+                "id": "7JZQ0gfaI",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code,jira__create_issue"
@@ -182,14 +182,14 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\",\"jira__create_issue\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "zWDxUQefE"
+            "tool_call_id": "7JZQ0gfaI"
           },
           {
             "role": "assistant",
             "content": "",
             "tool_calls": [
               {
-                "id": "tCrmGK0As",
+                "id": "BOoSiAtvU",
                 "name": "gitlab__analyze_code",
                 "arguments": {
                   "repo": "myrepo"
@@ -200,7 +200,7 @@
           {
             "role": "tool",
             "content": "executed gitlab.analyze_code",
-            "tool_call_id": "tCrmGK0As"
+            "tool_call_id": "BOoSiAtvU"
           }
         ],
         "tools": [
@@ -252,12 +252,12 @@
         ]
       },
       "response": {
-        "id": "gen-1795871391-RVNCsI5CRYSTTlMAILn5",
+        "id": "gen-1795875128-ETP50aKR47mnGlsfVGfU",
         "model": "mistralai/ministral-8b-2512",
         "content": "",
         "tool_calls": [
           {
-            "id": "QbA4KHo0d",
+            "id": "zdBzlzPRN",
             "name": "jira__create_issue",
             "arguments": {
               "title": "Code review"
@@ -287,7 +287,7 @@
             "content": "",
             "tool_calls": [
               {
-                "id": "zWDxUQefE",
+                "id": "7JZQ0gfaI",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code,jira__create_issue"
@@ -298,14 +298,14 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\",\"jira__create_issue\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "zWDxUQefE"
+            "tool_call_id": "7JZQ0gfaI"
           },
           {
             "role": "assistant",
             "content": "",
             "tool_calls": [
               {
-                "id": "tCrmGK0As",
+                "id": "BOoSiAtvU",
                 "name": "gitlab__analyze_code",
                 "arguments": {
                   "repo": "myrepo"
@@ -316,14 +316,14 @@
           {
             "role": "tool",
             "content": "executed gitlab.analyze_code",
-            "tool_call_id": "tCrmGK0As"
+            "tool_call_id": "BOoSiAtvU"
           },
           {
             "role": "assistant",
             "content": "",
             "tool_calls": [
               {
-                "id": "QbA4KHo0d",
+                "id": "zdBzlzPRN",
                 "name": "jira__create_issue",
                 "arguments": {
                   "title": "Code review"
@@ -334,7 +334,7 @@
           {
             "role": "tool",
             "content": "executed jira.create_issue",
-            "tool_call_id": "QbA4KHo0d"
+            "tool_call_id": "zdBzlzPRN"
           }
         ],
         "tools": [
@@ -386,7 +386,7 @@
         ]
       },
       "response": {
-        "id": "gen-1795871391-XhABG5ZZ14qY6A8uHihk",
+        "id": "gen-1795875128-NM55IhLN7J7bX8WGOAle",
         "model": "mistralai/ministral-8b-2512",
         "content": "The code in `myrepo` has been analyzed, and a Jira issue titled **\"Code review\"** has been created.",
         "usage": {

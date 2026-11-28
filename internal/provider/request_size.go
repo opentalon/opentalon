@@ -136,8 +136,6 @@ func oaiRequestSize(req *CompletionRequest, oai oaiRequest, bodyBytes int) *even
 	return r.finish(bodyBytes)
 }
 
-// compactionSummary returns the content of req's compaction summary message,
-// "" when it carries none.
 func compactionSummary(req *CompletionRequest) string {
 	for _, m := range req.Messages {
 		if m.PromptType == PromptTypeCompaction {
@@ -204,8 +202,6 @@ func anthSystemBytes(system json.RawMessage) (n int, inBlocks bool) {
 	return n, true
 }
 
-// anthMessageBytes returns m's size, its text when its content is plain text,
-// and whether it is a tool result.
 func anthMessageBytes(m anthMessage) (n int, text string, result bool) {
 	if json.Unmarshal(m.Content, &text) == nil {
 		return len(text), text, IsToolResult(Message{Role: Role(m.Role), Content: text})

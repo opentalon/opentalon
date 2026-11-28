@@ -132,8 +132,6 @@ func inputTokenBudget(contextWindow, maxOutputTokens int) int {
 	return budget
 }
 
-// compactionTrigger is the share of a model's input budget at which a request
-// is compacted first.
 const compactionTrigger = 0.95
 
 type Limits struct {

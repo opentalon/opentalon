@@ -281,8 +281,6 @@ func TestLLMResponseCarriesTheRequestSize(t *testing.T) {
 	}
 }
 
-// A compaction's summary is counted as the summary block, the messages after
-// it as history.
 func TestRequestSizeNamesTheSummary(t *testing.T) {
 	const summary = "The user counts items in two warehouses."
 	for _, path := range sizeTestPaths() {

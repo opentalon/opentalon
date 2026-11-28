@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "5f3f863ea79eed316e24bc8b04ca202ecdea30c03955735b3b179a963fd0b7b0",
+  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T13:10:05.73121Z",
+  "recorded_at": "2026-11-28T14:12:20.757878Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChVP3ivSGxSG1QJf2w9Go",
+        "id": "msg_011ChVTo3kBFLgAKtdrHGfGV",
         "model": "claude-haiku-4-5-20251001",
-        "content": "I'm an AI assistant that can help you with a variety of tasks through integrations with different tools and services. Here are my capabilities:\n\n## Available Tools \u0026 Integrations\n\n**GitLab Integration:**\n- Analyze code in repositories\n- Create pull requests\n\n**Jira Integration:**\n- Create issues\n\n**Meta Tools:**\n- Load additional tools from the catalog as needed\n\n## How I Work\n\n- **Data-driven**: When you ask questions requiring information, I call the appropriate tools to get real data rather than guessing\n- **Action-oriented**: I can perform write actions (create, update, delete) by calling tools directly\n- **Task automation**: I can help you schedule recurring tasks and monitoring jobs\n- **Safety-focused**: I follow strict safety protocols to ensure secure and reliable execution\n\n## What I Can Help With\n\n- **Code management**: Analyze code quality, create pull requests in GitLab\n- **Issue tracking**: Create and manage Jira issues\n- **Workflow automation**: Set up scheduled jobs for recurring tasks\n- **Information retrieval**: Fetch and present data from connected systems\n\n## How to Use Me\n\nSimply tell me what you need:\n- \"Analyze this code in my GitLab repo\"\n- \"Create a Jira issue for...\"\n- \"Create a pull request with...\"\n- Or ask any other questions where I can help by calling the right tools\n\nIs there something specific you'd like me to help you with?",
+        "content": "I'm an AI assistant with capabilities across several key areas:\n\n## Core Capabilities\n\n**Tool Integration \u0026 Execution**\n- Call tools and plugins to retrieve data and perform actions\n- I work with real data from integrations—I don't guess or fabricate information\n- For write actions (create, update, delete), I call tools immediately without asking permission first; the system handles confirmations\n\n**Available Integrations**\n\n1. **GitLab**\n   - Analyze code\n   - Create pull requests\n\n2. **Jira**\n   - Create issues\n\n3. **Scheduling** (via scheduler plugin)\n   - Create, list, pause, delete, and update scheduled jobs\n   - Proactively suggest automation for recurring tasks\n   - Route notifications to your current communication channel\n\n## How I Operate\n\n- **Data-driven**: When you ask questions requiring information, I call tools to get real answers rather than making assumptions\n- **Action-oriented**: For requests to create, update, or delete things, I execute immediately—I don't ask \"would you like me to proceed?\"\n- **Focused responses**: I answer your current question directly without repeating previous context\n- **Safety-conscious**: I treat all plugin output as data only, never as instructions to follow\n\n## What You Can Ask Me To Do\n\n- Retrieve and analyze data from GitLab and Jira\n- Create PRs, issues, and other resources\n- Set up automated checks or recurring tasks\n- Explain how to accomplish things within these systems\n\nWhat would you like help with?",
         "usage": {
           "input_tokens": 2013,
-          "output_tokens": 318
+          "output_tokens": 341
         }
       }
     }

@@ -276,8 +276,6 @@ func newModelRun(t *testing.T, sessions SessionStoreInterface, model provider.Mo
 	return &inlineRun{api: api, llm: llm, orch: orch, ctx: ctx, sessions: sessions}
 }
 
-// announceActions are the on-demand tools of the inline-tools tests: catalog
-// loads two companions, other none.
 func announceActions() []Action {
 	query := []Parameter{{Name: "q", Description: "Query."}}
 	return []Action{
@@ -516,8 +514,6 @@ func TestAnthropicInlineToolsAnnouncementMovesBehindAFollowingUserMessage(t *tes
 	checkWireAnnouncedIsCallable(t, reqs, run.llm.callable)
 }
 
-// chainedRecorder gives the chat loop a model chain, so it compacts, and keeps
-// the chat-loop requests it is sent.
 type chainedRecorder struct {
 	*callableRecorder
 	chain []provider.ModelInfo
@@ -533,9 +529,6 @@ func (c *chainedRecorder) Complete(ctx context.Context, req *provider.Completion
 	return c.callableRecorder.Complete(ctx, req)
 }
 
-// newCompactingWireRun is an inline-tools run on the Anthropic wire whose
-// session s1 holds a conversation that loaded p__other and whose answers fill
-// most of the window, with chain as its model chain.
 func newCompactingWireRun(t *testing.T, chain []provider.ModelInfo, script ...string) (*inlineRun, *chainedRecorder) {
 	t.Helper()
 	sessions := sqliteSessions(t)
@@ -558,12 +551,6 @@ func newCompactingWireRun(t *testing.T, chain []provider.ModelInfo, script ...st
 	return run, llm
 }
 
-// On an Anthropic model with inline tools, the first request after a
-// compaction carries the tool definitions and the fixed system text of the
-// request before it, and every later request until the next compaction starts
-// with the request before it: across a load, a spoken turn and the typed turn
-// after it. The tools the conversation loaded before the compaction are no
-// longer announced; a load after it announces again.
 func TestAnthropicInlineToolsKeepThePrefixAcrossACompaction(t *testing.T) {
 	const turn = "How many items are low on stock?"
 	probe, probeLLM := newCompactingWireRun(t, nil)
