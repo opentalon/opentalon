@@ -725,8 +725,9 @@ compaction.
   `trigger_tokens`, `expected_ms`) and then `compaction_finished`
   (`summary_model`, `summary_bytes`, `user_messages_kept`, `tools_dropped`,
   `duration_ms`, `fallback`) or `compaction_failed` (`error`), and sends the
-  [`session.compaction`](websocket-messages.md#sessioncompaction) frames. The
-  request breakdown names the summary `summary`.
+  [`session.compaction`](websocket-messages.md#sessioncompaction) frames.
+  `fallback` is true when a model other than the first of the chain wrote the
+  summary. The request breakdown names the summary `summary`.
 - `expected_ms` is the weighted mean of the durations of the session model's
   last 8 compactions, each weighing 0.7 times the next newer one, read from the
   stored `compaction_finished` events, so every instance gives the same value.

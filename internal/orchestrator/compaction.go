@@ -22,61 +22,28 @@ import (
 	pkgchannel "github.com/opentalon/opentalon/pkg/channel"
 )
 
-// Compaction. Before every chat-loop request the core estimates it for each
-// model of its chain (the session's model and the models it falls back to),
-// each with that model's own calibration, and when one of them reaches 95 % of
-// that model's input budget the session's model first writes a summary of the
-// conversation. The summary is stored as one user-role row at the end of the
-// history (metadata prompt_type=compaction); nothing before it changes. Every
-// later request carries, after the system text, the summary, the user messages
-// the compaction kept word for word, and the messages stored after it
-// (compactedConversation). A provider refusal for size starts one compaction
-// and one retry. A request right after a compaction is never compacted again.
-//
-// roundRequests.round owns the lifecycle; the rest of this file is its parts.
-
 const (
-	// compactionTrigger is the share of a model's input budget at which a
-	// request is compacted first.
 	compactionTrigger = 0.95
-	// keptUserShare and summaryShare bound the user messages a compaction
-	// keeps and its summary, as shares of the room (see room).
-	keptUserShare = 0.25
-	summaryShare  = 0.10
-	// Expected compaction duration: the exponentially weighted mean of the
-	// durations of the model's newest expectedDurationSamples compactions,
-	// each older one weighing expectedDurationDecay times the next.
+	keptUserShare     = 0.25
+	summaryShare      = 0.10
 	// Provisional values, to be set from measured compactions.
 	expectedDurationSamples = 8
 	expectedDurationDecay   = 0.7
-	// shortenedResultMin is the length a tool result of the summary request
-	// is never shortened below.
-	shortenedResultMin = 2000
+	shortenedResultMin      = 2000
 )
 
-// shortenedMarker ends a tool result shortened for the summary request.
 const shortenedMarker = " […]"
 
-// compactionKeptKey is the metadata key of a compaction's row that holds how
-// many user messages it keeps.
 const compactionKeptKey = "kept"
 
-// errContextLengthExceeded ends a turn whose request cannot be made to fit:
-// it exceeds the input budget, or was refused for size, right after a
-// compaction or when the compaction failed. The channels answer it with
-// their context_length_exceeded notice (provider.IsContextOverflow).
+// The channels answer it with their context_length_exceeded notice
+// (provider.IsContextOverflow).
 var errContextLengthExceeded = errors.New("context_length_exceeded: the conversation does not fit the model's input budget")
 
-// SessionEventReader reads stored session events across sessions.
 type SessionEventReader interface {
-	// RecentPayloads returns the payloads of the newest events of eventType
-	// that accept takes, newest first, at most limit.
 	RecentPayloads(ctx context.Context, eventType string, limit int, accept func(json.RawMessage) bool) ([]json.RawMessage, error)
 }
 
-// ModelChainer is implemented by an LLM client that can name the models a
-// request for ref may be answered by, in the order they are tried. Without it
-// no model has a window and nothing is compacted.
 type ModelChainer interface {
 	ModelChain(ref provider.ModelRef) []provider.ModelInfo
 }
@@ -91,13 +58,10 @@ func (o *Orchestrator) modelChain(ref provider.ModelRef) []provider.ModelInfo {
 type roundResult struct {
 	req         *provider.CompletionRequest
 	resp        *provider.CompletionResponse
-	blocked     *RunResult       // set when a guard plugin blocked the request
-	compactions []provider.Usage // what the round's summary calls cost
+	blocked     *RunResult
+	compactions []provider.Usage
 }
 
-// round builds the round's request, compacts first when it reaches a trigger,
-// sends it, and answers a refusal for size with one compaction and one retry;
-// without a window in the chain a refusal ends the turn.
 func (r *roundRequests) round(ctx context.Context, transient []provider.Message, stream bool) (roundResult, error) {
 	r.spent = nil
 	res, err := r.compactedRound(ctx, transient, stream)
@@ -144,10 +108,6 @@ func (r *roundRequests) compactedRound(ctx context.Context, transient []provider
 	return r.answered(req, raw, resp, err)
 }
 
-// compactAndRebuild handles a request that reached a trigger: unless the
-// conversation was compacted right before it, or compacting cannot make
-// room, it compacts and builds the request again. The request it returns
-// must fit every model's input budget; one that does not ends the turn.
 func (r *roundRequests) compactAndRebuild(ctx context.Context, req *provider.CompletionRequest, reached chainLimit,
 	estimate int, transient []provider.Message) (*provider.CompletionRequest, *RunResult, error) {
 	if !r.justCompacted() && room(r.limits(), fixedTokens(req)) > 0 {
@@ -161,8 +121,6 @@ func (r *roundRequests) compactAndRebuild(ctx context.Context, req *provider.Com
 	return req, nil, nil
 }
 
-// rebuild builds the round's request again after a compaction; one that
-// still exceeds a model's input budget ends the turn.
 func (r *roundRequests) rebuild(ctx context.Context, transient []provider.Message) (*provider.CompletionRequest, *RunResult, error) {
 	req, blocked, err := r.build(ctx, transient)
 	if err != nil || blocked != nil {
@@ -174,9 +132,6 @@ func (r *roundRequests) rebuild(ctx context.Context, transient []provider.Messag
 	return req, nil, nil
 }
 
-// answered closes a round the provider answered: the provider's count of the
-// request's input teaches the estimate of the model that answered; raw is
-// req's uncalibrated estimate.
 func (r *roundRequests) answered(req *provider.CompletionRequest, raw int, resp *provider.CompletionResponse,
 	err error) (roundResult, error) {
 	if err != nil {
@@ -195,9 +150,7 @@ func (r *roundRequests) first() string {
 	return string(r.chain[0].Ref())
 }
 
-// justCompacted reports whether the newest stored message is a compaction:
-// no message was stored since, so compacting again would summarise the
-// summary.
+// No message was stored since, so compacting again would summarise the summary.
 func (r *roundRequests) justCompacted() bool {
 	sess, err := r.stored()
 	if err != nil || len(sess.Messages) == 0 {
@@ -206,9 +159,6 @@ func (r *roundRequests) justCompacted() bool {
 	return sess.Messages[len(sess.Messages)-1].PromptType == provider.PromptTypeCompaction
 }
 
-// compact writes the summary of the conversation req carries and stores it.
-// On failure nothing is stored and the error is returned; either way the
-// compaction's events and frames are out.
 func (r *roundRequests) compact(ctx context.Context, req *provider.CompletionRequest, reached chainLimit, estimate int) error {
 	sess, err := r.stored()
 	if err != nil {
@@ -275,9 +225,6 @@ func (r *roundRequests) compactionFailed(ctx context.Context, err error) error {
 	return err
 }
 
-// sendCompactionFrame tells the session's chat clients about a compaction:
-// state is started (with the expected duration in ms, when there is one),
-// finished or failed.
 func (o *Orchestrator) sendCompactionFrame(ctx context.Context, sessionID, state string, expectedMS int64) {
 	if o.channelSender == nil {
 		return
@@ -292,10 +239,8 @@ func (o *Orchestrator) sendCompactionFrame(ctx context.Context, sessionID, state
 	}
 }
 
-// summaryRequest is req continued by the instruction to summarise: the same
-// system text, tools and history, so it reads the prompt cache req built. Its
-// response is no chat-loop round. Tool results are shortened in it only when
-// it would not fit a model's input budget.
+// The same system text, tools and history as req, so it reads the prompt
+// cache req built.
 func summaryRequest(req *provider.CompletionRequest, limits []chainLimit, summaryCap int) *provider.CompletionRequest {
 	cp := *req
 	cp.Messages = append(slices.Clone(req.Messages), provider.Message{
@@ -307,15 +252,11 @@ func summaryRequest(req *provider.CompletionRequest, limits []chainLimit, summar
 	return &cp
 }
 
-// summaryWords turns a summary's cap in estimate tokens into the word count
-// the instruction asks for.
 func summaryWords(capTokens int) int {
 	const charsPerWord = 6
 	return max(100, int(float64(capTokens)*charsPerTokenProse/charsPerWord))
 }
 
-// shortenToolResults cuts the longest tool results of req until its estimate
-// fits every model's input budget, or every result is at its minimum.
 func shortenToolResults(req *provider.CompletionRequest, limits []chainLimit) {
 	total := estimateRequestTokens(req)
 	for {
@@ -341,8 +282,6 @@ func shortenToolResults(req *provider.CompletionRequest, limits []chainLimit) {
 	}
 }
 
-// toolsLine is the line that ends a summary, naming the tools called before
-// the compaction; empty when none was.
 func toolsLine(tools []string) string {
 	if len(tools) == 0 {
 		return ""
@@ -350,13 +289,10 @@ func toolsLine(tools []string) string {
 	return "\n\n" + strings.ReplaceAll(prompts.CompactionTools, "{{tools}}", strings.Join(tools, ", "))
 }
 
-// summaryText is the stored summary: the model's text cut to limit bytes,
-// then tools.
 func summaryText(written, tools string, limit int) string {
 	return strings.TrimSpace(cutUTF8(strings.TrimSpace(written), limit)) + tools
 }
 
-// cutUTF8 returns s cut to at most n bytes, at a rune boundary.
 func cutUTF8(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -367,8 +303,6 @@ func cutUTF8(s string, n int) string {
 	return s[:n]
 }
 
-// toolsCalled names every tool the stored history called, except the core's
-// own meta-tools, sorted.
 func toolsCalled(stored []provider.Message) []string {
 	called := map[string]bool{}
 	for _, m := range stored {
@@ -390,10 +324,6 @@ func lastCompaction(stored []provider.Message) int {
 	return -1
 }
 
-// compactedConversation is the conversation a request carries from the
-// session's newest compaction on: its summary, the user messages it kept word
-// for word in their order, and every message stored after it. Without a
-// compaction it is stored as it is.
 func compactedConversation(stored []provider.Message) []provider.Message {
 	at := lastCompaction(stored)
 	if at < 0 {
@@ -408,11 +338,6 @@ func compactedConversation(stored []provider.Message) []provider.Message {
 	return append(out, stored[at+1:]...)
 }
 
-// keptUserMessages returns the indices of the user messages in before a
-// compaction may keep word for word, newest first, at most limit: the newest
-// user message, the turn's own even when hidden, then every visible one before
-// it. Tool results and rows of the confirmation flow or an earlier compaction
-// are none.
 func keptUserMessages(before []provider.Message, limit int) []int {
 	var out []int
 	for i := len(before) - 1; i >= 0 && len(out) < limit; i-- {
@@ -428,9 +353,6 @@ func keptUserMessages(before []provider.Message, limit int) []int {
 	return out
 }
 
-// keptUserCount is how many of the user messages before the compaction it
-// keeps: newest first while they fit capTokens, the newest one always, so
-// the ones that do not fit are left to the summary.
 func keptUserCount(before []provider.Message, capTokens int) int {
 	n, total := 0, 0
 	for _, i := range keptUserMessages(before, len(before)) {
@@ -444,9 +366,6 @@ func keptUserCount(before []provider.Message, capTokens int) int {
 	return n
 }
 
-// chainLimit is the trigger and input budget of one model of the chain with a
-// window, in that model's tokens, and the calibration that turns an estimate
-// into them.
 type chainLimit struct {
 	ref     provider.ModelRef
 	factor  float64
@@ -456,8 +375,6 @@ type chainLimit struct {
 
 func (l chainLimit) tokens(raw int) int { return int(float64(raw) * l.factor) }
 
-// limits are the chain's models that have a window. A model without one sets
-// no trigger.
 func (r *roundRequests) limits() []chainLimit {
 	var out []chainLimit
 	for _, m := range r.chain {
@@ -475,8 +392,6 @@ func (r *roundRequests) limits() []chainLimit {
 	return out
 }
 
-// reachedTrigger returns the first model whose trigger the estimate raw
-// reaches, and the estimate in its tokens.
 func reachedTrigger(limits []chainLimit, raw int) (chainLimit, int, bool) {
 	for _, l := range limits {
 		if est := l.tokens(raw); est >= l.trigger {
@@ -490,8 +405,6 @@ func overBudget(limits []chainLimit, raw int) bool {
 	return excessTokens(limits, raw) > 0
 }
 
-// excessTokens is by how many estimate tokens raw exceeds the input budget of
-// the model it exceeds most; 0 or less when it fits them all.
 func excessTokens(limits []chainLimit, raw int) int {
 	excess := math.MinInt
 	for _, l := range limits {
@@ -503,9 +416,6 @@ func excessTokens(limits []chainLimit, raw int) int {
 	return excess
 }
 
-// room is what a request leaves the conversation, in estimate tokens: each
-// model's trigger less the request's fixed part (system text and tools), for
-// the model with the least; 0 when the fixed part alone reaches a trigger.
 func room(limits []chainLimit, fixed int) int {
 	least := math.MaxInt
 	for _, l := range limits {
@@ -517,7 +427,6 @@ func room(limits []chainLimit, fixed int) int {
 	return least
 }
 
-// fixedTokens estimates req's fixed part: the system text and the tools.
 func fixedTokens(req *provider.CompletionRequest) int {
 	n := estimateToolTokens(req.Tools)
 	if len(req.Messages) > 0 && req.Messages[0].Role == provider.RoleSystem {
@@ -526,10 +435,6 @@ func fixedTokens(req *provider.CompletionRequest) int {
 	return n
 }
 
-// expectedCompactionMS is the expected duration of a compaction by model: the
-// exponentially weighted mean of its newest compactions that finished without
-// a fallback, each counted for the model that wrote its summary. 0 when it has
-// none, or the events cannot be read.
 func (o *Orchestrator) expectedCompactionMS(ctx context.Context, model provider.ModelRef) int64 {
 	if o.sessionEvents == nil || model == "" {
 		return 0
@@ -550,8 +455,6 @@ func (o *Orchestrator) expectedCompactionMS(ctx context.Context, model provider.
 	return weightedMean(durations)
 }
 
-// weightedMean is the exponentially weighted mean of durations, newest first;
-// 0 without any.
 func weightedMean(durations []int64) int64 {
 	var sum, weights float64
 	w := 1.0
@@ -566,8 +469,6 @@ func weightedMean(durations []int64) int64 {
 	return int64(math.Round(sum / weights))
 }
 
-// estimateRequestTokens is the uncalibrated estimate of req's input: its tools
-// and messages.
 func estimateRequestTokens(req *provider.CompletionRequest) int {
 	n := estimateToolTokens(req.Tools)
 	for _, m := range req.Messages {

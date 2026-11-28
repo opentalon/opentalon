@@ -268,8 +268,6 @@ func TestRun_SystemPromptSegments(t *testing.T) {
 	}
 }
 
-// A round whose calls load nothing keeps the system text before the per-round
-// segment and the tools array byte for byte, also when a loaded tool fails.
 func TestRun_RoundWithoutALoadKeepsTheCatalog(t *testing.T) {
 	registry := NewToolRegistry()
 	if err := registry.Register(PluginCapability{

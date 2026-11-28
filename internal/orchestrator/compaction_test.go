@@ -28,10 +28,6 @@ const (
 	compactTurn   = "What is low on stock?"
 )
 
-// compactingLLM serves a chain of models with windows and answers chat rounds
-// and summary requests (CompletionRequest.Compaction) apart: it refuses the
-// first refusals chat rounds for size, then answers them as the chain's first
-// model; a summary request gets summary, or summaryErr.
 type compactingLLM struct {
 	mu         sync.Mutex
 	chain      []provider.ModelInfo
@@ -82,8 +78,7 @@ func (l *compactingLLM) chats() []*provider.CompletionRequest {
 	return out
 }
 
-// windowModel is a model of the chain whose input budget is budget estimate
-// tokens (no max_tokens, so the budget is 90 % of the window).
+// No max_tokens, so the budget is 90 % of the window.
 func windowModel(ref provider.ModelRef, budget int) provider.ModelInfo {
 	return provider.ModelInfo{ProviderID: ref.Provider(), ID: ref.Model(), ContextWindow: budget * 10 / 9}
 }
@@ -108,9 +103,6 @@ func (r eventReader) RecentPayloads(_ context.Context, _ string, limit int, acce
 	return out, nil
 }
 
-// compactionRun is a text-mode orchestrator over session s1, seeded with
-// history, and raw: the uncalibrated estimate of the first request of a turn
-// asking compactTurn, measured on an identical session.
 type compactionRun struct {
 	ctx      context.Context // carries a profile, so the turn's usage is recorded
 	orch     *Orchestrator
@@ -154,7 +146,6 @@ func newCompactionRun(t *testing.T, history []provider.Message, opts Orchestrato
 	return run
 }
 
-// longHistory is a conversation whose assistant answers fill the window.
 func longHistory() []provider.Message {
 	long := strings.Repeat("stock ", 7000)
 	return []provider.Message{
@@ -190,15 +181,12 @@ func frameStates(frames []map[string]string) []string {
 	return out
 }
 
-// A request is compacted first when its estimate reaches 95 % of the input
-// budget of any model of the chain, each with its own calibration; a model
-// without a window sets no trigger.
 func TestCompaction_TriggersPerChainModel(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		chain   func(raw int) []provider.ModelInfo
 		factorA float64
-		reached provider.ModelRef // "" when nothing is compacted
+		reached provider.ModelRef
 	}{
 		{"under every trigger", func(raw int) []provider.ModelInfo {
 			return []provider.ModelInfo{windowModel(compactModelA, 2*raw), windowModel(compactModelB, 2*raw)}
@@ -241,10 +229,6 @@ func TestCompaction_TriggersPerChainModel(t *testing.T) {
 	}
 }
 
-// A compaction stores one summary row; from it on a request carries the
-// unchanged system text, the summary, the kept user messages in their order
-// and the messages stored after it. The summary request continues the round's
-// request, its usage counts, and the events and frames tell of it.
 func TestCompaction_CompactsTheConversation(t *testing.T) {
 	prior, _ := json.Marshal(events.CompactionFinishedPayload{SummaryModel: string(compactModelA), DurationMS: 1500})
 	run := newCompactionRun(t, longHistory(), OrchestratorOpts{SessionEvents: eventReader{payloads: []json.RawMessage{prior}}})
@@ -310,7 +294,6 @@ func TestCompaction_CompactsTheConversation(t *testing.T) {
 	}
 }
 
-// orchLimits are the limits of a turn on s1 as the run's chain sets them.
 func (r compactionRun) orchLimits(t *testing.T) []chainLimit {
 	t.Helper()
 	req, err := r.orch.newRoundRequests(context.Background(), r.sessions, "s1", provider.SystemSegments{}, "")
@@ -320,10 +303,6 @@ func (r compactionRun) orchLimits(t *testing.T) []chainLimit {
 	return req.limits()
 }
 
-// A request that still exceeds the input budget right after a compaction ends
-// the turn with context_length_exceeded instead of compacting again; so does a
-// summary call that fails while the request does not fit. A failed summary
-// call on a request that fits leaves the turn going on uncompacted.
 func TestCompaction_WhenItCannotMakeRoom(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -372,10 +351,6 @@ func TestCompaction_WhenItCannotMakeRoom(t *testing.T) {
 	}
 }
 
-// A refusal for size starts one compaction and one retry; a second refusal,
-// one right after a compaction, a retry that still exceeds the budget the
-// refusal raised, or a refusal without a window ends the turn with
-// context_length_exceeded.
 func TestCompaction_RefusalForSize(t *testing.T) {
 	longTurn := strings.Repeat("why ", 80000)
 	longRaw := func(raw int) int {
@@ -420,9 +395,6 @@ func TestCompaction_RefusalForSize(t *testing.T) {
 	}
 }
 
-// The user messages a compaction keeps: the newest always, the turn's own
-// even when hidden, then visible ones newest first while they fit; tool
-// results and rows with a prompt type never.
 func TestCompaction_KeptUserMessages(t *testing.T) {
 	user := func(content string) provider.Message {
 		return provider.Message{Role: provider.RoleUser, Content: content}
@@ -434,7 +406,7 @@ func TestCompaction_KeptUserMessages(t *testing.T) {
 		name   string
 		before []provider.Message
 		cap    int
-		want   []int // indices kept, newest first
+		want   []int
 	}{
 		{"visible ones newest first", []provider.Message{user("0123456789"), {Role: provider.RoleAssistant}, user("0123456789")},
 			10 * cost, []int{2, 0}},
@@ -455,9 +427,6 @@ func TestCompaction_KeptUserMessages(t *testing.T) {
 	}
 }
 
-// The stored summary is the model's text cut at a rune boundary, and the line
-// naming the tools called before it, natively or in text format, without the
-// core's meta-tools.
 func TestCompaction_SummaryText(t *testing.T) {
 	stored := []provider.Message{
 		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{Name: "inv__list"}, {Name: "_meta__load_tools"}}},
@@ -491,8 +460,6 @@ func TestCompaction_SummaryText(t *testing.T) {
 	}
 }
 
-// A compaction whose line naming the tools called fills the summary's share
-// of the room alone fails before the summary call; the turn goes on.
 func TestCompaction_ToolsLineFillsTheSummaryShare(t *testing.T) {
 	var calls []provider.ToolCall
 	for i := range 400 {
@@ -516,8 +483,6 @@ func TestCompaction_ToolsLineFillsTheSummaryShare(t *testing.T) {
 	}
 }
 
-// Tool results are shortened in a summary request only while it exceeds a
-// model's input budget: the longest first, never below shortenedResultMin.
 func TestCompaction_ShortenToolResults(t *testing.T) {
 	result := func(n int) provider.Message {
 		return provider.Message{Role: provider.RoleTool, ToolCallID: "c", Content: strings.Repeat("{}", n/2)}
@@ -551,7 +516,6 @@ func TestCompaction_ShortenToolResults(t *testing.T) {
 	}
 }
 
-// A compaction drops the tools the conversation before it loaded.
 func TestCompaction_DropsLoadedTools(t *testing.T) {
 	orch, _, _ := loadOnCallOrch(t)
 	ctx := sentCtx("p__always")
@@ -570,9 +534,6 @@ func TestCompaction_DropsLoadedTools(t *testing.T) {
 	}
 }
 
-// The expected duration is the weighted mean of the model's newest
-// compactions without a fallback, newest weighing most; none without such
-// compactions or a readable event store.
 func TestExpectedCompactionMS(t *testing.T) {
 	finished := func(model string, ms int64, fallback bool) json.RawMessage {
 		b, _ := json.Marshal(events.CompactionFinishedPayload{SummaryModel: model, DurationMS: ms, Fallback: fallback})

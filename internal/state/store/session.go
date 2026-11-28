@@ -736,8 +736,6 @@ func (s *SessionStore) SetTitle(id, title string) error {
 	return nil
 }
 
-// TruncateMessages keeps the session's first n messages and deletes the ones
-// after them; the kept rows, their seq and their metadata stay as they are.
 func (s *SessionStore) TruncateMessages(id string, n int) error {
 	ctx := context.Background()
 	d := s.db.Dialect()
