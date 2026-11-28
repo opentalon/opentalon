@@ -1664,7 +1664,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				ResolvedBy: resolvedBy,
 			})
 			if c := paused; c != nil {
-				question, result := o.resumeSubprocess(ctx, sessions, sessionID, userMessage, c)
+				question, result := o.resumeSubprocess(ctx, sessions, sessionID, c)
 				if question != nil {
 					return question, nil
 				}
@@ -2946,8 +2946,9 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				toolResult = o.executeCall(withInteractiveTurn(ctx), calls[i])
 			}
 			if c := toolResult.Suspended; c != nil {
-				c.Call, c.ReplyText, c.InputTokens, c.OutputTokens = continuationCallOf(calls[i]), replyText, perCallInput, perCallOutput
-				question, stopped := o.pauseSubprocess(ctx, sessions, sessionID, userMessage, c, calls[i+1:], nativeToolCalls, &thinking, pluginStart)
+				c.Call, c.ReplyText, c.UserMessage = continuationCallOf(calls[i]), replyText, userMessage
+				c.InputTokens, c.OutputTokens = perCallInput, perCallOutput
+				question, stopped := o.pauseSubprocess(ctx, sessions, sessionID, c, calls[i+1:], nativeToolCalls, &thinking, pluginStart)
 				if question != nil {
 					return question, nil
 				}

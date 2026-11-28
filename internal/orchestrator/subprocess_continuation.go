@@ -23,6 +23,8 @@ type subprocessContinuation struct {
 	Call      continuationCall `json:"call"`
 	EventID   string           `json:"event_id,omitempty"`
 	ReplyText string           `json:"reply_text,omitempty"`
+	// Every question of the outer call is worded with the user's request of the turn that made it, never with an answer to a question.
+	UserMessage string `json:"user_message,omitempty"`
 	responseThinking
 	InputTokens  int               `json:"input_tokens,omitempty"`
 	OutputTokens int               `json:"output_tokens,omitempty"`
@@ -147,7 +149,7 @@ func (c *subprocessContinuation) stoppedResult(why string) ToolResult {
 
 // The record is stored before anything is published, so a sub-agent the session cannot store asks nothing.
 func (o *Orchestrator) pauseSubprocess(
-	ctx context.Context, sessions SessionStoreInterface, sessionID, userMessage string,
+	ctx context.Context, sessions SessionStoreInterface, sessionID string,
 	c *subprocessContinuation, later []ToolCall, laterNative bool, thinking *responseThinking, dispatchStart time.Time,
 ) (*RunResult, ToolResult) {
 	log := logger.FromContext(ctx)
@@ -172,7 +174,7 @@ func (o *Orchestrator) pauseSubprocess(
 			recent = append(recent, m)
 		}
 	}
-	spoken, question := o.wordConfirmation(ctx, recent, waiting, userMessage, child.Request.Task)
+	spoken, question := o.wordConfirmation(ctx, recent, waiting, c.UserMessage, child.Request.Task)
 	confID, err := emit.NewEventID()
 	if err != nil {
 		log.Warn("confirmation_requested id not generated; the answer will not link to the question", "error", err)
@@ -198,7 +200,7 @@ func (o *Orchestrator) endSubprocess(ctx context.Context, c *subprocessContinuat
 	return result
 }
 
-func (o *Orchestrator) resumeSubprocess(ctx context.Context, sessions SessionStoreInterface, sessionID, userMessage string, c *subprocessContinuation) (*RunResult, ToolResult) {
+func (o *Orchestrator) resumeSubprocess(ctx context.Context, sessions SessionStoreInterface, sessionID string, c *subprocessContinuation) (*RunResult, ToolResult) {
 	start := time.Now()
 	subCtx := emit.WithParent(ctx, c.EventID)
 	for approved := true; ; approved = false {
@@ -210,7 +212,7 @@ func (o *Orchestrator) resumeSubprocess(ctx context.Context, sessions SessionSto
 		if err == nil && res.Paused != nil {
 			*child = *res.Paused
 			thinking := c.responseThinking
-			return o.pauseSubprocess(ctx, sessions, sessionID, userMessage, c, nil, true, &thinking, start)
+			return o.pauseSubprocess(ctx, sessions, sessionID, c, nil, true, &thinking, start)
 		}
 		child.finish(res, err)
 		if c.Asking = c.waitingChild(); c.Asking < 0 {
