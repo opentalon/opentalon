@@ -553,7 +553,7 @@ type SessionConfig struct {
 
 type ModelsConfig struct {
 	Providers map[string]ProviderConfig `yaml:"providers"`
-	Catalog   map[string]CatalogEntry   `yaml:"catalog"`
+	Catalog   map[string]struct{}       `yaml:"catalog"`
 	// Deciders are external "System 1" typed-decision models, keyed by the name
 	// a tln `decide "..." using model "<name>"` block references. Serviced by
 	// internal/decideprovider; metered into profile_usage like every LLM call.
@@ -793,8 +793,6 @@ func (c *CostConfig) UnmarshalYAML(n *yaml.Node) error {
 	}
 	return nil
 }
-
-type CatalogEntry struct{}
 
 type RoutingConfig struct {
 	Primary   string            `yaml:"primary"`

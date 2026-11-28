@@ -134,7 +134,7 @@ type Memory struct {
 ```
 
 - Persisted to `<data_dir>/memory/`
-- Searchable by content and tags
+- Searchable by tags
 
 ## Plugin Security Guards
 
