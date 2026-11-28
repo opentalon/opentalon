@@ -493,7 +493,7 @@ func TestEmitPreparerDecision_NestedBlocksRoundTrip(t *testing.T) {
 			InjectedBytes: 1024,
 		},
 		Tools: events.PreparerDecisionToolsBlock{
-			Tier1New: []string{"timly__list-items"},
+			Tier1New: []string{"depot__list-items"},
 		},
 	})
 
@@ -519,7 +519,7 @@ func TestEmitPreparerDecision_NestedBlocksRoundTrip(t *testing.T) {
 	if p.Knowledge.InjectedBytes != 1024 {
 		t.Errorf("Knowledge.InjectedBytes = %d", p.Knowledge.InjectedBytes)
 	}
-	if len(p.Tools.Tier1New) != 1 || p.Tools.Tier1New[0] != "timly__list-items" {
+	if len(p.Tools.Tier1New) != 1 || p.Tools.Tier1New[0] != "depot__list-items" {
 		t.Errorf("Tools.Tier1New = %v", p.Tools.Tier1New)
 	}
 }
@@ -1502,5 +1502,30 @@ func TestConfirmationResolvedPayload_V2OmitemptyBackCompat(t *testing.T) {
 	}
 	if v.V != 1 || v.Choice != "reject" || v.ResolvedBy != "" || v.Reason != "" {
 		t.Errorf("decoded v1 = %+v, want V=1 choice=reject with empty resolved_by/reason", v)
+	}
+}
+
+func TestEmitConfirmationRequested_PresetID(t *testing.T) {
+	preset, err := NewEventID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, id string
+	}{{"preset", preset}, {"generated", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &fakeSink{}
+			got := EmitConfirmationRequested(context.Background(), sink, ConfirmationRequestedArgs{ID: tc.id, Prompt: "ok?"})
+			evs := sink.snapshot()
+			if len(evs) != 1 || evs[0].ID != got {
+				t.Fatalf("emitted %+v, returned id %q; want one event with that id", evs, got)
+			}
+			if tc.id != "" && got != tc.id {
+				t.Errorf("id = %q, want the preset %q", got, tc.id)
+			}
+			if tc.id == "" && (len(got) != 32 || got == preset) {
+				t.Errorf("id = %q, want a new 32-char id", got)
+			}
+		})
 	}
 }

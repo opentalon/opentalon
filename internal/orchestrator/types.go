@@ -133,6 +133,8 @@ type ToolResult struct {
 	// is not run again. It counts as a failed call within the turn, not toward
 	// the tool's demotion, and the plugin-call observer leaves it out.
 	RefusedByCheck bool `yaml:"-"`
+	// A field of its own, set while the call's sub-agent waits: ValidateResult and Sanitize truncate Content.
+	Suspended *subprocessContinuation `yaml:"-"`
 }
 
 // CheckVerdict is a plugin's answer to a check of a call (CheckExecutor).

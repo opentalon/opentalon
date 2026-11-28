@@ -1476,7 +1476,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	// preparer-phase events (knowledge_retrieval / glossary_retrieval /
 	// tool_retrieval / preparer_decision) and turn_start emitted later
 	// in this turn surface as children of user_message — matching the
-	// tree shape consumers (api-plugin aggregations, Timly review UI)
+	// tree shape consumers (api-plugin aggregations, a review UI)
 	// rely on per RFC #249.
 	userMessageID := emit.EmitUserMessage(ctx, o.eventSink, userMessage)
 	ctx = emit.WithParent(ctx, userMessageID)
@@ -1617,12 +1617,12 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	// still links to the request that started the pending state. (An
 	// in-memory copy would go stale when another pod resolves the call and
 	// could route a later message into a second execution.)
-	var pendingCall *ToolCall
-	var pendingCallConfID, pendingCallPrompt string
-	var pendingCallThinking responseThinking
+	var pending pendingToolCallMeta
 	if !hidden {
-		pendingCall, pendingCallConfID, pendingCallPrompt, pendingCallThinking = loadPendingToolCall(sessions, sessionID)
+		pending = loadPendingRecord(sessions, sessionID)
 	}
+	pendingCall, paused := pending.askedCall(), pending.Subprocess
+	var ended *endedSubprocess
 	var pendingMetaClearErr error
 	if pendingCall != nil {
 		// Clear the persisted pending call up front. If this fails we MUST NOT
@@ -1638,8 +1638,8 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		// (potentially from a prior turn or even a prior pod). Empty id is
 		// the legacy/pre-instrumentation path — leave the turn_start parent.
 		resolvedCtx := ctx
-		if pendingCallConfID != "" {
-			resolvedCtx = emit.WithParent(ctx, pendingCallConfID)
+		if pending.ConfirmationRequestedID != "" {
+			resolvedCtx = emit.WithParent(ctx, pending.ConfirmationRequestedID)
 		}
 		decision, reason, resolvedBy := o.classifyConfirmationReply(ctx, userMessage, tc.Action, tc.Args)
 		// Safety override: if we couldn't clear the persisted pending call, do
@@ -1663,6 +1663,15 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				ToolCallID: tc.ID,
 				ResolvedBy: resolvedBy,
 			})
+			if c := paused; c != nil {
+				question, result := o.resumeSubprocess(ctx, sessions, sessionID, c)
+				if question != nil {
+					return question, nil
+				}
+				ended = o.settleSubprocess(sessions, sessionID, c, result)
+				toolCallConfirmed = true
+				break
+			}
 			log.Debug("tool call confirmed, executing", "plugin", tc.Plugin, "action", tc.Action)
 			result := o.executeCall(ctx, *tc)
 			// Repair phase: a failed approved call gets a bounded corrector
@@ -1675,21 +1684,15 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			// success or — if the corrected call was dispatched and failed —
 			// the corrected call plus its real error.
 			execCall := *tc
-			if repairedCall, repairedResult, replaced := o.maybeRepairToolCall(ctx, sessionID, execCall, result, pendingCallPrompt, true); replaced {
+			if repairedCall, repairedResult, replaced := o.maybeRepairToolCall(ctx, sessionID, execCall, result, pending.Prompt, true); replaced {
 				execCall, result = repairedCall, repairedResult
 			}
 			// Record in session history.
 			tr := ToolResult{CallID: execCall.ID, Content: result.Content, StructuredContent: result.StructuredContent, Error: result.Error}
 			if o.supportsNativeTools() {
-				_ = sessions.AddMessage(sessionID, pendingCallThinking.attach(provider.Message{
-					Role: provider.RoleAssistant,
-					ToolCalls: []provider.ToolCall{{
-						ID: execCall.ID, Name: toolFQN(execCall.Plugin, execCall.Action), Arguments: execCall.Args,
-					}},
-				}))
-				_ = sessions.AddMessage(sessionID, provider.Message{
-					Role: provider.RoleTool, Content: nativeToolContent(tr), ToolCallID: execCall.ID,
-				})
+				assistant, tool := nativeCallMessages(execCall, "", tr)
+				_ = sessions.AddMessage(sessionID, pending.attach(assistant))
+				_ = sessions.AddMessage(sessionID, tool)
 			} else {
 				_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleAssistant, Content: formatToolCallMessage(execCall)})
 				_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleUser, Content: o.guard.WrapContent(tr)})
@@ -1716,6 +1719,10 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				Reason:     reason,
 			})
 			log.Debug("tool call amended, re-planning", "plugin", tc.Plugin, "action", tc.Action, "reason", reason)
+			if c := paused; c != nil {
+				stopped := o.stopSubprocess(ctx, c, "the user answered its question without approving the call", turnStartedAt)
+				ended = o.settleSubprocess(sessions, sessionID, c, stopped)
+			}
 			// No return and toolCallConfirmed stays false → execution continues
 			// into the normal turn below.
 
@@ -1735,6 +1742,8 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			if pendingMetaClearErr != nil {
 				if e := sessions.SetMetadata(sessionID, "pending_tool_call", ""); e != nil {
 					log.Warn("pending_tool_call re-clear still failing; session may resurrect-and-reject next turn", "error", e)
+				} else {
+					pendingMetaClearErr = nil
 				}
 			}
 			// Rollback session to before this Run — remove the user message
@@ -1747,7 +1756,17 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			// The classifier's reason is written for the log and stays in the
 			// event; the user gets a fixed notice their client can word in
 			// their language by its action.
-			return notApprovedResult(resolvedBy, confirmationRejectedReply, "confirmation_rejected"), nil
+			res := notApprovedResult(resolvedBy, confirmationRejectedReply, "confirmation_rejected")
+			// A record not cleared keeps the sub-agent paused; the answer that clears it ends the outer call.
+			if c := paused; c != nil && pendingMetaClearErr == nil {
+				why := "the user rejected its call"
+				if resolvedBy == resolvedByFallback {
+					why = "the user's reply to its question could not be interpreted"
+				}
+				e := o.settleSubprocess(sessions, sessionID, c, o.stopSubprocess(ctx, c, why, turnStartedAt))
+				res.ToolCalls, res.Results = []ToolCall{e.call}, []ToolResult{e.result}
+			}
+			return res, nil
 		}
 	}
 
@@ -2080,19 +2099,9 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 					// Record in session history so the LLM has context.
 					tr := ToolResult{CallID: call.ID, Content: result.Content, Error: result.Error}
 					if o.supportsNativeTools() {
-						_ = sessions.AddMessage(sessionID, provider.Message{
-							Role: provider.RoleAssistant,
-							ToolCalls: []provider.ToolCall{{
-								ID:        call.ID,
-								Name:      toolFQN(call.Plugin, call.Action),
-								Arguments: call.Args,
-							}},
-						})
-						_ = sessions.AddMessage(sessionID, provider.Message{
-							Role:       provider.RoleTool,
-							Content:    nativeToolContent(tr),
-							ToolCallID: call.ID,
-						})
+						assistant, tool := nativeCallMessages(call, "", tr)
+						_ = sessions.AddMessage(sessionID, assistant)
+						_ = sessions.AddMessage(sessionID, tool)
 					} else {
 						_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleAssistant, Content: formatToolCallMessage(call)})
 						_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleUser, Content: o.guard.WrapContent(tr)})
@@ -2232,19 +2241,9 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 					// Seed session after the user message: assistant tool call, tool result.
 					if o.supportsNativeTools() {
 						// Native format: assistant with tool_calls + tool result with tool_call_id.
-						_ = sessions.AddMessage(sessionID, provider.Message{
-							Role: provider.RoleAssistant,
-							ToolCalls: []provider.ToolCall{{
-								ID:        call.ID,
-								Name:      toolFQN(call.Plugin, call.Action),
-								Arguments: call.Args,
-							}},
-						})
-						_ = sessions.AddMessage(sessionID, provider.Message{
-							Role:       provider.RoleTool,
-							Content:    nativeToolContent(toolResult),
-							ToolCallID: call.ID,
-						})
+						assistant, tool := nativeCallMessages(call, "", toolResult)
+						_ = sessions.AddMessage(sessionID, assistant)
+						_ = sessions.AddMessage(sessionID, tool)
 					} else {
 						// Text-based format: assistant + user with [plugin_output].
 						_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleAssistant, Content: formatToolCallMessage(call)})
@@ -2329,6 +2328,9 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	var totalInputCost, totalOutputCost float64
 	var totalPrice *float64
 	var modelUsed string
+	if ended != nil {
+		result.ToolCalls, result.Results, totalToolCalls = []ToolCall{ended.call}, []ToolResult{ended.result}, 1
+	}
 	defer func() {
 		if o.usageRecorder != nil {
 			if p := profile.FromContext(ctx); p != nil {
@@ -2391,6 +2393,10 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	var pairingSeen pairingReported // tool-pairing repairs already reported this turn
 	var repeatCount int
 	var lastUnrun map[string]bool // signatures of the previous response's calls answered without running
+	// The resumed outer call counts as the previous response, so the same call right after it is stopped as a repeat.
+	if ended != nil && toolCallConfirmed {
+		lastCallSig, repeatCount = toolCallSignature([]ToolCall{ended.call}), 1
+	}
 	// Phantom-completion guard state (consumed in the calls==nil branch). The
 	// model sometimes loads a write tool, resolves every parameter through
 	// lookups — and then NARRATES the mutation instead of calling it ("The
@@ -2621,25 +2627,9 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		var calls []ToolCall
 		nativeToolCalls := len(resp.ToolCalls) > 0
 		if nativeToolCalls {
+			calls = structuredCalls(resp.ToolCalls)
 			for idx, tc := range resp.ToolCalls {
-				plugin, action, _ := parseToolName(tc.Name)
-				id := tc.ID
-				if id == "" {
-					// Some providers omit the tool-call id. Synthesize a stable
-					// one (mirroring the text parser's scheme) so every
-					// downstream handle — the tool-result pairing that echoes it
-					// back to the provider, and the confirmation-prompt dedup key
-					// the chat client renders from it — always has a value.
-					id = fmt.Sprintf("call-%d", idx+1)
-				}
-				calls = append(calls, ToolCall{
-					ID:      id,
-					Plugin:  plugin,
-					Action:  action,
-					Args:    tc.Arguments,
-					FromLLM: true,
-				})
-				log.Debug("native tool call", "id", id, "name", tc.Name, "args", tc.Arguments)
+				log.Debug("native tool call", "id", calls[idx].ID, "name", tc.Name, "args", tc.Arguments)
 			}
 			log.Info("native tool calls received", "round", i+1, "count", len(calls))
 		} else {
@@ -2953,7 +2943,16 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			pluginStart := time.Now()
 			toolResult := decision.result
 			if decision.outcome == gateExecute {
-				toolResult = o.executeCall(ctx, calls[i])
+				toolResult = o.executeCall(withInteractiveTurn(ctx), calls[i])
+			}
+			if c := toolResult.Suspended; c != nil {
+				c.Call, c.ReplyText, c.UserMessage = continuationCallOf(calls[i]), replyText, userMessage
+				c.InputTokens, c.OutputTokens = perCallInput, perCallOutput
+				question, stopped := o.pauseSubprocess(ctx, sessions, sessionID, c, calls[i+1:], nativeToolCalls, &thinking, pluginStart)
+				if question != nil {
+					return question, nil
+				}
+				toolResult = stopped
 			}
 			if toolResult.NotRun {
 				unrun[toolCallSignature(calls[i:i+1])] = true
@@ -3040,21 +3039,10 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			if nativeToolCalls {
 				// Native tool calling: store assistant message with tool_calls
 				// and tool result as role=tool with tool_call_id.
-				_ = sessions.AddMessage(sessionID, takeThinking(&thinking).attach(provider.Message{
-					Role:    provider.RoleAssistant,
-					Content: replyText,
-					ToolCalls: []provider.ToolCall{{
-						ID:        call.ID,
-						Name:      toolFQN(call.Plugin, call.Action),
-						Arguments: call.Args,
-					}},
-				}))
+				assistant, tool := nativeCallMessages(call, replyText, toolResult)
 				replyText = ""
-				_ = sessions.AddMessage(sessionID, provider.Message{
-					Role:       provider.RoleTool,
-					Content:    nativeToolContent(toolResult),
-					ToolCallID: call.ID,
-				})
+				_ = sessions.AddMessage(sessionID, takeThinking(&thinking).attach(assistant))
+				_ = sessions.AddMessage(sessionID, tool)
 			} else {
 				// Text-based tool calling: store as assistant + user messages.
 				_ = sessions.AddMessage(sessionID, provider.Message{
@@ -3124,43 +3112,8 @@ func (o *Orchestrator) buildToolDefinitions(ctx context.Context) (callable, load
 			// predicate the tool-load gate enforces (toolIsNative) so the array
 			// the model sees and the calls executeCall admits cannot diverge.
 			native := toolIsNative(action, fqn, promoted)
-			// Build JSON Schema for parameters.
-			properties := make(map[string]interface{})
-			var required []string
-			for _, p := range action.Parameters {
-				schema, fromPlugin := parameterSchema(p)
-				properties[p.Name] = schema
-				if native && p.Schema != "" && !fromPlugin {
-					// The plugin went to the trouble of declaring a schema and
-					// the model is not getting it. Silence here would leave a
-					// missing enum looking exactly like a parameter that never
-					// had one.
-					slog.Warn("tool registration: unusable parameter schema, falling back to type and description",
-						"tool", fqn, "param", p.Name)
-				}
-				if p.Required {
-					required = append(required, p.Name)
-				}
-			}
-			// JSON Schema requires `required` to be an array when present. A nil
-			// []string here marshals to `"required": null`, which strict providers
-			// (Mistral) reject with 400 "Invalid tool schema: None is not of type
-			// 'array'". Omit the key entirely when no parameter is required —
-			// leniently-parsing providers (OVH gpt-oss) accept both forms.
-			params := map[string]interface{}{
-				"type":                 "object",
-				"properties":           properties,
-				"additionalProperties": false,
-			}
-			if len(required) > 0 {
-				params["required"] = required
-			}
-			td := provider.ToolDefinition{
-				Name:        fqn,
-				Description: action.Description,
-				Parameters:  params,
-				OnDemand:    !action.AlwaysInclude,
-			}
+			td := toolDefinition(fqn, action, native)
+			td.OnDemand = !action.AlwaysInclude
 			if !native {
 				loadable = append(loadable, td)
 				slog.Debug("tool registration: loadable (catalog-only, not loaded)", "tool", fqn)
@@ -3414,8 +3367,8 @@ func (o *Orchestrator) PendingConfirmationFrame(sessionID string) (content strin
 	// Tool call: the persisted blob is the single source of pending tool-call
 	// state (survives restart / failover, shared across pods) and carries the
 	// approved-intent prompt it was stored with.
-	if pending, found := readPendingToolCall(o.sessions, sessionID); found {
-		return pending.Prompt, resumedSpoken(toolConfirmationFrameMetadata(pending.ID), pending.Spoken), true
+	if pending, found, _ := readPendingToolCall(o.sessions, sessionID); found {
+		return pending.Prompt, resumedSpoken(toolConfirmationFrameMetadata(pending.frameID()), pending.Spoken), true
 	}
 
 	// Pipeline plan: in-memory only (no persistence), so this covers a live
@@ -3440,8 +3393,7 @@ const (
 	// confirmation plugin, or a call executeCall refuses by OpenTalon's own
 	// lookups); the caller executes it.
 	gateExecute gateOutcome = iota
-	// gateAwaitApproval: the user is asked and the call is stored as pending;
-	// the caller returns the question and executes nothing.
+	// gateAwaitApproval: the call needs the user's approval and executes nothing.
 	gateAwaitApproval
 	// gateAnswered: the call is answered without being executed, with an
 	// admission refusal or the refusal of its check; the caller records the
@@ -3489,7 +3441,20 @@ func (o *Orchestrator) maybeRequireConfirmation(
 	ctx context.Context, sessions SessionStoreInterface, sessionID string, call ToolCall, userMessage string,
 	interrupted []ToolCall, interruptedNative bool, thinking *responseThinking,
 ) (gateDecision, error) {
+	decision, err := o.decideConfirmation(ctx, call)
+	if err != nil || decision.outcome != gateAwaitApproval {
+		return decision, err
+	}
+	return o.raiseConfirmation(ctx, sessions, sessionID, call, userMessage, interrupted, interruptedNative, thinking), nil
+}
+
+// decideConfirmation asks nobody and stores nothing: parallel sub-agents call it concurrently.
+func (o *Orchestrator) decideConfirmation(ctx context.Context, call ToolCall) (gateDecision, error) {
 	if call.ConfirmationBypass {
+		return gateDecision{outcome: gateExecute}, nil
+	}
+	// The sub-agent's own calls pass this decision; marking _subprocess read-only would also switch off the phantom-completion guard.
+	if call.Plugin == "_subprocess" {
 		return gateDecision{outcome: gateExecute}, nil
 	}
 	// A call to a tool the model has not loaded (a native-mode catalog tool)
@@ -3506,7 +3471,7 @@ func (o *Orchestrator) maybeRequireConfirmation(
 		return gateDecision{outcome: gateExecute}, nil
 	}
 	// A call whose action does not resolve at all — a hallucinated or mangled
-	// name (e.g. plugin "timly", action "timly__load_tools") — will be refused
+	// name (e.g. plugin "depot", action "depot__load_tools") — will be refused
 	// by executeCall's not-found path, so it must not cost the user an approval
 	// either. callToUnloadedTool deliberately returns false for these (the
 	// not-found refusal owns that error), and callRequiresConfirmation below
@@ -3568,16 +3533,18 @@ func (o *Orchestrator) maybeRequireConfirmation(
 	if answered {
 		return gateDecision{outcome: gateAnswered, result: checked}, nil
 	}
-	// Narrate with the main LLM so the prompt is in the user's language and the
-	// effect (e.g. batch count) is explicit; fall back to a static template.
+	return gateDecision{outcome: gateAwaitApproval}, nil
+}
+
+func (o *Orchestrator) raiseConfirmation(
+	ctx context.Context, sessions SessionStoreInterface, sessionID string, call ToolCall, userMessage string,
+	interrupted []ToolCall, interruptedNative bool, thinking *responseThinking,
+) gateDecision {
 	var recentMsgs []provider.Message
 	if s, gerr := sessions.Get(sessionID); gerr == nil && s != nil {
 		recentMsgs = s.Messages
 	}
-	spokenQuestion, _, confirmMsg := takeSpoken(ctx, o.narrateConfirmation(ctx, recentMsgs, call, userMessage))
-	if confirmMsg == "" {
-		confirmMsg = o.confirmationFallback(call)
-	}
+	spokenQuestion, confirmMsg := o.wordConfirmation(ctx, recentMsgs, call, userMessage, "")
 	// The confirmation abandons every later call of this response — leave an
 	// explicit trace of each so the model re-issues them instead of assuming
 	// they ran (see the interrupted parameter's doc above). Position is load
@@ -3587,22 +3554,7 @@ func (o *Orchestrator) maybeRequireConfirmation(
 	// prompt row below, so a resolved prompt+reply pair stays adjacent for
 	// stripApprovedConfirmationExchanges.
 	o.recordConfirmationInterruptedCalls(sessionID, sessions, call, interrupted, interruptedNative, thinking)
-	// Store the prompt so the next turn has context for the reply/amend, and
-	// persist the confirmation-frame metadata on that row so a reloaded client
-	// rebuilds the Approve/Reject buttons from the transcript (the live frame's
-	// metadata below is transient). Same map, so reload and live path match.
-	if spokenQuestion == "" {
-		spokenQuestion = confirmMsg
-	}
-	frameMeta := speakAsIs(ctx, spokenQuestion, toolConfirmationFrameMetadata(call.ID))
-	_ = sessions.AddMessageWithMetadata(sessionID, provider.Message{Role: provider.RoleAssistant, Content: confirmMsg}, frameMeta)
-	// Buttons are deterministic approve/reject only; amend is a free-text-classifier
-	// outcome with no button by design, so the Choices set stays two-way.
-	confID := emit.EmitConfirmationRequested(ctx, o.eventSink, emit.ConfirmationRequestedArgs{
-		Prompt:     confirmMsg,
-		Choices:    []string{"approve", "reject"},
-		ToolCallID: call.ID,
-	})
+	frameMeta, confID := o.publishConfirmation(ctx, sessions, sessionID, spokenQuestion, confirmMsg, call.ID, call.ID, "")
 	// Persist the pending call — the single source of pending tool-call state,
 	// surviving restarts and shared across pods. The confirmation_requested id
 	// rides along to preserve parent linkage; the prompt is what the user
@@ -3613,7 +3565,39 @@ func (o *Orchestrator) maybeRequireConfirmation(
 	return gateDecision{outcome: gateAwaitApproval, question: &RunResult{
 		Response: confirmMsg,
 		Metadata: frameMeta,
-	}}, nil
+	}}
+}
+
+func (o *Orchestrator) wordConfirmation(ctx context.Context, recent []provider.Message, call ToolCall, userMessage, subagentTask string) (spoken, question string) {
+	spoken, _, question = takeSpoken(ctx, o.narrateConfirmation(ctx, recent, call, userMessage, subagentTask))
+	if question == "" {
+		question = o.confirmationFallback(call)
+		if subagentTask != "" {
+			question = fmt.Sprintf("A sub-agent working on the task %q asks for your approval.\n\n%s", taskPreview(subagentTask), question)
+		}
+	}
+	if spoken == "" {
+		spoken = question
+	}
+	return spoken, question
+}
+
+func (o *Orchestrator) publishConfirmation(ctx context.Context, sessions SessionStoreInterface, sessionID, spoken, question, frameID, callID, eventID string) (map[string]string, string) {
+	// Store the prompt so the next turn has context for the reply/amend, and
+	// persist the confirmation-frame metadata on that row so a reloaded client
+	// rebuilds the Approve/Reject buttons from the transcript (the live frame's
+	// metadata below is transient). Same map, so reload and live path match.
+	frameMeta := speakAsIs(ctx, spoken, toolConfirmationFrameMetadata(frameID))
+	_ = sessions.AddMessageWithMetadata(sessionID, provider.Message{Role: provider.RoleAssistant, Content: question}, frameMeta)
+	// Buttons are deterministic approve/reject only; amend is a free-text-classifier
+	// outcome with no button by design, so the Choices set stays two-way.
+	confID := emit.EmitConfirmationRequested(ctx, o.eventSink, emit.ConfirmationRequestedArgs{
+		ID:         eventID,
+		Prompt:     question,
+		Choices:    []string{"approve", "reject"},
+		ToolCallID: callID,
+	})
+	return frameMeta, confID
 }
 
 // checkBeforeConfirmation sends a call that needs the user's approval to its
@@ -3823,13 +3807,16 @@ Rules:
 // scope_token to the count + example records the preceding list call returned,
 // and phrase the question in the user's language. Returns "" on any error so the
 // caller falls back to the static template.
-func (o *Orchestrator) narrateConfirmation(ctx context.Context, recent []provider.Message, call ToolCall, userMessage string) string {
+func (o *Orchestrator) narrateConfirmation(ctx context.Context, recent []provider.Message, call ToolCall, userMessage, subagentTask string) string {
 	if o.llm == nil {
 		return ""
 	}
 	var ub strings.Builder
 	if userMessage != "" {
 		fmt.Fprintf(&ub, "User's latest request: %s\n\n", userMessage)
+	}
+	if subagentTask != "" {
+		ub.WriteString(strings.ReplaceAll(prompts.ConfirmationSubagentTask, "{{task}}", taskPreview(subagentTask)) + "\n\n")
 	}
 	fmt.Fprintf(&ub, "About to call tool %q with arguments: %v\n\n", call.Action, call.Args)
 	if len(recent) > 0 {
@@ -4325,19 +4312,9 @@ func (o *Orchestrator) executePipeline(ctx context.Context, sessionID string, p 
 		toolCalls = append(toolCalls, tc)
 		toolResults = append(toolResults, tr)
 		if o.supportsNativeTools() {
-			_ = o.sessions.AddMessage(sessionID, provider.Message{
-				Role: provider.RoleAssistant,
-				ToolCalls: []provider.ToolCall{{
-					ID:        tc.ID,
-					Name:      toolFQN(tc.Plugin, tc.Action),
-					Arguments: tc.Args,
-				}},
-			})
-			_ = o.sessions.AddMessage(sessionID, provider.Message{
-				Role:       provider.RoleTool,
-				Content:    nativeToolContent(tr),
-				ToolCallID: tc.ID,
-			})
+			assistant, tool := nativeCallMessages(tc, "", tr)
+			_ = o.sessions.AddMessage(sessionID, assistant)
+			_ = o.sessions.AddMessage(sessionID, tool)
 		} else {
 			_ = o.sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleAssistant, Content: formatToolCallMessage(tc)})
 			_ = o.sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleUser, Content: o.guard.WrapContent(tr)})
@@ -5018,26 +4995,32 @@ func (o *Orchestrator) executeCall(ctx context.Context, call ToolCall) ToolResul
 	}
 	result = o.guard.ValidateResult(call, result)
 	result = o.guard.Sanitize(result)
+	if result.Suspended != nil {
+		// A paused sub-agent call emits its tool_call_result when it ends, under this event.
+		result.Suspended.EventID = emit.ParentID(ctx)
+		return result
+	}
 	if call.FromLLM {
-		status := "ok"
-		respBody := result.Content
-		structBody := result.StructuredContent
-		if result.Error != "" {
-			status = "error"
-			respBody = result.Error
-			structBody = ""
-		}
 		// The event id rides back on the result (ToolResult.EventID) so the
 		// repair phase can parent tool_call_repair_invoked onto this event.
-		result.EventID = emit.EmitToolCallResult(ctx, o.eventSink, emit.ToolCallResultArgs{
-			CallID:     call.ID,
-			Status:     status,
-			Response:   respBody,
-			Structured: structBody,
-			LatencyMS:  time.Since(dispatchStart).Milliseconds(),
-		})
+		result.EventID = o.emitCallResult(ctx, call.ID, result, dispatchStart)
 	}
 	return result
+}
+
+// emitCallResult emits a call's tool_call_result and returns its event id.
+func (o *Orchestrator) emitCallResult(ctx context.Context, callID string, result ToolResult, dispatchStart time.Time) string {
+	status, response, structured := "ok", result.Content, result.StructuredContent
+	if result.Error != "" {
+		status, response, structured = "error", result.Error, ""
+	}
+	return emit.EmitToolCallResult(ctx, o.eventSink, emit.ToolCallResultArgs{
+		CallID:     callID,
+		Status:     status,
+		Response:   response,
+		Structured: structured,
+		LatencyMS:  time.Since(dispatchStart).Milliseconds(),
+	})
 }
 
 // emitToolCallExtracted emits tool_call_extracted for a model's call, with the
@@ -5207,7 +5190,7 @@ func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchSta
 	// model to call it again from its description. The gate keys off the set
 	// actually sent this request (recorded on ctx by the agent loop), so it fires
 	// exactly where "unloaded" is meaningful: it is a no-op for text mode and the
-	// sub-agent loop (both list every tool in full inline, no native array) and
+	// sub-agent loop (neither has a sent native array to judge by) and
 	// for host-constructed calls (FromLLM=false). Placed after the plugin /
 	// user-only gates (a hidden tool is refused for that stronger reason first)
 	// and before arg validation (loading the real schema is the actionable fix,
@@ -5654,11 +5637,36 @@ func (o *Orchestrator) RunActionResult(ctx context.Context, plugin, action strin
 		Args:   args,
 	}
 
-	result := o.executeCall(ctx, call)
+	// A plugin callback runs on the context of the call that sent it (plugin.Client.handleCallback): nothing here may ask the user.
+	result := o.executeCall(withoutInteractiveTurn(ctx), call)
 	if result.Error != "" {
 		return "", "", fmt.Errorf("%s: %s", toolFQN(plugin, action), result.Error)
 	}
 	return result.Content, result.StructuredContent, nil
+}
+
+func structuredCalls(tcs []provider.ToolCall) []ToolCall {
+	calls := make([]ToolCall, 0, len(tcs))
+	for idx, tc := range tcs {
+		plugin, action, _ := parseToolName(tc.Name)
+		id := tc.ID
+		if id == "" {
+			// Some providers omit the tool-call id. Synthesize a stable
+			// one (mirroring the text parser's scheme) so every
+			// downstream handle — the tool-result pairing that echoes it
+			// back to the provider, and the confirmation-prompt dedup key
+			// the chat client renders from it — always has a value.
+			id = fmt.Sprintf("call-%d", idx+1)
+		}
+		calls = append(calls, ToolCall{
+			ID:      id,
+			Plugin:  plugin,
+			Action:  action,
+			Args:    tc.Arguments,
+			FromLLM: true,
+		})
+	}
+	return calls
 }
 
 // nativeToolContent returns the content string for a role=tool message in
@@ -5712,6 +5720,8 @@ type pendingToolCallMeta struct {
 	// user approves. Persisted so a post-approval repair on another
 	// instance can still hand the corrector the approved intent.
 	Prompt string `json:"prompt,omitempty"`
+	// Set while a sub-agent's call is asked about; the record's own call fields stay empty then.
+	Subprocess *subprocessContinuation `json:"subprocess,omitempty"`
 	// FromLLM marks the call as LLM-originated so a restored call still
 	// passes executeCall's unknown-args validation. Rows persisted before
 	// this field unmarshal to false — exactly how they were restored then.
@@ -5723,6 +5733,27 @@ type pendingToolCallMeta struct {
 	// message the approval stores. A blob written before the fingerprint
 	// existed holds blocks without one, which are never replayed.
 	responseThinking
+}
+
+func (m pendingToolCallMeta) askedCall() *ToolCall {
+	if c := m.Subprocess; c != nil {
+		if c.Asking < 0 || c.Asking >= len(c.Children) {
+			return nil
+		}
+		waiting := c.Children[c.Asking].Waiting.toolCall()
+		return &waiting
+	}
+	if m.Plugin == "" {
+		return nil
+	}
+	return &ToolCall{ID: m.ID, Plugin: m.Plugin, Action: m.Action, Args: m.Args, FromLLM: m.FromLLM}
+}
+
+func (m pendingToolCallMeta) frameID() string {
+	if m.Subprocess != nil {
+		return m.Subprocess.questionID()
+	}
+	return m.ID
 }
 
 // responseThinking is a response's thinking blocks with the fingerprint of
@@ -5765,43 +5796,55 @@ func takeThinking(pending *responseThinking) responseThinking {
 func (o *Orchestrator) recordConfirmationInterruptedCalls(
 	sessionID string, sessions SessionStoreInterface, gated ToolCall, dropped []ToolCall, native bool, thinking *responseThinking,
 ) {
-	notice := fmt.Sprintf(
-		"NOT EXECUTED — this call was issued in the same response as %s, which is now waiting for the user's confirmation. It did not run and changed nothing. Issue it again after that confirmation is resolved if it is still needed.",
-		toolFQN(gated.Plugin, gated.Action))
-	for _, dc := range dropped {
-		result := ToolResult{CallID: dc.ID, Content: notice}
-		if native {
-			_ = sessions.AddMessage(sessionID, takeThinking(thinking).attach(provider.Message{
-				Role: provider.RoleAssistant,
-				ToolCalls: []provider.ToolCall{{
-					ID:        dc.ID,
-					Name:      toolFQN(dc.Plugin, dc.Action),
-					Arguments: dc.Args,
-				}},
-			}))
-			_ = sessions.AddMessage(sessionID, provider.Message{
-				Role:       provider.RoleTool,
-				Content:    nativeToolContent(result),
-				ToolCallID: dc.ID,
-			})
-			continue
+	if native {
+		for _, m := range interruptedCallMessages(gated, dropped, thinking) {
+			_ = sessions.AddMessage(sessionID, m)
 		}
+		return
+	}
+	for _, dc := range dropped {
 		_ = sessions.AddMessage(sessionID, provider.Message{
 			Role:    provider.RoleAssistant,
 			Content: formatToolCallMessage(dc),
 		})
 		_ = sessions.AddMessage(sessionID, provider.Message{
 			Role:    provider.RoleUser,
-			Content: o.guard.WrapContent(result),
+			Content: o.guard.WrapContent(interruptedCallResult(gated, dc)),
 		})
 	}
+}
+
+func interruptedCallMessages(gated ToolCall, dropped []ToolCall, thinking *responseThinking) []provider.Message {
+	var out []provider.Message
+	for _, dc := range dropped {
+		assistant, tool := nativeCallMessages(dc, "", interruptedCallResult(gated, dc))
+		out = append(out, takeThinking(thinking).attach(assistant), tool)
+	}
+	return out
+}
+
+// nativeCallMessages is a native call's assistant message, carrying text, and the tool message with its result.
+func nativeCallMessages(call ToolCall, text string, result ToolResult) (assistant, tool provider.Message) {
+	assistant = provider.Message{
+		Role:      provider.RoleAssistant,
+		Content:   text,
+		ToolCalls: []provider.ToolCall{{ID: call.ID, Name: toolFQN(call.Plugin, call.Action), Arguments: call.Args}},
+	}
+	tool = provider.Message{Role: provider.RoleTool, Content: nativeToolContent(result), ToolCallID: call.ID}
+	return assistant, tool
+}
+
+func interruptedCallResult(gated, dropped ToolCall) ToolResult {
+	return ToolResult{CallID: dropped.ID, Content: fmt.Sprintf(
+		"NOT EXECUTED — this call was issued in the same response as %s, which is now waiting for the user's confirmation. It did not run and changed nothing. Issue it again after that confirmation is resolved if it is still needed.",
+		toolFQN(gated.Plugin, gated.Action))}
 }
 
 // savePendingToolCall persists the pending call with the thinking in
 // *thinking, which it takes (takeThinking); spoken says it was raised in a
 // spoken turn.
 func savePendingToolCall(sessions SessionStoreInterface, sessionID string, tc *ToolCall, confirmationRequestedID, prompt string, spoken bool, thinking *responseThinking) {
-	meta := pendingToolCallMeta{
+	_ = writePendingToolCall(sessions, sessionID, pendingToolCallMeta{
 		ID:                      tc.ID,
 		Plugin:                  tc.Plugin,
 		Action:                  tc.Action,
@@ -5811,12 +5854,27 @@ func savePendingToolCall(sessions SessionStoreInterface, sessionID string, tc *T
 		FromLLM:                 tc.FromLLM,
 		Spoken:                  spoken,
 		responseThinking:        takeThinking(thinking),
-	}
+	})
+}
+
+func writePendingToolCall(sessions SessionStoreInterface, sessionID string, meta pendingToolCallMeta) error {
 	data, err := json.Marshal(meta)
 	if err != nil {
-		return
+		return err
 	}
-	_ = sessions.SetMetadata(sessionID, "pending_tool_call", string(data))
+	return sessions.SetMetadata(sessionID, "pending_tool_call", string(data))
+}
+
+// Only Run calls it, inside the turn lock: it clears a record that cannot be read.
+func loadPendingRecord(sessions SessionStoreInterface, sessionID string) pendingToolCallMeta {
+	meta, _, err := readPendingToolCall(sessions, sessionID)
+	if err != nil {
+		slog.Warn("pending tool call cannot be read; clearing it", "session", sessionID, "error", err)
+		if err := sessions.SetMetadata(sessionID, "pending_tool_call", ""); err != nil {
+			slog.Warn("unreadable pending tool call not cleared", "session", sessionID, "error", err)
+		}
+	}
+	return meta
 }
 
 // loadPendingToolCall restores the pending tool call from session metadata.
@@ -5825,28 +5883,25 @@ func savePendingToolCall(sessions SessionStoreInterface, sessionID string, tc *T
 // the field or nothing was captured), and the thinking of the response that
 // issued the call.
 func loadPendingToolCall(sessions SessionStoreInterface, sessionID string) (*ToolCall, string, string, responseThinking) {
-	meta, found := readPendingToolCall(sessions, sessionID)
-	if !found {
-		return nil, "", "", responseThinking{}
-	}
-	return &ToolCall{ID: meta.ID, Plugin: meta.Plugin, Action: meta.Action, Args: meta.Args, FromLLM: meta.FromLLM}, meta.ConfirmationRequestedID, meta.Prompt, meta.responseThinking
+	meta := loadPendingRecord(sessions, sessionID)
+	return meta.askedCall(), meta.ConfirmationRequestedID, meta.Prompt, meta.responseThinking
 }
 
 // readPendingToolCall returns the persisted pending call as stored; found is
 // false when none is, or it cannot be read.
-func readPendingToolCall(sessions SessionStoreInterface, sessionID string) (meta pendingToolCallMeta, found bool) {
-	sess, err := sessions.Get(sessionID)
-	if err != nil || sess == nil {
-		return pendingToolCallMeta{}, false
+func readPendingToolCall(sessions SessionStoreInterface, sessionID string) (meta pendingToolCallMeta, found bool, err error) {
+	sess, gerr := sessions.Get(sessionID)
+	if gerr != nil || sess == nil {
+		return pendingToolCallMeta{}, false, nil
 	}
 	raw := sess.Metadata["pending_tool_call"]
 	if raw == "" {
-		return pendingToolCallMeta{}, false
+		return pendingToolCallMeta{}, false, nil
 	}
-	if json.Unmarshal([]byte(raw), &meta) != nil {
-		return pendingToolCallMeta{}, false
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+		return pendingToolCallMeta{}, false, err
 	}
-	return meta, true
+	return meta, true, nil
 }
 
 // toolCallSignature builds a deterministic string from a set of tool calls
@@ -5953,50 +6008,27 @@ func expectedToolsFromContext(ctx context.Context) []*pipeline.Step {
 //
 // Presence of the value marks "this request surfaced tools via the native
 // array". The agent loop sets it per round when native tool calling is on;
-// text-mode requests, the sub-agent loop (which lists every tool in full inline
-// in its prompt, no native array), and any non-agent-loop caller never set it —
-// so the gate is a no-op there, exactly matching where "unloaded" is a
-// meaningful concept. Gating against the set actually sent (rather than
-// re-deriving loadedness from session state) keeps the array the model saw and
-// the calls the gate admits identical by construction, needs no per-call state
-// read, and cannot be thrown off by a mid-turn demotion / eviction / store blip.
+// the sub-agent loop sets the tools it offers the sub-agent; text-mode requests
+// and any other caller never set it, so the gate is a no-op there, exactly
+// matching where "unloaded" is a meaningful concept. An empty set present
+// refuses every tool; an absent one refuses none. Gating against the set
+// actually sent (rather than re-deriving loadedness from session state) keeps
+// the array the model saw and the calls the gate admits identical by
+// construction, needs no per-call state read, and cannot be thrown off by a
+// mid-turn demotion / eviction / store blip.
 type sentNativeToolsKey struct{}
 
-// sentNativeToolsVal is the ctx payload for the native tool set. active
-// distinguishes three states that a bare map cannot: key ABSENT (no native
-// array in this scope — the default), active=true (a native array WAS sent;
-// fqns is it, possibly empty), and active=false (a nested scope explicitly has
-// NO native array and must neutralize an inherited parent value — see
-// withoutSentNativeTools). Collapsing "empty array sent" into "no array sent"
-// would be wrong: the former should refuse every tool, the latter none.
-type sentNativeToolsVal struct {
-	fqns   map[string]struct{}
-	active bool
-}
-
 func withSentNativeTools(ctx context.Context, fqns map[string]struct{}) context.Context {
-	return context.WithValue(ctx, sentNativeToolsKey{}, sentNativeToolsVal{fqns: fqns, active: true})
-}
-
-// withoutSentNativeTools marks the current scope as surfacing NO native array,
-// overriding any set inherited from a parent ctx. The sub-agent loop uses it:
-// it derives its ctx from the caller (which carries the caller's sent set) but
-// lists every tool in full inline in its own prompt with no native array, so
-// the tool-load gate must be a no-op inside it — not enforce the PARENT's set.
-func withoutSentNativeTools(ctx context.Context) context.Context {
-	return context.WithValue(ctx, sentNativeToolsKey{}, sentNativeToolsVal{active: false})
+	return context.WithValue(ctx, sentNativeToolsKey{}, fqns)
 }
 
 // sentNativeToolsFromContext returns the native tool set sent this request and
 // true when the current scope surfaced tools natively. ok == false means no
-// native array was sent (text mode, the sub-agent loop, or a non-agent-loop
-// caller), and the gate must not fire.
+// native array was sent (text mode, a caller outside both loops), and the gate
+// must not fire.
 func sentNativeToolsFromContext(ctx context.Context) (map[string]struct{}, bool) {
-	v, ok := ctx.Value(sentNativeToolsKey{}).(sentNativeToolsVal)
-	if !ok || !v.active {
-		return nil, false
-	}
-	return v.fqns, true
+	fqns, ok := ctx.Value(sentNativeToolsKey{}).(map[string]struct{})
+	return fqns, ok
 }
 
 // Recovery hints: what the agent loop tells the model after a reply it cannot
@@ -6789,7 +6821,7 @@ func (o *Orchestrator) SyncActions(ctx context.Context) {
 // refreshed by the periodic capability poll.
 //
 // A plugin exposed under alias names (e.g. the mcp bridge appears in the corpus
-// as "timly") is stored under those alias names — matching the startup
+// as "depot") is stored under those alias names — matching the startup
 // SyncActions, which iterates the alias-expanded ListCapabilities. We therefore
 // sync under the alias identity, not the raw plugin name; syncing the raw name
 // would write a duplicate corpus under a plugin name that retrieval never
