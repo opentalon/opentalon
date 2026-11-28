@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/opentalon/opentalon/internal/actor"
 	"github.com/opentalon/opentalon/internal/profile"
@@ -67,20 +68,20 @@ func (o *Orchestrator) callDeadline(call ToolCall) time.Duration {
 
 // subprocessRequest is parsed from the LLM's _subprocess.run tool call args.
 type subprocessRequest struct {
-	Task          string
-	AllowedTools  []string
-	MaxIterations int
+	Task          string   `json:"task"`
+	AllowedTools  []string `json:"allowed_tools,omitempty"`
+	MaxIterations int      `json:"max_iterations,omitempty"`
 	// NoTools runs the sub-agent with zero tools: none are advertised and any
 	// tool call is refused. It is distinct from an empty AllowedTools (which
 	// means "all tools") — set by tools:"none" for a pure-reasoning turn that
 	// must answer directly, e.g. a judgement call that must not have side effects
 	// from a prompt-injected task.
-	NoTools bool
+	NoTools bool `json:"no_tools,omitempty"`
 	// Model is the chat model id the sub-agent runs on; empty means the
 	// parent sub-agent's model, or the default model at the top level. It must
 	// be one of SubprocessConfig.Models. Only host-side RunAction callers may
 	// set it; the LLM cannot (see checkSubprocessModel).
-	Model string
+	Model string `json:"model,omitempty"`
 }
 
 // subprocessDepthKey is the context key for tracking subprocess nesting depth.
@@ -95,12 +96,33 @@ func subprocessDepth(ctx context.Context) int {
 	return v
 }
 
+// Only the model's call in the agent loop may ask the user: only the agent loop takes the answer on the next turn.
+type interactiveTurnKey struct{}
+
+func withInteractiveTurn(ctx context.Context) context.Context {
+	return context.WithValue(ctx, interactiveTurnKey{}, true)
+}
+
+func withoutInteractiveTurn(ctx context.Context) context.Context {
+	return context.WithValue(ctx, interactiveTurnKey{}, false)
+}
+
+func isInteractiveTurn(ctx context.Context) bool {
+	interactive, _ := ctx.Value(interactiveTurnKey{}).(bool)
+	return interactive
+}
+
+const subprocessNeedsNativeTools = "sub-agents need native tool calling, which this deployment's models do not support"
+
 // subprocessExecutor implements PluginExecutor for the built-in _subprocess plugin.
 type subprocessExecutor struct {
 	orch *Orchestrator
 }
 
 func (s *subprocessExecutor) Execute(ctx context.Context, call ToolCall) ToolResult {
+	if !s.orch.supportsNativeTools() {
+		return ToolResult{CallID: call.ID, Error: subprocessNeedsNativeTools}
+	}
 	ctx = s.orch.withPluginStage(ctx, call)
 	if call.Action == "parallel" {
 		return s.executeParallel(ctx, call)
@@ -108,7 +130,7 @@ func (s *subprocessExecutor) Execute(ctx context.Context, call ToolCall) ToolRes
 
 	req, err := parseSubprocessRequest(call.Args)
 	if err == nil {
-		req.Model, err = s.orch.resolveSubprocessModel(ctx, call, req.Model)
+		req, err = s.orch.resolveSubprocessRequest(ctx, call, req)
 	}
 	if err != nil {
 		return ToolResult{CallID: call.ID, Error: err.Error()}
@@ -133,6 +155,9 @@ func (s *subprocessExecutor) Execute(ctx context.Context, call ToolCall) ToolRes
 	if err != nil {
 		return ToolResult{CallID: call.ID, Error: fmt.Sprintf("subprocess failed: %v", err)}
 	}
+	if result.Paused != nil {
+		return ToolResult{CallID: call.ID, Suspended: &subprocessContinuation{Children: []subprocessChild{*result.Paused}}}
+	}
 
 	return ToolResult{CallID: call.ID, Content: result.Response}
 }
@@ -153,7 +178,7 @@ type parallelTaskResult struct {
 func (s *subprocessExecutor) executeParallel(ctx context.Context, call ToolCall) ToolResult {
 	reqs, err := parseParallelRequest(call.Args)
 	for i := 0; err == nil && i < len(reqs); i++ {
-		reqs[i].Model, err = s.orch.resolveSubprocessModel(ctx, call, reqs[i].Model)
+		reqs[i], err = s.orch.resolveSubprocessRequest(ctx, call, reqs[i])
 	}
 	if err != nil {
 		return ToolResult{CallID: call.ID, Error: err.Error()}
@@ -161,7 +186,7 @@ func (s *subprocessExecutor) executeParallel(ctx context.Context, call ToolCall)
 
 	// Depth clamp mirrors the run path: a parallel call already at the depth
 	// cap spawns nothing. Children run one level deeper; because _subprocess is
-	// excluded from sub-agent prompts, they cannot recurse into more parallel/run.
+	// excluded from a sub-agent's tools, they cannot recurse into more parallel/run.
 	currentDepth := subprocessDepth(ctx)
 	maxDepth := s.orch.subprocessConfig.MaxDepth
 	if maxDepth <= 0 {
@@ -187,12 +212,12 @@ func (s *subprocessExecutor) executeParallel(ctx context.Context, call ToolCall)
 	// MaxConcurrentSessions > 1 (or, hypothetically, several parallel calls in
 	// one turn) — see the config note on max_parallel. This is also the first
 	// place runSubprocess runs concurrently within a single session, so every
-	// shared dependency it touches (o.llm, o.executeCall, o.parser, o.guard,
+	// shared dependency it touches (o.llm, o.executeCall, o.guard,
 	// o.pluginCallObserver) must be safe for concurrent use — the same contract
 	// that already lets MaxConcurrentSessions > 1 run turns in parallel. The one
 	// observer implementation, metrics.Collector, is goroutine-safe (Prometheus
 	// CounterVec ops are).
-	results := make([]parallelTaskResult, len(reqs))
+	children := make([]subprocessChild, len(reqs))
 	sem := make(chan struct{}, maxParallel)
 	var wg sync.WaitGroup
 	for i, req := range reqs {
@@ -202,20 +227,32 @@ func (s *subprocessExecutor) executeParallel(ctx context.Context, call ToolCall)
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			results[i].Task = req.Task
 			res, err := s.orch.runSubprocess(ctx, req, currentDepth+1)
-			if err != nil {
-				results[i].Error = fmt.Sprintf("subprocess failed: %v", err)
-				return
+			if err == nil && res.Paused != nil {
+				children[i] = *res.Paused
+			} else {
+				children[i] = subprocessChild{Request: req}
+				children[i].finish(res, err)
 			}
-			results[i].Response = res.Response
-			results[i].Iterations = res.Iterations
+			children[i].Position = i
 		}(i, req)
 	}
 	wg.Wait()
 
+	c := &subprocessContinuation{Children: children}
+	if c.Asking = c.waitingChild(); c.Asking >= 0 {
+		log.Info("parallel subprocess paused for the user's approval", "tasks", len(reqs))
+		return ToolResult{CallID: call.ID, Suspended: c}
+	}
 	log.Info("parallel subprocess completed", "tasks", len(reqs))
+	return joinParallel(call.ID, children)
+}
 
+func joinParallel(callID string, children []subprocessChild) ToolResult {
+	results := make([]parallelTaskResult, len(children))
+	for i, child := range children {
+		results[i] = *child.Result
+	}
 	var sb strings.Builder
 	for i, r := range results {
 		fmt.Fprintf(&sb, "## Task %d: %s\n", i+1, r.Task)
@@ -233,30 +270,34 @@ func (s *subprocessExecutor) executeParallel(ctx context.Context, call ToolCall)
 	// Error ignored: parallelTaskResult is a flat struct of strings/ints, which
 	// json.Marshal cannot fail on. structured is "" on the impossible error.
 	structured, _ := json.Marshal(results)
-	return ToolResult{CallID: call.ID, Content: strings.TrimRight(sb.String(), "\n"), StructuredContent: string(structured)}
+	return ToolResult{CallID: callID, Content: strings.TrimRight(sb.String(), "\n"), StructuredContent: string(structured)}
 }
 
 // subprocessResult is the outcome of a subprocess execution.
 type subprocessResult struct {
 	Response   string
 	Iterations int
+	Ran        []ranCall
+	Paused     *subprocessChild
 }
 
 // runSubprocess runs a mini agent loop for a focused sub-task.
 func (o *Orchestrator) runSubprocess(ctx context.Context, req subprocessRequest, depth int) (*subprocessResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, o.subprocessTimeout())
-	defer cancel()
+	return o.continueSubprocess(ctx, subprocessChild{
+		Request: req, Depth: depth, Remaining: o.subprocessTimeout(),
+		Messages: []provider.Message{
+			{Role: provider.RoleSystem, Content: buildSubprocessSystemPrompt(req)},
+			{Role: provider.RoleUser, Content: req.Task},
+		},
+	})
+}
 
-	ctx = withSubprocessDepth(ctx, depth)
-	if req.Model != "" {
-		ctx = context.WithValue(ctx, subprocessModelKey{}, req.Model)
-	}
-	// The sub-agent loop lists every allowed tool in full inline in its own
-	// prompt and sends NO native tools array, so the tool-load gate must be a
-	// no-op for its child calls. This ctx is derived from the caller's, which
-	// carries the caller's sent native set; neutralize it so the gate does not
-	// wrongly enforce the PARENT's array against the sub-agent's tools.
-	ctx = withoutSentNativeTools(ctx)
+func (o *Orchestrator) continueSubprocess(ctx context.Context, child subprocessChild) (*subprocessResult, error) {
+	req := child.Request
+	deadline := time.Now().Add(child.Remaining)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	ctx, tools, mayAsk := o.subprocessScope(ctx, req, child.Depth)
 
 	maxIter := req.MaxIterations
 	if maxIter <= 0 {
@@ -278,25 +319,16 @@ func (o *Orchestrator) runSubprocess(ctx context.Context, req subprocessRequest,
 		maxIter = 1
 	}
 
-	log := slog.With("component", "subprocess", "depth", depth)
-	taskPreview := req.Task
-	if len(taskPreview) > 100 {
-		taskPreview = taskPreview[:100] + "..."
-	}
-	log.Info("subprocess started", "task", taskPreview, "max_iterations", maxIter, "allowed_tools", len(req.AllowedTools), "model", req.Model)
+	log := slog.With("component", "subprocess", "depth", child.Depth)
+	log.Info("subprocess started", "task", taskPreview(req.Task), "max_iterations", maxIter, "allowed_tools", len(req.AllowedTools), "model", req.Model,
+		"iterations", child.Iterations)
 
-	systemPrompt := o.buildSubprocessSystemPrompt(ctx, req)
-
-	messages := []provider.Message{
-		{Role: provider.RoleSystem, Content: systemPrompt},
-		{Role: provider.RoleUser, Content: req.Task},
-	}
-
-	result := &subprocessResult{}
-	for i := 0; i < maxIter; i++ {
+	messages := child.Messages
+	result := &subprocessResult{Ran: child.Ran}
+	for i := child.Iterations; i < maxIter; i++ {
 		guardedMessages, blocked, err := o.runGuardPlugins(ctx, messages)
 		if err != nil {
-			return nil, fmt.Errorf("subprocess guard: %w", err)
+			return result, fmt.Errorf("subprocess guard: %w", err)
 		}
 		if blocked != nil {
 			result.Response = blocked.Response
@@ -305,9 +337,9 @@ func (o *Orchestrator) runSubprocess(ctx context.Context, req subprocessRequest,
 			return result, nil
 		}
 
-		resp, err := o.llm.Complete(ctx, &provider.CompletionRequest{Messages: guardedMessages, Model: req.Model})
+		resp, err := o.llm.Complete(ctx, &provider.CompletionRequest{Messages: guardedMessages, Model: req.Model, Tools: tools})
 		if err != nil {
-			return nil, fmt.Errorf("subprocess LLM: %w", err)
+			return result, fmt.Errorf("subprocess LLM: %w", err)
 		}
 		model := resp.Model
 		if model == "" {
@@ -316,45 +348,41 @@ func (o *Orchestrator) runSubprocess(ctx context.Context, req subprocessRequest,
 		o.observePluginUsage(ctx, model, resp.Usage)
 		o.recordSubprocessUsage(ctx, model, resp.Usage)
 
-		calls := o.parser.Parse(resp.Content)
-		if calls == nil {
+		calls := structuredCalls(resp.ToolCalls)
+		if len(calls) == 0 {
 			result.Response = StripInternalBlocks(resp.Content)
 			result.Iterations = i + 1
 			log.Info("subprocess completed", "iterations", result.Iterations)
 			return result, nil
 		}
 
-		perCallInput, perCallOutput := 0, 0
-		if len(calls) > 0 {
-			perCallInput = resp.Usage.InputTokens / len(calls)
-			perCallOutput = resp.Usage.OutputTokens / len(calls)
-		}
+		perCallInput := resp.Usage.InputTokens / len(calls)
+		perCallOutput := resp.Usage.OutputTokens / len(calls)
 
-		for _, call := range calls {
-			call.FromLLM = true
-
-			if !isSubprocessToolAllowed(call, req) {
-				tr := ToolResult{
-					CallID: call.ID,
-					Error:  fmt.Sprintf("tool %s not allowed in this subprocess", toolFQN(call.Plugin, call.Action)),
+		// The response's thinking and text go on its first call's message only, as in the main loop: a replay sends each once.
+		thinking := responseThinking{Blocks: resp.Thinking, Fingerprint: resp.ThinkingFingerprint}
+		text := resp.Content
+		for k, call := range calls {
+			toolResult, outcome, err := o.subprocessCall(ctx, call, mayAsk, perCallInput, perCallOutput)
+			if err != nil {
+				return result, fmt.Errorf("subprocess call check: %w", err)
+			}
+			if outcome == gateAwaitApproval {
+				messages = append(messages, interruptedCallMessages(call, calls[k+1:], &thinking)...)
+				log.Info("subprocess paused for the user's approval", "iterations", i+1, "plugin", call.Plugin, "action", call.Action)
+				child.Messages, child.Iterations, child.Remaining, child.Ran = messages, i+1, time.Until(deadline), result.Ran
+				child.Waiting = waitingCall{
+					continuationCall: continuationCallOf(call), Text: text, responseThinking: takeThinking(&thinking),
+					InputTokens: perCallInput, OutputTokens: perCallOutput,
 				}
-				messages = append(messages,
-					provider.Message{Role: provider.RoleAssistant, Content: formatToolCallMessage(call)},
-					provider.Message{Role: provider.RoleUser, Content: o.guard.WrapContent(tr)},
-				)
-				continue
+				return &subprocessResult{Paused: &child}, nil
 			}
-
-			toolResult := o.executeCall(ctx, call)
-
-			if o.pluginCallObserver != nil {
-				o.pluginCallObserver.ObservePluginCall(call.Plugin, call.Action, toolResult.Error != "", perCallInput, perCallOutput)
+			if outcome == gateExecute {
+				result.Ran = append(result.Ran, ranCall{continuationCall: continuationCallOf(call), Error: toolResult.Error})
 			}
-
-			messages = append(messages,
-				provider.Message{Role: provider.RoleAssistant, Content: formatToolCallMessage(call)},
-				provider.Message{Role: provider.RoleUser, Content: o.guard.WrapContent(toolResult)},
-			)
+			assistant, tool := nativeCallMessages(call, text, toolResult)
+			messages = append(messages, takeThinking(&thinking).attach(assistant), tool)
+			text = ""
 		}
 	}
 
@@ -362,6 +390,56 @@ func (o *Orchestrator) runSubprocess(ctx context.Context, req subprocessRequest,
 	result.Iterations = maxIter
 	log.Warn("subprocess hit iteration limit", "iterations", maxIter)
 	return result, nil
+}
+
+func (o *Orchestrator) subprocessCall(ctx context.Context, call ToolCall, mayAsk bool, inputTokens, outputTokens int) (ToolResult, gateOutcome, error) {
+	name := toolFQN(call.Plugin, call.Action)
+	if !o.offeredToSubprocess(ctx, call) {
+		return ToolResult{CallID: call.ID, Error: fmt.Sprintf("tool %s not allowed in this subprocess", name)}, gateAnswered, nil
+	}
+	decision, err := o.decideConfirmation(ctx, call)
+	if err != nil {
+		return ToolResult{}, gateAnswered, err
+	}
+	switch decision.outcome {
+	case gateAnswered:
+		return decision.result, gateAnswered, nil
+	case gateAwaitApproval:
+		if mayAsk {
+			return ToolResult{}, gateAwaitApproval, nil
+		}
+		return ToolResult{CallID: call.ID, Error: fmt.Sprintf(
+			"tool %s needs the user's approval, which this sub-agent cannot ask for; the call did not run", name)}, gateAnswered, nil
+	}
+	return o.executeSubprocessCall(ctx, call, inputTokens, outputTokens), gateExecute, nil
+}
+
+// A sub-agent's call names a tool as the agent loop's calls do. A tool it was not
+// offered is refused, never loaded on call: a load would change the parent's tools.
+func (o *Orchestrator) offeredToSubprocess(ctx context.Context, call ToolCall) bool {
+	action := o.resolveAction(call.Plugin, call.Action)
+	if action == nil {
+		return false
+	}
+	offered, _ := sentNativeToolsFromContext(ctx)
+	_, ok := offered[toolFQN(call.Plugin, action.Name)]
+	return ok
+}
+
+func (o *Orchestrator) executeSubprocessCall(ctx context.Context, call ToolCall, inputTokens, outputTokens int) ToolResult {
+	result := o.executeCall(ctx, call)
+	if o.pluginCallObserver != nil {
+		o.pluginCallObserver.ObservePluginCall(call.Plugin, call.Action, result.Error != "", inputTokens, outputTokens)
+	}
+	return result
+}
+
+func subprocessContext(ctx context.Context, req subprocessRequest, depth int) (_ context.Context, mayAsk bool) {
+	ctx = withSubprocessDepth(ctx, depth)
+	if req.Model != "" {
+		ctx = context.WithValue(ctx, subprocessModelKey{}, req.Model)
+	}
+	return withoutInteractiveTurn(ctx), isInteractiveTurn(ctx)
 }
 
 func (o *Orchestrator) recordSubprocessUsage(ctx context.Context, model string, u provider.Usage) {
@@ -382,78 +460,102 @@ func (o *Orchestrator) recordSubprocessUsage(ctx context.Context, model string, 
 		model, p.Kind, p.SystemSource, u.InputTokens, u.OutputTokens, 0, u.InputCost, u.OutputCost, u.Price)
 }
 
-// buildSubprocessSystemPrompt builds a focused system prompt for a subprocess
-// with only the allowed tools listed. It excludes _subprocess itself to prevent fork bombs.
-func (o *Orchestrator) buildSubprocessSystemPrompt(ctx context.Context, req subprocessRequest) string {
+func taskPreview(task string) string {
+	if len(task) <= 100 {
+		return task
+	}
+	cut := 100
+	for cut > 0 && !utf8.RuneStart(task[cut]) {
+		cut--
+	}
+	return task[:cut] + "..."
+}
+
+func buildSubprocessSystemPrompt(req subprocessRequest) string {
 	var sb strings.Builder
 	sb.WriteString(prompts.SubprocessPreamble)
 
-	// No tools requested: advertise none and answer directly. Listing tools the
-	// sub-agent isn't allowed to call would only invite refused calls.
 	if req.NoTools {
 		sb.WriteString("\nYou have no tools available. Answer the task directly from what you are given.\n")
-		return sb.String()
 	}
+	return sb.String()
+}
 
-	// Build allowlist set for fast lookup.
-	allowSet := make(map[string]bool, len(req.AllowedTools))
+// subprocessScope is a sub-agent's context with the tools it is offered as its native
+// array: the tool-load gate judges its calls by that array, never by the parent's.
+func (o *Orchestrator) subprocessScope(ctx context.Context, req subprocessRequest, depth int) (context.Context, []provider.ToolDefinition, bool) {
+	ctx, mayAsk := subprocessContext(ctx, req, depth)
+	offered, tools := o.subprocessTools(ctx, req)
+	return withSentNativeTools(ctx, offered), tools, mayAsk
+}
+
+// An allowlist only narrows the tools the caller may use, never adds to them.
+func (o *Orchestrator) subprocessTools(ctx context.Context, req subprocessRequest) (map[string]struct{}, []provider.ToolDefinition) {
+	if req.NoTools {
+		return nil, nil
+	}
+	callerTools := allowedToolsSet(ctx, o)
+	listed := make(map[string]bool, len(req.AllowedTools))
 	for _, t := range req.AllowedTools {
-		allowSet[t] = true
+		listed[t] = true
 	}
-	hasAllowlist := len(allowSet) > 0
-
-	// Don't list preparer/guard actions.
-	internalActions := make(map[string]bool)
-	for _, prep := range o.preparers {
-		internalActions[toolFQN(prep.Plugin, prep.Action)] = true
-	}
-	for _, g := range o.guards {
-		internalActions[toolFQN(g.Plugin, g.Action)] = true
-	}
-
-	allowedPlugins := o.resolveAllowedPlugins(ctx)
-	caps := o.registry.ListCapabilities()
-
-	for _, cap := range caps {
-		// Exclude _subprocess to prevent recursion.
+	permitted := make(map[string]struct{})
+	var defs []provider.ToolDefinition
+	for _, cap := range o.registry.ListCapabilities() {
 		if cap.Name == "_subprocess" {
 			continue
 		}
-
-		if !o.pluginAllowed(cap, allowedPlugins) {
-			continue
-		}
-
-		var visibleActions []Action
 		for _, action := range cap.Actions {
-			if internalActions[toolFQN(cap.Name, action.Name)] || action.UserOnly {
+			fqn := toolFQN(cap.Name, action.Name)
+			if _, ok := callerTools[fqn]; !ok {
 				continue
 			}
-			if hasAllowlist && !allowSet[toolFQN(cap.Name, action.Name)] {
+			if len(listed) > 0 && !listed[fqn] {
 				continue
 			}
-			visibleActions = append(visibleActions, action)
+			permitted[fqn] = struct{}{}
+			defs = append(defs, toolDefinition(fqn, action, true))
 		}
-
-		if len(visibleActions) == 0 {
-			continue
-		}
-
-		fmt.Fprintf(&sb, "## %s\n%s\n", cap.Name, cap.Description)
-		for _, action := range visibleActions {
-			fmt.Fprintf(&sb, "- %s: %s\n", toolFQN(cap.Name, action.Name), action.Description)
-			for _, p := range action.Parameters {
-				reqMark := ""
-				if p.Required {
-					reqMark = " (required)"
-				}
-				fmt.Fprintf(&sb, "  - %s: %s%s\n", p.Name, p.Description, reqMark)
-			}
-		}
-		sb.WriteString("\n")
 	}
+	return permitted, defs
+}
 
-	return sb.String()
+// resolveSubprocessRequest resolves the model and the tool names of a parsed
+// request; one it cannot resolve fails the call before the sub-agent starts.
+func (o *Orchestrator) resolveSubprocessRequest(ctx context.Context, call ToolCall, req subprocessRequest) (subprocessRequest, error) {
+	var err error
+	if req.Model, err = o.resolveSubprocessModel(ctx, call, req.Model); err != nil {
+		return req, err
+	}
+	req.AllowedTools, err = o.resolveSubprocessTools(ctx, req.AllowedTools)
+	return req, err
+}
+
+// resolveSubprocessTools resolves each tool name the caller lists for a
+// sub-agent as load_tools resolves it (resolveVisibleTool), so it names the
+// tool by every name the agent loop calls it by, and returns the canonical
+// names subprocessTools compares. A name that is no tool the caller may use,
+// or _subprocess itself, fails loudly: a sub-agent without the tool its task
+// needs would only report that it could not do it.
+func (o *Orchestrator) resolveSubprocessTools(ctx context.Context, names []string) ([]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	allowed, allowedPlugins := allowedToolsSet(ctx, o), o.resolveAllowedPlugins(ctx)
+	var resolved, unknown []string
+	for _, name := range names {
+		fqn, ok := o.resolveVisibleTool(name, allowed, allowedPlugins)
+		if plugin, _, _ := parseToolName(fqn); !ok || plugin == "_subprocess" {
+			unknown = append(unknown, name)
+		} else if !slices.Contains(resolved, fqn) {
+			resolved = append(resolved, fqn)
+		}
+	}
+	if len(unknown) > 0 {
+		return nil, fmt.Errorf("unknown tool %s for the sub-agent, so it did not start; name each tool as in your tool list",
+			strings.Join(unknown, ", "))
+	}
+	return resolved, nil
 }
 
 // resolveSubprocessModel returns the model a sub-agent runs on. An explicit
@@ -569,26 +671,3 @@ func parseParallelRequest(args map[string]string) ([]subprocessRequest, error) {
 // empty allowlist already means "all tools", and a caller needs a way to say the
 // opposite (a pure-reasoning turn with no side effects).
 const noToolsSentinel = "none"
-
-// isSubprocessToolAllowed checks whether a tool call is permitted in a subprocess.
-// _subprocess is always blocked (prevents fork bombs). With NoTools, nothing is
-// permitted. Otherwise, when an allowlist is provided only listed tools are
-// permitted; when empty, all tools except _subprocess are allowed.
-func isSubprocessToolAllowed(call ToolCall, req subprocessRequest) bool {
-	if call.Plugin == "_subprocess" {
-		return false
-	}
-	if req.NoTools {
-		return false
-	}
-	if len(req.AllowedTools) == 0 {
-		return true
-	}
-	key := toolFQN(call.Plugin, call.Action)
-	for _, t := range req.AllowedTools {
-		if t == key {
-			return true
-		}
-	}
-	return false
-}

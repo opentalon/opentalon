@@ -2,16 +2,106 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/opentalon/opentalon/internal/profile"
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 )
+
+type nativeLLM struct{ LLMClient }
+
+func (nativeLLM) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureTools }
+
+type subagentLLM struct {
+	mu       sync.Mutex
+	parent   []provider.CompletionResponse
+	children map[string][]provider.CompletionResponse
+	requests []provider.CompletionRequest
+}
+
+func (l *subagentLLM) Complete(_ context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(req.Messages) < 2 || req.Messages[0].Role != provider.RoleSystem ||
+		!strings.HasPrefix(req.Messages[0].Content, prompts.SubprocessPreamble) {
+		return popReply(&l.parent), nil
+	}
+	rec := *req
+	rec.Messages = slices.Clone(req.Messages)
+	l.requests = append(l.requests, rec)
+	task := req.Messages[1].Content
+	script := l.children[task]
+	reply := popReply(&script)
+	if l.children != nil {
+		l.children[task] = script
+	}
+	return reply, nil
+}
+
+func (*subagentLLM) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureTools }
+
+func popReply(script *[]provider.CompletionResponse) *provider.CompletionResponse {
+	if len(*script) == 0 {
+		return &provider.CompletionResponse{Content: "done"}
+	}
+	r := (*script)[0]
+	*script = (*script)[1:]
+	return &r
+}
+
+func searchCalls(n int) []provider.CompletionResponse {
+	replies := make([]provider.CompletionResponse, n)
+	for i := range replies {
+		replies[i] = callOf(fmt.Sprintf("c%d", i+1), "search__query", map[string]string{"q": fmt.Sprintf("attempt %d", i+1)})
+	}
+	return replies
+}
+
+func toolNames(req provider.CompletionRequest) []string {
+	names := make([]string, len(req.Tools))
+	for i, td := range req.Tools {
+		names[i] = td.Name
+	}
+	return names
+}
+
+func (l *subagentLLM) assertTools(t *testing.T, requests int, want ...string) {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i, req := range l.requests {
+		if got := toolNames(req); !slices.Equal(got, want) {
+			t.Errorf("sub-agent request %d offered %v, want %v", i, got, want)
+		}
+	}
+	if len(l.requests) != requests {
+		t.Fatalf("sub-agent requests = %d, want %d", len(l.requests), requests)
+	}
+}
+
+func subprocessResultOf(t *testing.T, result *RunResult) string {
+	t.Helper()
+	for i, call := range result.ToolCalls {
+		if call.Plugin == "_subprocess" {
+			if result.Results[i].Error != "" {
+				t.Fatalf("_subprocess call failed: %s", result.Results[i].Error)
+			}
+			return result.Results[i].Content
+		}
+	}
+	t.Fatalf("no _subprocess call in the turn: %+v", result.ToolCalls)
+	return ""
+}
 
 func setupSubprocessOrchestrator(llm LLMClient) *Orchestrator {
 	registry := NewToolRegistry()
@@ -37,7 +127,7 @@ func setupSubprocessOrchestrator(llm LLMClient) *Orchestrator {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 
-	return NewWithRules(llm, DefaultParser, registry, memory, sessions, OrchestratorOpts{
+	return NewWithRules(nativeLLM{llm}, DefaultParser, registry, memory, sessions, OrchestratorOpts{
 		Subprocess: SubprocessConfig{
 			Enabled:        true,
 			MaxDepth:       2,
@@ -48,35 +138,35 @@ func setupSubprocessOrchestrator(llm LLMClient) *Orchestrator {
 }
 
 func TestSubprocessBasicFork(t *testing.T) {
-	// LLM response sequence:
-	// 1. Parent calls _subprocess__run
-	// 2. Subprocess LLM returns direct answer (no tool calls)
-	llm := &fakeLLM{responses: []string{
-		`[tool_call]
-{"tool": "_subprocess__run", "args": {"task": "What is the capital of France?"}}
-[/tool_call]`,
-		// Subprocess LLM - direct answer
-		"The capital of France is Paris.",
-		// Parent LLM - final answer incorporating subprocess result
-		"Based on my research: Paris is the capital of France.",
-	}}
+	const task = "What is the capital of France?"
+	llm := &subagentLLM{
+		parent: []provider.CompletionResponse{
+			callOf("p1", toolFQN(metaPluginName, metaLoadTools), map[string]string{"names": "_subprocess__run"}),
+			callOf("p2", "_subprocess__run", map[string]string{"task": task}),
+			{Content: "Based on my research: Paris is the capital of France."},
+		},
+		children: map[string][]provider.CompletionResponse{task: {{Content: "The capital of France is Paris."}}},
+	}
 
 	orch := setupSubprocessOrchestrator(llm)
 	sess := orch.sessions.Create(state.SessionParams{ID: "test-basic"})
 
-	result, err := orch.Run(context.Background(), sess.ID, "What is the capital of France?")
+	result, err := orch.Run(context.Background(), sess.ID, task)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(result.Response, "Paris") {
-		t.Errorf("expected response to contain 'Paris', got: %s", result.Response)
+	if got := subprocessResultOf(t, result); got != "The capital of France is Paris." {
+		t.Errorf("_subprocess result = %q, want the sub-agent's answer", got)
+	}
+	if len(llm.requests) != 1 {
+		t.Errorf("sub-agent requests = %d, want 1", len(llm.requests))
 	}
 }
 
 func TestSubprocess_ClearsInheritedNativeSentSet(t *testing.T) {
 	// A subprocess derives its ctx from the caller, which — on a native parent
-	// round — carries the parent's sent native tool set. The subprocess lists
-	// its tools inline (no native array) and dispatches child calls as FromLLM,
+	// round — carries the parent's sent native tool set. The subprocess sends
+	// its own native tools and dispatches child calls as FromLLM,
 	// so the tool-load gate must NOT enforce the parent's set against the
 	// subprocess's tools. Regression guard: a catalog tool the parent never
 	// promoted must still run inside the subprocess. Pre-fix (inherited set),
@@ -90,10 +180,10 @@ func TestSubprocess_ClearsInheritedNativeSentSet(t *testing.T) {
 		}}},
 	}, exec)
 	sessions := state.NewSessionStore("")
-	llm := &fakeLLM{responses: []string{
-		"[tool_call]\n{\"tool\": \"search__query\", \"args\": {\"q\": \"x\"}}\n[/tool_call]",
-		"found it",
-	}}
+	llm := &subagentLLM{children: map[string][]provider.CompletionResponse{"search it": {
+		callOf("c1", "search__query", map[string]string{"q": "x"}),
+		{Content: "found it"},
+	}}}
 	orch := NewWithRules(llm, DefaultParser, registry, state.NewMemoryStore(""), sessions,
 		OrchestratorOpts{Subprocess: SubprocessConfig{Enabled: true, MaxDepth: 2}})
 
@@ -112,24 +202,22 @@ func TestSubprocess_ClearsInheritedNativeSentSet(t *testing.T) {
 }
 
 func TestSubprocessWithToolCalls(t *testing.T) {
-	// LLM sequence:
-	// 1. Parent calls _subprocess__run with tools restriction
-	// 2. Subprocess LLM calls search__query
-	// 3. Subprocess LLM returns answer
-	// 4. Parent LLM returns final answer
-	llm := &fakeLLM{responses: []string{
-		`[tool_call]
-{"tool": "_subprocess__run", "args": {"task": "Search for refund policy", "tools": "search__query"}}
-[/tool_call]`,
-		// Subprocess LLM calls a tool
-		`[tool_call]
-{"tool": "search__query", "args": {"q": "refund policy"}}
-[/tool_call]`,
-		// Subprocess LLM returns answer after getting tool result
-		"The refund policy allows returns within 30 days.",
-		// Parent LLM final answer
-		"Our refund policy allows returns within 30 days.",
-	}}
+	const task = "Search for refund policy"
+	thinking := []json.RawMessage{json.RawMessage(`{"type":"thinking","thinking":"look it up"}`)}
+	llm := &subagentLLM{
+		parent: []provider.CompletionResponse{
+			callOf("p1", toolFQN(metaPluginName, metaLoadTools), map[string]string{"names": "_subprocess__run"}),
+			callOf("p2", "_subprocess__run", map[string]string{"task": task, "tools": "search__query"}),
+			{Content: "Our refund policy allows returns within 30 days."},
+		},
+		children: map[string][]provider.CompletionResponse{task: {
+			{Content: "Looking it up.", Thinking: thinking, ThinkingFingerprint: "fp-1", ToolCalls: []provider.ToolCall{
+				{ID: "c1", Name: "search__query", Arguments: map[string]string{"q": "refund policy"}},
+				{ID: "c2", Name: "search__query", Arguments: map[string]string{"q": "returns"}},
+			}},
+			{Content: "The refund policy allows returns within 30 days."},
+		}},
+	}
 
 	orch := setupSubprocessOrchestrator(llm)
 	sess := orch.sessions.Create(state.SessionParams{ID: "test-tools"})
@@ -138,8 +226,29 @@ func TestSubprocessWithToolCalls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(result.Response, "30 days") {
-		t.Errorf("expected response about refund policy, got: %s", result.Response)
+	if got := subprocessResultOf(t, result); got != "The refund policy allows returns within 30 days." {
+		t.Errorf("_subprocess result = %q, want the sub-agent's answer", got)
+	}
+	if len(llm.requests) != 2 {
+		t.Fatalf("sub-agent requests = %d, want 2", len(llm.requests))
+	}
+	want := []provider.Message{
+		{Role: provider.RoleAssistant, Content: "Looking it up.", Thinking: thinking, ThinkingFingerprint: "fp-1",
+			ToolCalls: []provider.ToolCall{{ID: "c1", Name: "search__query", Arguments: map[string]string{"q": "refund policy"}}}},
+		{Role: provider.RoleTool, Content: "executed search.query", ToolCallID: "c1"},
+		{Role: provider.RoleAssistant,
+			ToolCalls: []provider.ToolCall{{ID: "c2", Name: "search__query", Arguments: map[string]string{"q": "returns"}}}},
+		{Role: provider.RoleTool, Content: "executed search.query", ToolCallID: "c2"},
+	}
+	if got := llm.requests[1].Messages[2:]; !reflect.DeepEqual(got, want) {
+		t.Errorf("sub-agent messages after the task =\n%+v\nwant\n%+v", got, want)
+	}
+	for i, req := range llm.requests {
+		for _, m := range req.Messages {
+			if strings.Contains(m.Content, "[tool_call]") || strings.Contains(m.Content, "[plugin_output]") {
+				t.Errorf("request %d carries text protocol: %q", i, m.Content)
+			}
+		}
 	}
 }
 
@@ -160,12 +269,7 @@ func TestSubprocessDepthLimit(t *testing.T) {
 
 func TestSubprocessIterationLimit(t *testing.T) {
 	// Subprocess LLM always returns tool calls, never a final answer.
-	llm := &fakeLLM{responses: make([]string, 20)}
-	for i := range llm.responses {
-		llm.responses[i] = fmt.Sprintf(`[tool_call]
-{"tool": "search__query", "args": {"q": "attempt %d"}}
-[/tool_call]`, i)
-	}
+	llm := &subagentLLM{children: map[string][]provider.CompletionResponse{"keep searching": searchCalls(20)}}
 
 	orch := setupSubprocessOrchestrator(llm)
 	orch.subprocessConfig.MaxIterations = 3
@@ -183,55 +287,122 @@ func TestSubprocessIterationLimit(t *testing.T) {
 	}
 }
 
-func TestSubprocessToolAllowlist(t *testing.T) {
-	// Subprocess tries to call math__calculate but only search__query is allowed.
-	llm := &fakeLLM{responses: []string{
-		// Subprocess calls disallowed tool
-		`[tool_call]
-{"tool": "math__calculate", "args": {"expr": "2+2"}}
-[/tool_call]`,
-		// Then gives up
-		"I couldn't calculate that — the math tool is not available.",
-	}}
+func TestSubprocessRequestOffersThePermittedTools(t *testing.T) {
+	registry := NewToolRegistry()
+	query := []Parameter{{Name: "q", Description: "Search query", Required: true}}
+	_ = registry.Register(PluginCapability{Name: "search", Actions: []Action{{Name: "query", Description: "Search", Parameters: query}}}, &echoExecutor{})
+	_ = registry.Register(PluginCapability{Name: "math", Actions: []Action{{Name: "calculate", Description: "Calculate"}}}, &echoExecutor{})
+	_ = registry.Register(PluginCapability{Name: "store", Actions: []Action{
+		{Name: "inspect", Description: "Inspect"},
+		{Name: "purge", Description: "Purge", UserOnly: true},
+	}}, &echoExecutor{})
+	_ = registry.Register(PluginCapability{Name: "prep", Actions: []Action{{Name: "enrich"}}}, &prefixingExecutor{})
+	_ = registry.Register(PluginCapability{Name: "guard", Actions: []Action{{Name: "scan"}}}, &prefixingExecutor{})
+	llm := &subagentLLM{children: map[string][]provider.CompletionResponse{"look": {
+		callOf("c1", "search__query", map[string]string{"q": "x"}),
+		{Content: "found"},
+	}}}
+	orch := NewWithRules(llm, DefaultParser, registry, state.NewMemoryStore(""), state.NewSessionStore(""), OrchestratorOpts{
+		ContentPreparers: []ContentPreparerEntry{{Plugin: "prep", Action: "enrich"}, {Plugin: "guard", Action: "scan", Guard: true}},
+		Subprocess:       SubprocessConfig{Enabled: true},
+	})
 
-	orch := setupSubprocessOrchestrator(llm)
-
-	req := subprocessRequest{
-		Task:         "calculate 2+2",
-		AllowedTools: []string{"search__query"},
+	res := (&subprocessExecutor{orch: orch}).Execute(context.Background(),
+		ToolCall{ID: "o1", Plugin: "_subprocess", Action: "run", Args: map[string]string{"task": "look"}})
+	if res.Error != "" || res.Content != "found" {
+		t.Fatalf("result = %+v, want the sub-agent's answer", res)
 	}
-	result, err := orch.runSubprocess(context.Background(), req, 1)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.Response == "" {
-		t.Error("expected a response")
+	llm.assertTools(t, 2, "math__calculate", "search__query", "store__inspect")
+	for i, req := range llm.requests {
+		if got := req.Messages[0].Content; got != prompts.SubprocessPreamble {
+			t.Errorf("request %d system prompt = %q, want the preamble alone", i, got)
+		}
 	}
 }
 
-func TestSubprocessBlocksRecursion(t *testing.T) {
-	// Subprocess tries to call _subprocess__run — should be blocked.
-	llm := &fakeLLM{responses: []string{
-		`[tool_call]
-{"tool": "_subprocess__run", "args": {"task": "recursive task"}}
-[/tool_call]`,
-		"I can't spawn subprocesses from here.",
-	}}
+func TestSubprocessToolAllowlist(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		plugins   []string
+		tools     string
+		call      string
+		wantTools []string
+	}{
+		{name: "allowlist narrows the tools", tools: "search__query", call: "math__calculate",
+			wantTools: []string{"search__query"}},
+		{name: "no allowlist offers only what the caller may use", plugins: []string{"search"},
+			call: "math__calculate", wantTools: []string{"search__query"}},
+		{name: "_subprocess stays uncallable", call: "_subprocess__run",
+			wantTools: []string{"math__calculate", "search__query"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			llm := &subagentLLM{children: map[string][]provider.CompletionResponse{"t": {
+				callOf("c1", tt.call, map[string]string{}),
+				{Content: "gave up"},
+			}}}
+			orch := setupSubprocessOrchestrator(llm)
+			ctx := profile.WithProfile(context.Background(), &profile.Profile{Plugins: tt.plugins})
 
-	orch := setupSubprocessOrchestrator(llm)
+			res := (&subprocessExecutor{orch: orch}).Execute(ctx,
+				ToolCall{ID: "o1", Plugin: "_subprocess", Action: "run", Args: map[string]string{"task": "t", "tools": tt.tools}})
+			if res.Error != "" || res.Content != "gave up" {
+				t.Fatalf("result = %+v, want the sub-agent's answer", res)
+			}
+			llm.assertTools(t, 2, tt.wantTools...)
+			want := provider.Message{Role: provider.RoleTool, ToolCallID: "c1",
+				Content: "error: tool " + tt.call + " not allowed in this subprocess"}
+			if got := llm.requests[1].Messages[3]; !reflect.DeepEqual(got, want) {
+				t.Errorf("result of the refused call = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
 
-	req := subprocessRequest{Task: "try to recurse"}
-	result, err := orch.runSubprocess(context.Background(), req, 1)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	// The subprocess should have gotten an error for the _subprocess call
-	// and then returned a final answer.
-	if result.Response == "" {
-		t.Fatal("expected a non-empty response")
-	}
-	if result.Iterations < 1 {
-		t.Errorf("expected at least 1 iteration, got %d", result.Iterations)
+// A sub-agent's tool names resolve as the agent loop's call names do, and a
+// name that is not a tool the sub-agent can be given fails the call before the
+// sub-agent starts, as an unknown model does.
+func TestSubprocessToolNamesResolveAsTheAgentLoops(t *testing.T) {
+	for _, tt := range []struct {
+		name, action, tools, refused string
+		plugins                      []string
+		wantTools                    []string
+	}{
+		{name: "the plugin left out, underscores for hyphens", tools: "depot__remove_item",
+			wantTools: []string{"depot__depot__remove-item"}},
+		{name: "a parallel task's names resolve the same", action: "parallel", tools: "depot__remove_item",
+			wantTools: []string{"depot__depot__remove-item"}},
+		{name: "a name that resolves to no tool", tools: "search__query,depot__purge", refused: "depot__purge"},
+		{name: "a tool the caller may not use", plugins: []string{"search"}, tools: "search__query,math__calculate",
+			refused: "math__calculate"},
+		{name: "_subprocess itself", tools: "_subprocess__run,search__query", refused: "_subprocess__run"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			llm := &subagentLLM{}
+			orch := setupSubprocessOrchestrator(llm)
+			if err := orch.registry.Register(PluginCapability{Name: "depot", Actions: []Action{
+				{Name: "depot__remove-item", Description: "Remove an item."},
+			}}, &echoExecutor{}); err != nil {
+				t.Fatalf("register depot: %v", err)
+			}
+			ctx := profile.WithProfile(context.Background(), &profile.Profile{Plugins: tt.plugins})
+			call := ToolCall{ID: "o1", Plugin: "_subprocess", Action: "run", Args: map[string]string{"task": "t", "tools": tt.tools}}
+			if tt.action == "parallel" {
+				call.Action, call.Args = "parallel", map[string]string{"tasks": `[{"task":"t","tools":"` + tt.tools + `"}]`}
+			}
+
+			res := (&subprocessExecutor{orch: orch}).Execute(ctx, call)
+			if tt.refused == "" {
+				if res.Error != "" {
+					t.Fatalf("result = %+v, want the sub-agent's answer", res)
+				}
+				llm.assertTools(t, 1, tt.wantTools...)
+				return
+			}
+			if !strings.Contains(res.Error, tt.refused) || !strings.Contains(res.Error, "did not start") {
+				t.Errorf("error = %q, want it to name %s and say the sub-agent did not start", res.Error, tt.refused)
+			}
+			llm.assertTools(t, 0)
+		})
 	}
 }
 
@@ -290,6 +461,27 @@ func TestSubprocessEnabled(t *testing.T) {
 
 	if _, ok := orch.registry.GetExecutor("_subprocess"); !ok {
 		t.Error("expected _subprocess to be registered when enabled")
+	}
+}
+
+func TestSubprocessNeedsNativeToolCalling(t *testing.T) {
+	for _, call := range []ToolCall{
+		{ID: "o1", Plugin: "_subprocess", Action: "run", Args: map[string]string{"task": "t"}},
+		{ID: "o2", Plugin: "_subprocess", Action: "parallel", Args: map[string]string{"tasks": `[{"task":"a"},{"task":"b"}]`}},
+	} {
+		t.Run(call.Action, func(t *testing.T) {
+			llm := &modelLLM{}
+			orch := NewWithRules(llm, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
+				OrchestratorOpts{Subprocess: SubprocessConfig{Enabled: true}})
+
+			res := (&subprocessExecutor{orch: orch}).Execute(context.Background(), call)
+			if !strings.Contains(res.Error, "sub-agents need native tool calling") {
+				t.Errorf("result = %+v, want an error saying sub-agents need native tool calling", res)
+			}
+			if len(llm.models) != 0 {
+				t.Errorf("the model received %d request(s), want none", len(llm.models))
+			}
+		})
 	}
 }
 
@@ -385,92 +577,9 @@ func TestParseSubprocessRequest(t *testing.T) {
 	}
 }
 
-func TestIsSubprocessToolAllowed(t *testing.T) {
-	// _subprocess is always blocked
-	empty := subprocessRequest{}
-	if isSubprocessToolAllowed(ToolCall{Plugin: "_subprocess", Action: "run"}, empty) {
-		t.Error("_subprocess should always be blocked")
-	}
-
-	// No allowlist = everything except _subprocess
-	if !isSubprocessToolAllowed(ToolCall{Plugin: "search", Action: "query"}, empty) {
-		t.Error("search__query should be allowed with no allowlist")
-	}
-
-	// With allowlist
-	allowed := subprocessRequest{AllowedTools: []string{"search__query"}}
-	if !isSubprocessToolAllowed(ToolCall{Plugin: "search", Action: "query"}, allowed) {
-		t.Error("search__query should be in allowlist")
-	}
-	if isSubprocessToolAllowed(ToolCall{Plugin: "math", Action: "calculate"}, allowed) {
-		t.Error("math__calculate should not be in allowlist")
-	}
-
-	// NoTools = nothing is allowed, even with an otherwise-permissive empty list
-	noTools := subprocessRequest{NoTools: true}
-	if isSubprocessToolAllowed(ToolCall{Plugin: "search", Action: "query"}, noTools) {
-		t.Error("no tool should be allowed when NoTools is set")
-	}
-}
-
-func TestSubprocessSystemPromptExcludesSubprocess(t *testing.T) {
-	orch := setupSubprocessOrchestrator(&fakeLLM{})
-
-	prompt := orch.buildSubprocessSystemPrompt(context.Background(), subprocessRequest{
-		Task: "test",
-	})
-
-	if strings.Contains(prompt, "_subprocess") {
-		t.Error("subprocess system prompt should not contain _subprocess")
-	}
-	if !strings.Contains(prompt, "search__query") {
-		t.Error("subprocess system prompt should contain search__query")
-	}
-	if !strings.Contains(prompt, "math__calculate") {
-		t.Error("subprocess system prompt should contain math__calculate")
-	}
-}
-
-func TestSubprocessSystemPromptNoTools(t *testing.T) {
-	orch := setupSubprocessOrchestrator(&fakeLLM{})
-
-	prompt := orch.buildSubprocessSystemPrompt(context.Background(), subprocessRequest{
-		Task:    "judge this",
-		NoTools: true,
-	})
-
-	if strings.Contains(prompt, "search__query") || strings.Contains(prompt, "math__calculate") {
-		t.Errorf("NoTools prompt must not list any tools, got:\n%s", prompt)
-	}
-	if !strings.Contains(prompt, "no tools") {
-		t.Errorf("NoTools prompt should tell the sub-agent it has no tools, got:\n%s", prompt)
-	}
-}
-
-func TestSubprocessSystemPromptRespectsAllowlist(t *testing.T) {
-	orch := setupSubprocessOrchestrator(&fakeLLM{})
-
-	prompt := orch.buildSubprocessSystemPrompt(context.Background(), subprocessRequest{
-		Task:         "test",
-		AllowedTools: []string{"search__query"},
-	})
-
-	if !strings.Contains(prompt, "search__query") {
-		t.Error("subprocess system prompt should contain search__query")
-	}
-	if strings.Contains(prompt, "math__calculate") {
-		t.Error("subprocess system prompt should not contain math__calculate when not in allowlist")
-	}
-}
-
 func TestSubprocessMaxIterationsCapped(t *testing.T) {
 	// Request max_iterations=20, should be capped at 10
-	llm := &fakeLLM{responses: make([]string, 15)}
-	for i := range llm.responses {
-		llm.responses[i] = fmt.Sprintf(`[tool_call]
-{"tool": "search__query", "args": {"q": "attempt %d"}}
-[/tool_call]`, i)
-	}
+	llm := &subagentLLM{children: map[string][]provider.CompletionResponse{"keep going": searchCalls(15)}}
 
 	orch := setupSubprocessOrchestrator(llm)
 
@@ -489,12 +598,7 @@ func TestSubprocessMaxIterationsCapped(t *testing.T) {
 // that keeps emitting (refused) tool calls can't burn several model calls — the
 // determinism/budget guarantee a caller like llm_review relies on.
 func TestSubprocessNoToolsPinsSingleIteration(t *testing.T) {
-	llm := &fakeLLM{responses: make([]string, 5)}
-	for i := range llm.responses {
-		llm.responses[i] = fmt.Sprintf(`[tool_call]
-{"tool": "search__query", "args": {"q": "attempt %d"}}
-[/tool_call]`, i)
-	}
+	llm := &subagentLLM{children: map[string][]provider.CompletionResponse{"judge": searchCalls(5)}}
 
 	orch := setupSubprocessOrchestrator(llm)
 
@@ -505,6 +609,12 @@ func TestSubprocessNoToolsPinsSingleIteration(t *testing.T) {
 	}
 	if result.Iterations != 1 {
 		t.Errorf("NoTools must pin to a single iteration regardless of max_iterations, got: %d", result.Iterations)
+	}
+	if len(llm.requests) != 1 || len(llm.requests[0].Tools) != 0 {
+		t.Fatalf("want one request without tools, got %d request(s): %+v", len(llm.requests), llm.requests)
+	}
+	if prompt := llm.requests[0].Messages[0].Content; !strings.Contains(prompt, "no tools") {
+		t.Errorf("NoTools prompt should tell the sub-agent it has no tools, got:\n%s", prompt)
 	}
 }
 
