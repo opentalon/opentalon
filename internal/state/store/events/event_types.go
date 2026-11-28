@@ -444,8 +444,6 @@ const LLMRequestVersion = 2
 // ThinkingDropped counts the replayed thinking blocks Anthropic dropped
 // because the conversation before them changed or the model differs.
 // Request is the size of the request the call answers, in blocks.
-// ContextWindow, InputBudget and TriggerTokens are the answering model's
-// limits in its tokens, absent together when it has no input budget.
 type LLMResponsePayload struct {
 	Header
 	RawContentExcerpt   string          `json:"raw_content_excerpt"`
