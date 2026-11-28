@@ -1278,7 +1278,7 @@ func (o *Orchestrator) applyShowToolCalls(result *RunResult) {
 		return
 	}
 	switch o.showToolCalls {
-	case "raw", "true": // "true" for backward compat with bool config
+	case "raw":
 		if result.InputForDisplay == "" {
 			return
 		}
@@ -3883,7 +3883,7 @@ func (o *Orchestrator) streamComplete(ctx context.Context, req *provider.Complet
 	var usage provider.Usage
 	var model string
 	var fallback bool
-	showLabels := o.showToolCalls == "friendly" || o.showToolCalls == "raw" || o.showToolCalls == "true"
+	showLabels := o.showToolCalls == "friendly" || o.showToolCalls == "raw"
 	filter := newStreamTagFilter(showLabels)
 	for {
 		chunk, err := stream.Recv()
