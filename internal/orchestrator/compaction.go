@@ -300,7 +300,7 @@ func summaryRequest(req *provider.CompletionRequest, limits []chainLimit, summar
 	cp := *req
 	cp.Messages = append(slices.Clone(req.Messages), provider.Message{
 		Role:    provider.RoleUser,
-		Content: fmt.Sprintf(prompts.Compaction, summaryWords(summaryCap)),
+		Content: strings.ReplaceAll(prompts.Compaction, "{{words}}", strconv.Itoa(summaryWords(summaryCap))),
 	})
 	cp.Compaction = true
 	shortenToolResults(&cp, limits)
@@ -347,7 +347,7 @@ func toolsLine(tools []string) string {
 	if len(tools) == 0 {
 		return ""
 	}
-	return "\n\n" + fmt.Sprintf(prompts.CompactionTools, strings.Join(tools, ", "))
+	return "\n\n" + strings.ReplaceAll(prompts.CompactionTools, "{{tools}}", strings.Join(tools, ", "))
 }
 
 // summaryText is the stored summary: the model's text cut to limit bytes,

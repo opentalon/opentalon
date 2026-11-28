@@ -77,15 +77,11 @@ var OrchestratorKnowledgeInstructions = strings.TrimRight(orchestratorKnowledgeI
 //go:embed orchestrator_compaction.txt
 var compactionRaw string
 
-// Compaction is the last message of a compaction's summary request: it asks
-// for the summary that replaces the conversation before it, at most %d words.
 var Compaction = strings.TrimRight(compactionRaw, "\n")
 
 //go:embed orchestrator_compaction_tools.txt
 var compactionToolsRaw string
 
-// CompactionTools is the line the core appends to a compaction's summary: %s
-// is the comma-separated list of the tools called before it.
 var CompactionTools = strings.TrimRight(compactionToolsRaw, "\n")
 
 //go:embed orchestrator_session_title.txt

@@ -700,13 +700,14 @@ compaction.
 - The session's model writes a summary of the conversation, through the
   session's chain, as a continuation of the request at hand: the same system
   text, tools and history, then the instruction to summarise (prompt
-  `orchestrator_compaction`). It therefore reads the prompt cache the
+  `orchestrator_compaction`, where `{{words}}` stands for the word limit). It therefore reads the prompt cache the
   conversation built. Its `llm_response` reports `chat_loop: false`. Tool
   results too large for that request are shortened in it only.
 - The summary is stored as one message at the end of the history, with
   `prompt_type: compaction` in its metadata; no stored message is changed or
   removed. The core ends it with a line that names every tool called before
-  it (prompt `orchestrator_compaction_tools`).
+  it (prompt `orchestrator_compaction_tools`, where `{{tools}}` stands for
+  the comma-separated tool names).
 - Every later request carries the system text, the summary, the user
   messages the compaction kept and the messages stored after it. Kept are
   the newest user message, hidden or not, and before it the newest visible

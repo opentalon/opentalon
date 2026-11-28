@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -263,7 +264,7 @@ func TestCompaction_CompactsTheConversation(t *testing.T) {
 	summaryReq := summaries[0]
 	words := summaryWords(int(float64(room(run.orchLimits(t), fixedTokens(summaryReq))) * summaryShare))
 	if last := summaryReq.Messages[len(summaryReq.Messages)-1]; last.Role != provider.RoleUser ||
-		last.Content != fmt.Sprintf(prompts.Compaction, words) {
+		last.Content != strings.ReplaceAll(prompts.Compaction, "{{words}}", strconv.Itoa(words)) {
 		t.Errorf("the summary request must end on the instruction for %d words, ends on %+v", words, last)
 	}
 	if len(summaryReq.Messages) != 8 || summaryReq.Segments == nil {
@@ -467,7 +468,7 @@ func TestCompaction_SummaryText(t *testing.T) {
 	if !reflect.DeepEqual(tools, []string{"inv__add", "inv__count", "inv__list"}) {
 		t.Fatalf("tools called = %v", tools)
 	}
-	line := "\n\n" + fmt.Sprintf(prompts.CompactionTools, "inv__add, inv__count, inv__list")
+	line := "\n\n" + strings.ReplaceAll(prompts.CompactionTools, "{{tools}}", "inv__add, inv__count, inv__list")
 	if got := toolsLine(tools); got != line {
 		t.Errorf("toolsLine = %q, want %q", got, line)
 	}
@@ -606,5 +607,30 @@ func TestExpectedCompactionMS(t *testing.T) {
 	}
 	if got := weightedMean([]int64{1000, 2000}); got != 1412 {
 		t.Errorf("weightedMean(1000, 2000) = %d, want 1412 ((1000 + 0.7×2000) / 1.7)", got)
+	}
+}
+
+func TestCompactionPromptsTakeAnOverrideAsWritten(t *testing.T) {
+	origCompaction, origTools := prompts.Compaction, prompts.CompactionTools
+	t.Cleanup(func() { prompts.Compaction, prompts.CompactionTools = origCompaction, origTools })
+
+	prompts.Compaction = "Summarise 100% of it in {{words}} words."
+	prompts.CompactionTools = "Tools (100%): {{tools}}"
+	req := summaryRequest(&provider.CompletionRequest{}, nil, 1000)
+	want := "Summarise 100% of it in " + strconv.Itoa(summaryWords(1000)) + " words."
+	if got := req.Messages[len(req.Messages)-1].Content; got != want {
+		t.Errorf("summary instruction = %q, want %q", got, want)
+	}
+	if got := toolsLine([]string{"inv__add"}); got != "\n\nTools (100%): inv__add" {
+		t.Errorf("toolsLine = %q", got)
+	}
+
+	prompts.Compaction = "Summarise."
+	prompts.CompactionTools = ""
+	if got := summaryRequest(&provider.CompletionRequest{}, nil, 1000).Messages[0].Content; got != "Summarise." {
+		t.Errorf("summary instruction without a placeholder = %q, want it unchanged", got)
+	}
+	if got := toolsLine([]string{"inv__add"}); got != "\n\n" {
+		t.Errorf("toolsLine with an empty override = %q", got)
 	}
 }
