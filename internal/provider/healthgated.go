@@ -61,9 +61,8 @@ type healthGatedProvider struct {
 // NewHealthGatedProvider wraps entries[0] (preferred) with entries[1:] as
 // ordered fallbacks. When probe is non-nil it starts a background goroutine
 // that probes the preferred endpoint every cfg.Interval; the goroutine stops
-// when ctx is done. A request a fallback serves emits a model_switch event
-// into sink. It returns the Provider interface so the wrapper is a drop-in
-// replacement for a bare provider.
+// when ctx is done. It returns the Provider interface so the wrapper is a
+// drop-in replacement for a bare provider.
 func NewHealthGatedProvider(ctx context.Context, entries []ProviderEntry, probe HealthProbe, cfg HealthGateConfig, sink emit.Sink, log *slog.Logger) Provider {
 	if log == nil {
 		log = slog.Default()
@@ -383,13 +382,7 @@ func isAnthropicNativeHost(baseURL string) bool {
 	return u.Hostname() == "api.anthropic.com"
 }
 
-// NewHTTPHealthProbeWithHeaders returns a HealthProbe that GETs probeURL with
-// apiKey sent per auth, and treats any 2xx response as healthy. probeURL is
-// typically the provider base_url joined with "/models" (liveness + auth
-// check) or "/health" (liveness only). It also sends the provider's
-// configured extra headers, after the auth headers, so the probe passes the
-// same gateway as the provider's own requests. Entries with an empty value
-// are not sent.
+// NewHTTPHealthProbeWithHeaders sends the provider's extra headers so the probe passes the same gateway as its requests.
 func NewHTTPHealthProbeWithHeaders(probeURL, apiKey string, auth ProbeAuth, headers map[string]string, client *http.Client) HealthProbe {
 	extra := copyExtraHeaders(headers)
 	if client == nil {
