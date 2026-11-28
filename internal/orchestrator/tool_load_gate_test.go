@@ -3,7 +3,9 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -959,7 +961,7 @@ func TestLoad_CompanionsLoadWithTheTool(t *testing.T) {
 						{Role: provider.RoleUser, Content: "[plugin_output]answer[/plugin_output]"},
 					},
 				} {
-					if got := sortedSet(orch.loadedTools(ctx, conv)); !reflect.DeepEqual(got, sortedSet(toolSet(want))) {
+					if got := slices.Sorted(maps.Keys(orch.loadedTools(ctx, conv))); !reflect.DeepEqual(got, slices.Sorted(maps.Keys(toolSet(want)))) {
 						t.Errorf("%s: the request after loads %v, want %v", format, got, want)
 					}
 					if !reflect.DeepEqual(conv[1].LoadedTools, want) {
@@ -997,14 +999,14 @@ func TestLoad_AlwaysIncludedToolLoadsItsCompanionsByName(t *testing.T) {
 		want []string
 	}{
 		{"named in load_tools", provider.ToolCall{ID: "c1", Name: "_meta__load_tools", Arguments: map[string]string{"names": "p__always"}}, []string{"p__lookup"}},
-		{"called", provider.ToolCall{ID: "c1", Name: "p__always", Arguments: map[string]string{}}, []string{}},
+		{"called", provider.ToolCall{ID: "c1", Name: "p__always", Arguments: map[string]string{}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conv := []provider.Message{
 				{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{tc.call}},
 				{Role: provider.RoleTool, ToolCallID: "c1", Content: "answer"},
 			}
-			if got := sortedSet(orch.loadedTools(ctx, conv)); !reflect.DeepEqual(got, tc.want) {
+			if got := slices.Sorted(maps.Keys(orch.loadedTools(ctx, conv))); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("the request after loads %v, want %v", got, tc.want)
 			}
 		})
@@ -1021,7 +1023,7 @@ func TestLoad_TextFormatRowLoadsEveryNamedTool(t *testing.T) {
 		{Role: provider.RoleUser, Content: "[plugin_output]loaded[/plugin_output]"},
 	}
 	want := []string{"p__catalog", "p__list", "p__lookup", "p__other"}
-	if got := sortedSet(orch.loadedTools(sentCtx("p__always"), conv)); !reflect.DeepEqual(got, want) {
+	if got := slices.Sorted(maps.Keys(orch.loadedTools(sentCtx("p__always"), conv))); !reflect.DeepEqual(got, want) {
 		t.Errorf("loaded %v, want %v", got, want)
 	}
 }

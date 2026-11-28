@@ -177,13 +177,15 @@ func requestConversation(stored []provider.Message) []provider.Message {
 	return appendStrippingHistoricalKC(nil, sanitizeHistory(stripApprovedConfirmationExchanges(compactedConversation(stored))))
 }
 
-func (r *roundRequests) send(ctx context.Context, req *provider.CompletionRequest, stream bool) (*provider.CompletionResponse, error) {
+// send sends req; raw is its uncalibrated estimate.
+func (r *roundRequests) send(ctx context.Context, req *provider.CompletionRequest, raw int,
+	stream bool) (*provider.CompletionResponse, error) {
 	// Always logged: the figure to reconcile against the provider's own count
 	// when a session nears a trigger.
 	logger.FromContext(ctx).Info("llm request size",
 		"messages_count", len(req.Messages),
 		"tools_count", len(req.Tools),
-		"estimated_tokens", estimateRequestTokens(req))
+		"estimated_tokens", raw)
 	if stream {
 		return r.o.streamComplete(ctx, req)
 	}

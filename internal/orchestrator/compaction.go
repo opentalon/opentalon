@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -57,11 +58,8 @@ const (
 const shortenedMarker = " […]"
 
 // compactionKeptKey is the metadata key of a compaction's row that holds how
-// many user messages it keeps; compactionModelKey names the model that wrote it.
-const (
-	compactionKeptKey  = "kept"
-	compactionModelKey = "model"
-)
+// many user messages it keeps.
+const compactionKeptKey = "kept"
 
 // errContextLengthExceeded ends a turn whose request cannot be made to fit:
 // it exceeds the input budget, or was refused for size, right after a
@@ -118,30 +116,32 @@ func (r *roundRequests) compactedRound(ctx context.Context, transient []provider
 		if req, blocked, err = r.compactAndRebuild(ctx, req, reached, estimate, transient); err != nil || blocked != nil {
 			return roundResult{blocked: blocked}, err
 		}
+		raw = estimateRequestTokens(req)
 	}
 
-	resp, err := r.send(ctx, req, stream)
+	resp, err := r.send(ctx, req, raw, stream)
 	measured, refused := provider.ContextOverflow(err)
 	if !refused {
-		return r.answered(req, resp, err)
+		return r.answered(req, raw, resp, err)
 	}
-	r.o.calibrators.observeRejection(r.first(), estimateRequestTokens(req), measured)
+	r.o.calibrators.observeRejection(r.first(), raw, measured)
 	logger.FromContext(ctx).Warn("prompt refused as too long; compacting and sending again",
 		"provider_measured", measured, "calibration", r.o.calibrators.factor(r.first()))
 	if limits = r.limits(); r.justCompacted() || len(limits) == 0 {
 		return roundResult{}, fmt.Errorf("%w: %w", errContextLengthExceeded, err)
 	}
-	if err := r.compact(ctx, req, limits[0], limits[0].tokens(estimateRequestTokens(req))); err != nil {
+	if err := r.compact(ctx, req, limits[0], limits[0].tokens(raw)); err != nil {
 		return roundResult{}, fmt.Errorf("%w: %w", errContextLengthExceeded, err)
 	}
 	if req, blocked, err = r.rebuild(ctx, transient); err != nil || blocked != nil {
 		return roundResult{blocked: blocked}, err
 	}
-	resp, err = r.send(ctx, req, stream)
+	raw = estimateRequestTokens(req)
+	resp, err = r.send(ctx, req, raw, stream)
 	if provider.IsContextOverflow(err) {
 		return roundResult{}, fmt.Errorf("%w: %w", errContextLengthExceeded, err)
 	}
-	return r.answered(req, resp, err)
+	return r.answered(req, raw, resp, err)
 }
 
 // compactAndRebuild handles a request that reached a trigger: unless the
@@ -175,13 +175,15 @@ func (r *roundRequests) rebuild(ctx context.Context, transient []provider.Messag
 }
 
 // answered closes a round the provider answered: the provider's count of the
-// request's input teaches the estimate of the model that answered.
-func (r *roundRequests) answered(req *provider.CompletionRequest, resp *provider.CompletionResponse, err error) (roundResult, error) {
+// request's input teaches the estimate of the model that answered; raw is
+// req's uncalibrated estimate.
+func (r *roundRequests) answered(req *provider.CompletionRequest, raw int, resp *provider.CompletionResponse,
+	err error) (roundResult, error) {
 	if err != nil {
 		return roundResult{}, fmt.Errorf("LLM completion: %w", err)
 	}
 	if resp.ModelRef != "" {
-		r.o.calibrators.observe(string(resp.ModelRef), estimateRequestTokens(req), resp.Usage.InputTokens)
+		r.o.calibrators.observe(string(resp.ModelRef), raw, resp.Usage.InputTokens)
 	}
 	return roundResult{req: req, resp: resp}, nil
 }
@@ -244,9 +246,8 @@ func (r *roundRequests) compact(ctx context.Context, req *provider.CompletionReq
 	summary := summaryText(resp.Content, tools, textLimit)
 	kept := keptUserCount(sess.Messages, int(float64(roomTokens)*keptUserShare))
 	metadata := map[string]string{
-		"prompt_type":      provider.PromptTypeCompaction,
-		compactionModelKey: string(resp.ModelRef),
-		compactionKeptKey:  strconv.Itoa(kept),
+		"prompt_type":     provider.PromptTypeCompaction,
+		compactionKeptKey: strconv.Itoa(kept),
 	}
 	row := provider.Message{Role: provider.RoleUser, Content: summary, PromptType: provider.PromptTypeCompaction, KeptUserMessages: kept}
 	if err := r.sessions.AddMessageWithMetadata(r.sessionID, row, metadata); err != nil {
@@ -257,7 +258,7 @@ func (r *roundRequests) compact(ctx context.Context, req *provider.CompletionReq
 		SummaryModel:     string(resp.ModelRef),
 		SummaryBytes:     len(summary),
 		UserMessagesKept: kept,
-		ToolsDropped:     sortedSet(r.tools.loaded),
+		ToolsDropped:     slices.Sorted(maps.Keys(r.tools.loaded)),
 		DurationMS:       duration,
 		Fallback:         string(resp.ModelRef) != r.first(),
 	})
@@ -316,8 +317,9 @@ func summaryWords(capTokens int) int {
 // shortenToolResults cuts the longest tool results of req until its estimate
 // fits every model's input budget, or every result is at its minimum.
 func shortenToolResults(req *provider.CompletionRequest, limits []chainLimit) {
+	total := estimateRequestTokens(req)
 	for {
-		excess := excessTokens(limits, estimateRequestTokens(req))
+		excess := excessTokens(limits, total)
 		if excess <= 0 {
 			return
 		}
@@ -331,9 +333,11 @@ func shortenToolResults(req *provider.CompletionRequest, limits []chainLimit) {
 		if longest < 0 {
 			return
 		}
-		content := req.Messages[longest].Content
-		keep := max(shortenedResultMin, len(content)-int(float64(excess)*charsPerTokenJSON)-len(shortenedMarker))
-		req.Messages[longest].Content = cutUTF8(content, keep) + shortenedMarker
+		m := &req.Messages[longest]
+		before := estimateMessageTokens(*m)
+		keep := max(shortenedResultMin, len(m.Content)-int(float64(excess)*charsPerTokenJSON)-len(shortenedMarker))
+		m.Content = cutUTF8(m.Content, keep) + shortenedMarker
+		total += estimateMessageTokens(*m) - before
 	}
 }
 
@@ -374,16 +378,7 @@ func toolsCalled(stored []provider.Message) []string {
 			}
 		}
 	}
-	return sortedSet(called)
-}
-
-func sortedSet(set map[string]bool) []string {
-	out := make([]string, 0, len(set))
-	for name := range set {
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	return out
+	return slices.Sorted(maps.Keys(called))
 }
 
 func lastCompaction(stored []provider.Message) int {
@@ -404,10 +399,7 @@ func compactedConversation(stored []provider.Message) []provider.Message {
 	if at < 0 {
 		return stored
 	}
-	kept := keptUserMessages(stored[:at])
-	if n := stored[at].KeptUserMessages; n < len(kept) {
-		kept = kept[:n]
-	}
+	kept := keptUserMessages(stored[:at], stored[at].KeptUserMessages)
 	out := make([]provider.Message, 0, 1+len(kept)+len(stored)-at-1)
 	out = append(out, stored[at])
 	for i := len(kept) - 1; i >= 0; i-- {
@@ -417,12 +409,13 @@ func compactedConversation(stored []provider.Message) []provider.Message {
 }
 
 // keptUserMessages returns the indices of the user messages in before a
-// compaction may keep word for word, newest first: the newest user message,
-// the turn's own even when hidden, then every visible one before it. Tool
-// results and rows of the confirmation flow or an earlier compaction are none.
-func keptUserMessages(before []provider.Message) []int {
+// compaction may keep word for word, newest first, at most limit: the newest
+// user message, the turn's own even when hidden, then every visible one before
+// it. Tool results and rows of the confirmation flow or an earlier compaction
+// are none.
+func keptUserMessages(before []provider.Message, limit int) []int {
 	var out []int
-	for i := len(before) - 1; i >= 0; i-- {
+	for i := len(before) - 1; i >= 0 && len(out) < limit; i-- {
 		m := before[i]
 		if m.Role != provider.RoleUser || provider.IsToolResult(m) || m.PromptType != "" {
 			continue
@@ -440,7 +433,7 @@ func keptUserMessages(before []provider.Message) []int {
 // the ones that do not fit are left to the summary.
 func keptUserCount(before []provider.Message, capTokens int) int {
 	n, total := 0, 0
-	for _, i := range keptUserMessages(before) {
+	for _, i := range keptUserMessages(before, len(before)) {
 		cost := estimateMessageTokens(before[i])
 		if n > 0 && total+cost > capTokens {
 			break

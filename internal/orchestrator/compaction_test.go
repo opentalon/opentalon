@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -445,7 +447,7 @@ func TestCompaction_KeptUserMessages(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := keptUserCount(tc.before, tc.cap)
-			if got := keptUserMessages(tc.before)[:n]; !reflect.DeepEqual(got, tc.want) {
+			if got := keptUserMessages(tc.before, n); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("kept %v, want %v", got, tc.want)
 			}
 		})
@@ -558,7 +560,7 @@ func TestCompaction_DropsLoadedTools(t *testing.T) {
 			{ID: "l1", Name: "_meta__load_tools", Arguments: map[string]string{"names": "p__other"}}}},
 		{Role: provider.RoleTool, ToolCallID: "l1", Content: "loaded"},
 	}
-	if got := sortedSet(orch.loadedTools(ctx, requestConversation(stored))); !reflect.DeepEqual(got, []string{"p__other"}) {
+	if got := slices.Sorted(maps.Keys(orch.loadedTools(ctx, requestConversation(stored)))); !reflect.DeepEqual(got, []string{"p__other"}) {
 		t.Fatalf("loaded before the compaction = %v, want [p__other]", got)
 	}
 	stored = append(stored, provider.Message{Role: provider.RoleUser, Content: "Summary.", PromptType: provider.PromptTypeCompaction, KeptUserMessages: 1})
