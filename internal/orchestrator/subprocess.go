@@ -130,7 +130,7 @@ func (s *subprocessExecutor) Execute(ctx context.Context, call ToolCall) ToolRes
 
 	req, err := parseSubprocessRequest(call.Args)
 	if err == nil {
-		req.Model, err = s.orch.resolveSubprocessModel(ctx, call, req.Model)
+		req, err = s.orch.resolveSubprocessRequest(ctx, call, req)
 	}
 	if err != nil {
 		return ToolResult{CallID: call.ID, Error: err.Error()}
@@ -178,7 +178,7 @@ type parallelTaskResult struct {
 func (s *subprocessExecutor) executeParallel(ctx context.Context, call ToolCall) ToolResult {
 	reqs, err := parseParallelRequest(call.Args)
 	for i := 0; err == nil && i < len(reqs); i++ {
-		reqs[i].Model, err = s.orch.resolveSubprocessModel(ctx, call, reqs[i].Model)
+		reqs[i], err = s.orch.resolveSubprocessRequest(ctx, call, reqs[i])
 	}
 	if err != nil {
 		return ToolResult{CallID: call.ID, Error: err.Error()}
@@ -518,6 +518,44 @@ func (o *Orchestrator) subprocessTools(ctx context.Context, req subprocessReques
 		}
 	}
 	return permitted, defs
+}
+
+// resolveSubprocessRequest resolves the model and the tool names of a parsed
+// request; one it cannot resolve fails the call before the sub-agent starts.
+func (o *Orchestrator) resolveSubprocessRequest(ctx context.Context, call ToolCall, req subprocessRequest) (subprocessRequest, error) {
+	var err error
+	if req.Model, err = o.resolveSubprocessModel(ctx, call, req.Model); err != nil {
+		return req, err
+	}
+	req.AllowedTools, err = o.resolveSubprocessTools(ctx, req.AllowedTools)
+	return req, err
+}
+
+// resolveSubprocessTools resolves each tool name the caller lists for a
+// sub-agent as load_tools resolves it (resolveVisibleTool), so it names the
+// tool by every name the agent loop calls it by, and returns the canonical
+// names subprocessTools compares. A name that is no tool the caller may use,
+// or _subprocess itself, fails loudly: a sub-agent without the tool its task
+// needs would only report that it could not do it.
+func (o *Orchestrator) resolveSubprocessTools(ctx context.Context, names []string) ([]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	allowed, allowedPlugins := allowedToolsSet(ctx, o), o.resolveAllowedPlugins(ctx)
+	var resolved, unknown []string
+	for _, name := range names {
+		fqn, ok := o.resolveVisibleTool(name, allowed, allowedPlugins)
+		if plugin, _, _ := parseToolName(fqn); !ok || plugin == "_subprocess" {
+			unknown = append(unknown, name)
+		} else if !slices.Contains(resolved, fqn) {
+			resolved = append(resolved, fqn)
+		}
+	}
+	if len(unknown) > 0 {
+		return nil, fmt.Errorf("unknown tool %s for the sub-agent, so it did not start; name each tool as in your tool list",
+			strings.Join(unknown, ", "))
+	}
+	return resolved, nil
 }
 
 // resolveSubprocessModel returns the model a sub-agent runs on. An explicit
