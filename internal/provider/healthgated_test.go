@@ -210,7 +210,7 @@ func TestHTTPHealthProbeAuthScheme(t *testing.T) {
 	defer srv.Close()
 
 	t.Run("bearer default", func(t *testing.T) {
-		probe := NewHTTPHealthProbe(srv.URL, "sk-test", ProbeAuthBearer, nil)
+		probe := NewHTTPHealthProbeWithHeaders(srv.URL, "sk-test", ProbeAuthBearer, nil, nil)
 		if err := probe(context.Background()); err != nil {
 			t.Fatalf("probe: %v", err)
 		}
@@ -223,7 +223,7 @@ func TestHTTPHealthProbeAuthScheme(t *testing.T) {
 	})
 
 	t.Run("anthropic native", func(t *testing.T) {
-		probe := NewHTTPHealthProbe(srv.URL, "sk-ant-test", ProbeAuthAnthropicNative, nil)
+		probe := NewHTTPHealthProbeWithHeaders(srv.URL, "sk-ant-test", ProbeAuthAnthropicNative, nil, nil)
 		if err := probe(context.Background()); err != nil {
 			t.Fatalf("probe: %v", err)
 		}
@@ -248,7 +248,7 @@ func TestHTTPHealthProbeStillFailsOnRealAuthError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	probe := NewHTTPHealthProbe(srv.URL, "sk-ant-bad", ProbeAuthAnthropicNative, nil)
+	probe := NewHTTPHealthProbeWithHeaders(srv.URL, "sk-ant-bad", ProbeAuthAnthropicNative, nil, nil)
 	if err := probe(context.Background()); err == nil {
 		t.Fatal("expected error on 401, got nil")
 	}

@@ -300,7 +300,7 @@ func (h *endpointHealth) probeOnce(ctx context.Context) {
 	}
 }
 
-// ProbeAuth selects the header scheme NewHTTPHealthProbe uses to send apiKey.
+// ProbeAuth selects the header scheme NewHTTPHealthProbeWithHeaders uses to send apiKey.
 type ProbeAuth int
 
 const (
@@ -349,18 +349,13 @@ func isAnthropicNativeHost(baseURL string) bool {
 	return u.Hostname() == "api.anthropic.com"
 }
 
-// NewHTTPHealthProbe returns a HealthProbe that GETs probeURL with apiKey sent
-// per auth, and treats any 2xx response as healthy. probeURL is typically the
-// provider base_url joined with "/models" (liveness + auth check) or
-// "/health" (liveness only).
-func NewHTTPHealthProbe(probeURL, apiKey string, auth ProbeAuth, client *http.Client) HealthProbe {
-	return NewHTTPHealthProbeWithHeaders(probeURL, apiKey, auth, nil, client)
-}
-
-// NewHTTPHealthProbeWithHeaders is NewHTTPHealthProbe that also sends the
-// provider's configured extra headers, after the auth headers, so the probe
-// passes the same gateway as the provider's own requests. Entries with an
-// empty value are not sent.
+// NewHTTPHealthProbeWithHeaders returns a HealthProbe that GETs probeURL with
+// apiKey sent per auth, and treats any 2xx response as healthy. probeURL is
+// typically the provider base_url joined with "/models" (liveness + auth
+// check) or "/health" (liveness only). It also sends the provider's
+// configured extra headers, after the auth headers, so the probe passes the
+// same gateway as the provider's own requests. Entries with an empty value
+// are not sent.
 func NewHTTPHealthProbeWithHeaders(probeURL, apiKey string, auth ProbeAuth, headers map[string]string, client *http.Client) HealthProbe {
 	extra := copyExtraHeaders(headers)
 	if client == nil {

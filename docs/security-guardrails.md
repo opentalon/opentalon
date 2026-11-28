@@ -26,7 +26,6 @@ flowchart TD
 |---|---|
 | Plugin returns fake tool calls in its output | Response sanitizer strips all tool-call patterns before the LLM sees them |
 | Plugin crafts output to trick the LLM | Output is wrapped in `[plugin_output]` blocks — the LLM is instructed to treat it as data only |
-| Plugin tries to read another plugin's state | State store enforces namespace isolation — pluginID is set by the core, not the plugin |
 | Plugin tries to discover or call other plugins | gRPC contract exposes exactly one method: `Execute`. No registry, no peer discovery |
 | Plugin runs forever or consumes all resources | Per-call timeout (configurable) + OS-level resource limits |
 | LLM autonomously installs or modifies skills/plugins | `user_only` actions are hidden from the LLM system prompt and blocked if invoked via an LLM-generated tool call |

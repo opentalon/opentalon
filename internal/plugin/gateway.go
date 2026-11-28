@@ -90,9 +90,3 @@ func (g *gateway) stop() {
 	// same plugin/port would then fail with "address already in use".
 	_ = g.lis.Close()
 }
-
-// addr returns the bound listener address, e.g. "[::]:50100" — useful in
-// tests that start a gateway on port 0 and need to know which port it got.
-func (g *gateway) addr() string {
-	return g.lis.Addr().String()
-}

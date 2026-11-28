@@ -7,7 +7,7 @@ Changes here wait for a review before merge.
 - `.talooner/` — the review policy itself (rules, tests, teams, guides index) — owner assigned for review
 - `internal/prompts/` — system prompts; edits change model behaviour everywhere and invalidate VCR cassettes — owner assigned for review
 - `internal/provider/` — chat-LLM clients: keys, headers, retries, context overflow — owner assigned for review
-- `internal/state/` — sessions, memories and plugin state on disk — owner assigned for review
+- `internal/state/` — sessions and memories on disk — owner assigned for review
 - `proto/` — wire contract for third-party plugins and channels — owner assigned for review
 - `.github/workflows/` — CI and release path — owner assigned for review
 

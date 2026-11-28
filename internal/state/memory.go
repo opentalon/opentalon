@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -78,20 +77,6 @@ func (s *MemoryStore) Get(id string) (*Memory, error) {
 		}
 	}
 	return nil, fmt.Errorf("memory %q not found", id)
-}
-
-func (s *MemoryStore) Search(query string) []*Memory {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	lower := strings.ToLower(query)
-	var results []*Memory
-	for _, m := range s.memories {
-		if strings.Contains(strings.ToLower(m.Content), lower) {
-			results = append(results, m)
-		}
-	}
-	return results
 }
 
 func (s *MemoryStore) SearchByTag(tag string) []*Memory {

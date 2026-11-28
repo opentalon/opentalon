@@ -71,14 +71,13 @@ func TestRegistryFromConfigs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reg.Has("decider") || !reg.Has("jev") {
-		t.Error("registry missing configured deciders")
+	for _, name := range []string{"decider", "jev"} {
+		if _, ok := reg.Get(name); !ok {
+			t.Errorf("Get(%q) failed for a configured decider", name)
+		}
 	}
-	if reg.Has("nope") {
+	if _, ok := reg.Get("nope"); ok {
 		t.Error("registry reports an unconfigured decider")
-	}
-	if _, ok := reg.Get("decider"); !ok {
-		t.Error("Get failed for configured decider")
 	}
 	if got := reg.Names(); len(got) != 2 || got[0] != "decider" || got[1] != "jev" {
 		t.Errorf("Names = %v, want [decider jev]", got)

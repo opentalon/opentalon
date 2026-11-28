@@ -1,9 +1,6 @@
 package provider
 
-import (
-	"fmt"
-	"strings"
-)
+import "strings"
 
 type ModelRef string
 
@@ -29,18 +26,6 @@ func (r ModelRef) Model() string {
 
 func (r ModelRef) String() string {
 	return string(r)
-}
-
-func (r ModelRef) Valid() bool {
-	return r.Provider() != "" && r.Model() != ""
-}
-
-func ParseModelRef(s string) (ModelRef, error) {
-	ref := ModelRef(s)
-	if !ref.Valid() {
-		return "", fmt.Errorf("invalid model ref %q: expected format provider/model", s)
-	}
-	return ref, nil
 }
 
 type Feature string

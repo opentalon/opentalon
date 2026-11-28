@@ -476,15 +476,7 @@ The core validates every `ToolResult` before accepting it:
 - Content must be a string within size limits
 - Mismatched or malformed results are replaced with a generic error
 
-#### 4. State namespace enforcement
-
-The `PluginStateStore` enforces isolation at the API level:
-
-- The `pluginID` is injected by the core -- the plugin cannot override it
-- `Get(pluginID, key)` / `Set(pluginID, key, value)` -- scoped to the plugin's own namespace
-- Filesystem paths are derived from validated `pluginID` -- no path traversal
-
-#### 5. Strict gRPC contract
+#### 4. Strict gRPC contract
 
 The plugin gRPC interface exposes three methods: `Init`, `Execute`, and `Capabilities`. There is no method to:
 
@@ -526,7 +518,6 @@ ToolCall ──▶ Validate against registry
 |---|---|
 | Plugin returns fake tool calls in output | Response sanitizer strips all tool-call patterns |
 | Plugin crafts output to trick the LLM | Output wrapped in `[plugin_output]` blocks; LLM instructed to treat as data only |
-| Plugin tries to read another plugin's state | State store enforces namespace isolation; pluginID set by core |
 | Plugin tries to discover or call other plugins | gRPC contract exposes exactly one method: `Execute`. No registry, no peer discovery |
 | Plugin runs forever or consumes all resources | Per-call timeout + OS-level resource limits |
 

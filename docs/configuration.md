@@ -439,7 +439,7 @@ Model fields:
 | `input` | no | Supported input types (`[text]`, `[text, image]`) |
 | `context_window` | no | Max context size in tokens |
 | `max_tokens` | no | Max output tokens |
-| `cost.input` | no | Cost per 1M input tokens, in the provider's [`currency`](#currency). Used by smart router |
+| `cost.input` | no | Cost per 1M input tokens, in the provider's [`currency`](#currency) |
 | `cost.output` | no | Cost per 1M output tokens, in the provider's `currency` |
 | `cost.cache_write` | no | Cost per 1M tokens written to the prompt cache, in the provider's `currency`. Required with `prompt_cache: true` when the model has a cost |
 | `cost.cache_read` | no | Cost per 1M tokens read from the prompt cache, in the provider's `currency`. Required like `cache_write` |

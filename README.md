@@ -30,7 +30,6 @@ Most "AI integrations" inside large organizations hit the same walls:
 
 - **No separation of business logic from AI** — company-specific transformations (terminology, routing, validation) are tangled into prompts instead of handled by deterministic, testable code
 - **Every rule burns LLM tokens** — business vocabulary, compliance checks, and formatting rules all get stuffed into the prompt, inflating cost and latency on every single request
-- **No smart model routing** — you either pick one model and overpay, or manually juggle providers yourself
 - **No expert-in-the-loop story** — domain experts have no way to encode rules, gates, or review steps that the system actually enforces (see the [EITL essay](https://opakalex.github.io/posts/expert-in-the-loop/))
 - **Weak isolation between integrations** — one buggy or compromised tool can poison the LLM's context and pivot into others
 - **Poor maintainability, repeatable bugs, hard to extend** — tangled codebases, inconsistent patterns, and architectures that fight you when you try to add features
@@ -39,7 +38,7 @@ OpenTalon is engineered for long-term quality from day one. Every architectural 
 
 ## Core Principles
 
-Two principles drive the architecture. Everything else — extensibility, the scheduler, smart routing, persistence — is implementation in service of these.
+Two principles drive the architecture. Everything else — extensibility, the scheduler, model routing, persistence — is implementation in service of these.
 
 ### 1. Security & isolation first
 

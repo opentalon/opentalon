@@ -45,5 +45,5 @@ To create a new workflow, you only need plugins that expose the right actions. T
 
 - [Plugin architecture](../docs/design/plugins.md) — how to build gRPC plugins and Lua hooks
 - [Channel framework](../docs/design/channels.md) — how to build messaging platform adapters
-- [State & orchestrator](../docs/design/state.md) — session management, workflow memory, plugin state
-- [Provider routing](../docs/design/providers.md) — smart model selection and failover
+- [State & orchestrator](../docs/design/state.md) — session management, workflow memory
+- [Provider routing](../docs/design/providers.md) — health-gated model fallback

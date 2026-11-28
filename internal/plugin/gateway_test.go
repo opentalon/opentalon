@@ -39,7 +39,7 @@ func TestGatewayForwardsExecute(t *testing.T) {
 	gw.startServing()
 	t.Cleanup(gw.stop)
 
-	rpc := dialGateway(t, gw.addr())
+	rpc := dialGateway(t, gw.lis.Addr().String())
 	resp, err := rpc.Execute(ctx, &pluginpb.ToolCallRequest{Id: "g1", Args: map[string]string{"text": "hi"}})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -68,7 +68,7 @@ func TestGatewayForwardsPluginError(t *testing.T) {
 	gw.startServing()
 	t.Cleanup(gw.stop)
 
-	rpc := dialGateway(t, gw.addr())
+	rpc := dialGateway(t, gw.lis.Addr().String())
 	resp, err := rpc.Execute(ctx, &pluginpb.ToolCallRequest{Id: "g2", Args: map[string]string{}})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -112,7 +112,7 @@ func TestGatewayUsesExecuteBidiWhenSupported(t *testing.T) {
 	gw.startServing()
 	t.Cleanup(gw.stop)
 
-	rpc := dialGateway(t, gw.addr())
+	rpc := dialGateway(t, gw.lis.Addr().String())
 	resp, err := rpc.Execute(ctx, &pluginpb.ToolCallRequest{Id: "g1", Plugin: "test", Action: "go"})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -150,7 +150,7 @@ func TestGatewayFallsBackToUnaryWhenCallbackHandlerNotWired(t *testing.T) {
 	gw.startServing()
 	t.Cleanup(gw.stop)
 
-	rpc := dialGateway(t, gw.addr())
+	rpc := dialGateway(t, gw.lis.Addr().String())
 	resp, err := rpc.Execute(ctx, &pluginpb.ToolCallRequest{Id: "g1", Plugin: "test", Action: "go"})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -174,7 +174,7 @@ func TestGatewayStopClosesListener(t *testing.T) {
 		t.Fatalf("startGateway: %v", err)
 	}
 	gw.startServing()
-	addr := gw.addr()
+	addr := gw.lis.Addr().String()
 	gw.stop()
 
 	rpc := dialGateway(t, addr)
