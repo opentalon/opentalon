@@ -99,22 +99,22 @@ func (h *healthGatedProvider) Models() []ModelInfo {
 // silently run on the entry's default; an entry that does not serve it falls
 // back to its own id, with a warning naming both.
 func (h *healthGatedProvider) modelFor(e ProviderEntry, requested string) string {
-	if m, ok := h.servedModel(e, requested); ok {
-		return m
+	model, served := h.served(e, requested)
+	if !served {
+		h.log.Warn("requested model not served by this endpoint; using its configured model",
+			"provider", e.Prov.ID(), "requested", requested, "model", e.Model)
 	}
-	h.log.Warn("requested model not served by this endpoint; using its configured model",
-		"provider", e.Prov.ID(), "requested", requested, "model", e.Model)
-	return e.Model
+	return model
 }
 
-func (h *healthGatedProvider) servedModel(e ProviderEntry, requested string) (string, bool) {
+// served is modelFor's choice, and false when entry e does not serve the
+// explicitly requested model.
+func (h *healthGatedProvider) served(e ProviderEntry, requested string) (model string, ok bool) {
 	if requested == "" || requested == h.entries[0].Model || requested == e.Model {
 		return e.Model, true
 	}
-	for _, m := range e.Prov.Models() {
-		if m.ID == requested {
-			return requested, true
-		}
+	if findModel(e.Prov.Models(), requested).ID != "" {
+		return requested, true
 	}
 	return e.Model, false
 }
@@ -233,7 +233,7 @@ func (h *healthGatedProvider) emitSwitch(ctx context.Context, requested string, 
 }
 
 func (h *healthGatedProvider) endpointName(e ProviderEntry, requested string) string {
-	m, _ := h.servedModel(e, requested)
+	m, _ := h.served(e, requested)
 	return e.Prov.ID() + "/" + m
 }
 

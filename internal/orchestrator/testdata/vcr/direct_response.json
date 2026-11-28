@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "2f585a6f95bdec2f7dd6dcc9f2d56c054e8366c1c0a9c16f6b2d72fde5d4b654",
+  "prompt_hash": "5f3f863ea79eed316e24bc8b04ca202ecdea30c03955735b3b179a963fd0b7b0",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T08:44:09.177213Z",
+  "recorded_at": "2026-11-28T13:09:41.484788Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChV2mWuLuQuN5XGiGhKKn",
+        "id": "msg_011ChVP1xPk137qZXw1x7QQ5",
         "model": "claude-haiku-4-5-20251001",
-        "content": "Hello! 👋 I'm an AI assistant here to help you with various tasks. I have access to tools for:\n\n- **GitLab** — code analysis, creating pull requests, and more\n- **Jira** — creating and managing issues\n- **Scheduling** — setting up automated jobs and monitoring\n\nWhat would you like help with today?",
+        "content": "Hello! 👋 I'm here to help you with various tasks. I can assist with:\n\n- **GitLab** — code analysis, creating pull requests\n- **Jira** — creating issues\n\nWhat would you like to do today?",
         "usage": {
           "input_tokens": 1969,
-          "output_tokens": 80
+          "output_tokens": 57
         }
       }
     }
