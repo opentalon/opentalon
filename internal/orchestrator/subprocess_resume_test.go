@@ -179,6 +179,9 @@ func TestSubprocessResumesOnAnotherPodAndAsksAgain(t *testing.T) {
 		if h.write.count != 1 || ran("c1") != 1 || ran("c3") != 0 || ran("p2") != 0 {
 			t.Errorf("after the first approval: %d write(s), c1 %d, c3 %d, p2 %d; want c1 alone", h.write.count, ran("c1"), ran("c3"), ran("p2"))
 		}
+		if n := h.llm.narrations; len(n) != 2 || !strings.Contains(n[1], "User's latest request: fix record 7\n") {
+			t.Errorf("narration requests %q; want the second worded with the request the first was worded with", n)
+		}
 
 		h.llm.parent = []provider.CompletionResponse{{Content: "Records 7 and 8 updated."}}
 		if res, err = first.Run(approve, "s1", "approve"); err != nil || res.Response != "Records 7 and 8 updated." {
