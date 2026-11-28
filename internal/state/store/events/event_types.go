@@ -543,9 +543,7 @@ type ToolRetrievalHit struct {
 // compatibility step.
 const ToolRetrievalVersion = 2
 
-// KnowledgeRetrievalPayload — Weaviate-backed knowledge-base RAG. Each
-// hit carries a content_sha256 so consumers can resolve the body via the
-// prompt_snapshots store (kind=knowledge_article). RFC #249.
+// KnowledgeRetrievalPayload — Weaviate-backed knowledge-base RAG. RFC #249.
 type KnowledgeRetrievalPayload struct {
 	Header
 	Query            string                  `json:"query"`
