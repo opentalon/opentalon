@@ -250,7 +250,7 @@ func TestLLMResponseCarriesTheRequestSize(t *testing.T) {
 				if err := json.Unmarshal(got[1].Payload, &payload); err != nil {
 					t.Fatal(err)
 				}
-				if payload.V != 4 || payload.Request == nil {
+				if payload.V != 5 || payload.Request == nil {
 					t.Fatalf("payload v%d carries no request: %s", payload.V, got[1].Payload)
 				}
 				want := &events.RequestSize{BodyBytes: len(bodies[0]), Blocks: wireBlocks(t, bodies[0], tc.system)}

@@ -731,6 +731,10 @@ compaction.
   stored `compaction_finished` events, so every instance gives the same value.
   Only compactions without a fallback count, each for the model that wrote
   its summary; a model without one gets no `expected_ms`.
+- Every `llm_response` carries the `context_window`, `input_budget` and
+  `trigger_tokens` of the model that answered the call, in that model's
+  tokens; a call answered by a model without an input budget carries none of
+  them.
 - Settings of the removed message-count summariser and message window are
   ignored: a configuration that still sets them starts. A summary that
   summariser stored is no longer read; the messages it kept stay.

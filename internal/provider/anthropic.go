@@ -501,6 +501,7 @@ func (p *AnthropicProvider) Complete(ctx context.Context, req *CompletionRequest
 	}
 
 	usage := p.usage(ctx, anthReq.Model, anthResp.Usage)
+	limits, _ := findModel(p.models, req.Model).Limits()
 	eventID := emit.EmitLLMResponse(ctx, p.eventSink, emit.LLMResponseArgs{
 		RawContent:         content,
 		NativeToolCallsRaw: nativeToolCallsRaw,
@@ -519,6 +520,9 @@ func (p *AnthropicProvider) Complete(ctx context.Context, req *CompletionRequest
 		CacheMissReason:    cacheMissReason,
 		ThinkingDropped:    anthResp.thinkingDropped(),
 		Request:            anthRequestSize(req, anthReq, len(body)),
+		ContextWindow:      limits.ContextWindow,
+		InputBudget:        limits.InputBudget,
+		TriggerTokens:      limits.Trigger,
 	})
 
 	resp := &CompletionResponse{
