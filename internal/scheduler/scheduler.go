@@ -82,10 +82,6 @@ var (
 	ErrNotAuthorized   = fmt.Errorf("not authorized — only designated approvers can manage scheduled jobs")
 )
 
-func (j *Job) parseDuration() (time.Duration, error) {
-	return time.ParseDuration(j.Interval)
-}
-
 // schedule parses and validates the job's time spec. Exactly one of
 // Interval, Cron, or At must be set.
 func (j *Job) schedule() (schedule, error) {
@@ -176,10 +172,6 @@ type Scheduler struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
-}
-
-func New(runner ActionRunner, notifier Notifier, dataDir string) *Scheduler {
-	return NewWithPolicy(runner, notifier, dataDir, nil, 0)
 }
 
 // NewWithPolicy creates a scheduler with governance rules.

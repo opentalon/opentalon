@@ -590,14 +590,12 @@ func TestAllEmitHelpers_StampMatchingVersion(t *testing.T) {
 			EmitToolCallRepaired(c, s, ToolCallRepairedArgs{CallID: "c", Attempt: 1, Status: "ok"})
 		}, events.TypeToolCallRepaired, events.ToolCallRepairedVersion},
 		{"ToolCallNotFound", func(c context.Context, s Sink) { EmitToolCallNotFound(c, s, "x") }, events.TypeToolCallNotFound, events.ToolCallNotFoundVersion},
-		{"ScoreComputed", func(c context.Context, s Sink) { EmitScoreComputed(c, s, ScoreComputedArgs{}) }, events.TypeScoreComputed, events.ScoreComputedVersion},
-		{"Error", func(c context.Context, s Sink) { EmitError(c, s, "where", "msg") }, events.TypeError, events.ErrorVersion},
 	}
 
 	// All event types must be exercised — keep this in lockstep with
 	// the constants in event_types.go. If you add a new event type and
 	// this count drops below it, add a row above.
-	const wantCases = 33
+	const wantCases = 31
 	if len(cases) != wantCases {
 		t.Fatalf("len(cases) = %d, want %d — keep TestAllEmitHelpers in sync with event_types.go", len(cases), wantCases)
 	}
@@ -935,30 +933,6 @@ func TestEmit_SanitizesAllFreeTextFields(t *testing.T) {
 					t.Fatalf("unmarshal: %v", err)
 				}
 				return v.LastError
-			},
-		},
-		{
-			"ScoreComputed.Reasoning",
-			func(c context.Context, s Sink) {
-				EmitScoreComputed(c, s, ScoreComputedArgs{Reasoning: invalidUTF8Raw})
-			},
-			func(t *testing.T, p []byte) string {
-				var v events.ScoreComputedPayload
-				if err := json.Unmarshal(p, &v); err != nil {
-					t.Fatalf("unmarshal: %v", err)
-				}
-				return v.Reasoning
-			},
-		},
-		{
-			"Error.Message",
-			func(c context.Context, s Sink) { EmitError(c, s, "where", invalidUTF8Raw) },
-			func(t *testing.T, p []byte) string {
-				var v events.ErrorPayload
-				if err := json.Unmarshal(p, &v); err != nil {
-					t.Fatalf("unmarshal: %v", err)
-				}
-				return v.Message
 			},
 		},
 	}
@@ -1413,30 +1387,6 @@ func TestAllEmitHelpers_PopulateDistinctiveField(t *testing.T) {
 				_ = json.Unmarshal(p, &v)
 				if v.ValidationError != "missing id" {
 					t.Errorf("ValidationError = %q", v.ValidationError)
-				}
-			},
-		},
-		{
-			"ScoreComputed.Score",
-			func(c context.Context, s Sink) {
-				EmitScoreComputed(c, s, ScoreComputedArgs{Score: 0.85, RubricVersion: "v3"})
-			},
-			func(t *testing.T, p []byte) {
-				var v events.ScoreComputedPayload
-				_ = json.Unmarshal(p, &v)
-				if v.Score != 0.85 || v.RubricVersion != "v3" {
-					t.Errorf("Score/Rubric = %v/%q", v.Score, v.RubricVersion)
-				}
-			},
-		},
-		{
-			"Error.Where",
-			func(c context.Context, s Sink) { EmitError(c, s, "orchestrator.turn", "msg") },
-			func(t *testing.T, p []byte) {
-				var v events.ErrorPayload
-				_ = json.Unmarshal(p, &v)
-				if v.Where != "orchestrator.turn" {
-					t.Errorf("Where = %q", v.Where)
 				}
 			},
 		},

@@ -96,19 +96,6 @@ func (r *Registry) Register(ch pkg.Channel) error {
 	return nil
 }
 
-func (r *Registry) Deregister(id string) error {
-	r.mu.Lock()
-	ch, ok := r.channels[id]
-	if !ok {
-		r.mu.Unlock()
-		return fmt.Errorf("channel %q not found", id)
-	}
-	delete(r.channels, id)
-	r.mu.Unlock()
-
-	return ch.Stop()
-}
-
 func (r *Registry) Get(id string) (pkg.Channel, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

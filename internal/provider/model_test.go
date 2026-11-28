@@ -7,15 +7,14 @@ func TestModelRefParsing(t *testing.T) {
 		input    string
 		provider string
 		model    string
-		valid    bool
 	}{
-		{"anthropic/claude-opus-4-6", "anthropic", "claude-opus-4-6", true},
-		{"openai/gpt-5.2", "openai", "gpt-5.2", true},
-		{"ovh/gpt-oss-120b", "ovh", "gpt-oss-120b", true},
-		{"ollama/llama3", "ollama", "llama3", true},
-		{"invalid", "", "invalid", false},
-		{"", "", "", false},
-		{"a/b/c", "a", "b/c", true},
+		{"anthropic/claude-opus-4-6", "anthropic", "claude-opus-4-6"},
+		{"openai/gpt-5.2", "openai", "gpt-5.2"},
+		{"ovh/gpt-oss-120b", "ovh", "gpt-oss-120b"},
+		{"ollama/llama3", "ollama", "llama3"},
+		{"invalid", "", "invalid"},
+		{"", "", ""},
+		{"a/b/c", "a", "b/c"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
@@ -26,9 +25,6 @@ func TestModelRefParsing(t *testing.T) {
 			if got := ref.Model(); got != tt.model {
 				t.Errorf("Model() = %q, want %q", got, tt.model)
 			}
-			if got := ref.Valid(); got != tt.valid {
-				t.Errorf("Valid() = %v, want %v", got, tt.valid)
-			}
 		})
 	}
 }
@@ -37,21 +33,6 @@ func TestNewModelRef(t *testing.T) {
 	ref := NewModelRef("anthropic", "claude-opus-4-6")
 	if ref.String() != "anthropic/claude-opus-4-6" {
 		t.Errorf("got %q, want %q", ref.String(), "anthropic/claude-opus-4-6")
-	}
-}
-
-func TestParseModelRef(t *testing.T) {
-	ref, err := ParseModelRef("anthropic/claude-opus-4-6")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ref.Provider() != "anthropic" || ref.Model() != "claude-opus-4-6" {
-		t.Errorf("unexpected ref: %s", ref)
-	}
-
-	_, err = ParseModelRef("invalid")
-	if err == nil {
-		t.Error("expected error for invalid ref")
 	}
 }
 

@@ -9,6 +9,15 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+func newTestLocker(client redis.UniversalClient, ttl time.Duration) *redisLocker {
+	l := NewRedis(client).(*redisLocker)
+	if ttl > 0 {
+		l.ttl = ttl
+	}
+	l.pollInterval = 20 * time.Millisecond
+	return l
+}
+
 func newTestRedis(t *testing.T) (*miniredis.Miniredis, redis.UniversalClient) {
 	t.Helper()
 	mr := miniredis.RunT(t)
@@ -80,7 +89,7 @@ func TestNoop_AlwaysGrants(t *testing.T) {
 // the first releases.
 func TestRedis_SameKeySerializes(t *testing.T) {
 	_, client := newTestRedis(t)
-	l := NewRedis(client, WithPollInterval(20*time.Millisecond))
+	l := newTestLocker(client, 0)
 
 	rel, err := l.Lock(context.Background(), "s1")
 	if err != nil {
@@ -98,7 +107,7 @@ func TestRedis_SameKeySerializes(t *testing.T) {
 // (b) Different keys do not block each other.
 func TestRedis_DifferentKeysIndependent(t *testing.T) {
 	_, client := newTestRedis(t)
-	l := NewRedis(client, WithPollInterval(20*time.Millisecond))
+	l := newTestLocker(client, 0)
 
 	rel1, err := l.Lock(context.Background(), "s1")
 	if err != nil {
@@ -117,7 +126,7 @@ func TestRedis_DifferentKeysIndependent(t *testing.T) {
 func TestRedis_HeartbeatOutlivesTTL(t *testing.T) {
 	mr, client := newTestRedis(t)
 	ttl := 600 * time.Millisecond // heartbeat renews every 200ms
-	l := NewRedis(client, WithTTL(ttl), WithPollInterval(20*time.Millisecond))
+	l := newTestLocker(client, ttl)
 
 	rel, err := l.Lock(context.Background(), "s1")
 	if err != nil {
@@ -148,7 +157,7 @@ func TestRedis_HeartbeatOutlivesTTL(t *testing.T) {
 func TestRedis_CrashedHolderExpiresWithinTTL(t *testing.T) {
 	mr, client := newTestRedis(t)
 	ttl := 500 * time.Millisecond
-	crashed := NewRedis(client, WithTTL(ttl)).(*redisLocker)
+	crashed := newTestLocker(client, ttl)
 	crashed.disableHeartbeat = true
 
 	if _, err := crashed.Lock(context.Background(), "s1"); err != nil {
@@ -156,7 +165,7 @@ func TestRedis_CrashedHolderExpiresWithinTTL(t *testing.T) {
 	}
 	// Never released: the holder "crashed".
 
-	l := NewRedis(client, WithTTL(ttl), WithPollInterval(20*time.Millisecond))
+	l := newTestLocker(client, ttl)
 	acquired, releaseSecond := lockInBackground(t, l, "s1")
 	assertBlocked(t, acquired, 150*time.Millisecond, "competitor acquired before the crashed holder's lease expired")
 
@@ -171,7 +180,7 @@ func TestRedis_StaleReleaseIsNoop(t *testing.T) {
 	mr, client := newTestRedis(t)
 	ttl := 500 * time.Millisecond
 
-	stale := NewRedis(client, WithTTL(ttl)).(*redisLocker)
+	stale := newTestLocker(client, ttl)
 	stale.disableHeartbeat = true
 	staleRelease, err := stale.Lock(context.Background(), "s1")
 	if err != nil {
@@ -180,7 +189,7 @@ func TestRedis_StaleReleaseIsNoop(t *testing.T) {
 
 	// Lease expires; a second holder takes over.
 	mr.FastForward(ttl + 50*time.Millisecond)
-	l := NewRedis(client, WithTTL(ttl), WithPollInterval(20*time.Millisecond))
+	l := newTestLocker(client, ttl)
 	rel2, err := l.Lock(context.Background(), "s1")
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +243,7 @@ func TestRedis_FailOpenOnDeadRedis(t *testing.T) {
 // A waiter whose context ends never acquires; it gets the context error.
 func TestRedis_WaiterContextCancelled(t *testing.T) {
 	_, client := newTestRedis(t)
-	l := NewRedis(client, WithPollInterval(20*time.Millisecond))
+	l := newTestLocker(client, 0)
 
 	rel, err := l.Lock(context.Background(), "s1")
 	if err != nil {

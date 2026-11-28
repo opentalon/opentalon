@@ -90,8 +90,8 @@ func EmitSessionTitleGenerated(ctx context.Context, sink Sink, args SessionTitle
 	}, args.LatencyMS)
 }
 
-// ModelSwitchArgs captures a runtime model swap inside a turn (e.g.
-// fallback after refusal, escalation for hard requests).
+// ModelSwitchArgs names the endpoint a request was meant for (From), the one
+// that served it (To), and why they differ.
 type ModelSwitchArgs struct {
 	From   string
 	To     string

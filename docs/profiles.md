@@ -37,7 +37,7 @@ Everything below describes the mechanism that makes this work.
 1. The channel plugin attaches a **profile token** to every inbound message (`Metadata["profile_token"]`).
 2. OpenTalon calls your **WhoAmI server** to exchange the token for an identity.
 3. The WhoAmI server returns an `entity_id`, a `group`, and optionally a list of `plugins` the group is allowed to use.
-4. All data for that request is scoped to the `entity_id` — sessions, memories, and plugin state are completely isolated between entities.
+4. All data for that request is scoped to the `entity_id` — sessions and memories are completely isolated between entities.
 5. The `group` controls which tools the LLM can see and use.
 6. Usage statistics (token counts, tool calls) are recorded per entity.
 
@@ -77,7 +77,7 @@ Authorization: Bearer <token>
 
 | Field | Required | Description |
 |---|---|---|
-| `entity_id` | Yes | Stable unique identifier. Used to scope sessions, memories, and plugin state. |
+| `entity_id` | Yes | Stable unique identifier. Used to scope sessions and memories. |
 | `group` | No | Group name. Used to look up allowed plugins in the `group_plugins` table. |
 | `plugins` | No | Plugin IDs allowed for this group. Auto-saved to DB (see [Dynamic plugin assignments](#dynamic-plugin-assignments)). |
 | `model` | No | Model override for this profile (e.g. `"anthropic/claude-3-5-sonnet-20241022"`). Overrides the server default for this request. |
@@ -269,7 +269,6 @@ All data is scoped per `entity_id`:
 |---|---|
 | Sessions (conversation history) | Session key is prefixed with `entity_id` |
 | Memories | `actor_id` column is set to `entity_id` |
-| Plugin state (key-value store) | Namespaced by `entity_id` |
 | Plugin/tool access | Filtered by `group_plugins` table |
 
 Two entities sharing the same channel can never read each other's sessions or memories.

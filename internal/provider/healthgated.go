@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/opentalon/opentalon/internal/state/store/events/emit"
 )
 
 // ProviderEntry pairs a Provider with the model id used to address it. The
@@ -52,6 +54,7 @@ const (
 type healthGatedProvider struct {
 	entries []ProviderEntry // [0] preferred, [1:] fallbacks in priority order
 	health  *endpointHealth
+	sink    emit.Sink
 	log     *slog.Logger
 }
 
@@ -60,12 +63,12 @@ type healthGatedProvider struct {
 // that probes the preferred endpoint every cfg.Interval; the goroutine stops
 // when ctx is done. It returns the Provider interface so the wrapper is a
 // drop-in replacement for a bare provider.
-func NewHealthGatedProvider(ctx context.Context, entries []ProviderEntry, probe HealthProbe, cfg HealthGateConfig, log *slog.Logger) Provider {
+func NewHealthGatedProvider(ctx context.Context, entries []ProviderEntry, probe HealthProbe, cfg HealthGateConfig, sink emit.Sink, log *slog.Logger) Provider {
 	if log == nil {
 		log = slog.Default()
 	}
 	h := newEndpointHealth("preferred llm endpoint", probe, cfg, log)
-	hg := &healthGatedProvider{entries: entries, health: h, log: log}
+	hg := &healthGatedProvider{entries: entries, health: h, sink: sink, log: log}
 	if probe != nil {
 		go h.run(ctx)
 	}
@@ -147,12 +150,14 @@ func (h *healthGatedProvider) order() []int {
 
 func (h *healthGatedProvider) Complete(ctx context.Context, req *CompletionRequest) (*CompletionResponse, error) {
 	var lastErr error
+	primaryFailed := false
 	for _, idx := range h.order() {
 		e := h.entries[idx]
 		cp := *req
 		cp.Model = h.modelFor(e, req.Model)
 		resp, err := e.Prov.Complete(ctx, &cp)
 		if err == nil {
+			h.emitSwitch(ctx, req.Model, idx, cp.Model, primaryFailed)
 			return resp, nil
 		}
 		// Our prompt is too long: every remaining endpoint runs the same model
@@ -165,6 +170,7 @@ func (h *healthGatedProvider) Complete(ctx context.Context, req *CompletionReque
 		}
 		lastErr = err
 		if idx == 0 {
+			primaryFailed = true
 			h.tripPreferred()
 		}
 		if len(h.entries) > 1 {
@@ -177,6 +183,7 @@ func (h *healthGatedProvider) Complete(ctx context.Context, req *CompletionReque
 
 func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest) (ResponseStream, error) {
 	var lastErr error
+	primaryFailed := false
 	for _, idx := range h.order() {
 		e := h.entries[idx]
 		cp := *req
@@ -184,6 +191,7 @@ func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest
 		cp.Stream = true
 		stream, err := e.Prov.Stream(ctx, &cp)
 		if err == nil {
+			h.emitSwitch(ctx, req.Model, idx, cp.Model, primaryFailed)
 			return stream, nil
 		}
 		// Same reasoning as Complete: an oversized prompt is ours, not the
@@ -195,6 +203,7 @@ func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest
 		}
 		lastErr = err
 		if idx == 0 {
+			primaryFailed = true
 			h.tripPreferred()
 		}
 		if len(h.entries) > 1 {
@@ -203,6 +212,23 @@ func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest
 		}
 	}
 	return nil, lastErr
+}
+
+func (h *healthGatedProvider) emitSwitch(ctx context.Context, requested string, served int, servedModel string, primaryFailed bool) {
+	if served == 0 {
+		return
+	}
+	reason := "primary_unhealthy"
+	if primaryFailed {
+		reason = "primary_failed"
+	}
+	primary := h.entries[0]
+	primaryModel, _ := h.served(primary, requested)
+	emit.EmitModelSwitch(ctx, h.sink, emit.ModelSwitchArgs{
+		From:   NewModelRef(primary.Prov.ID(), primaryModel).String(),
+		To:     NewModelRef(h.entries[served].Prov.ID(), servedModel).String(),
+		Reason: reason,
+	})
 }
 
 func (h *healthGatedProvider) tripPreferred() {
@@ -305,7 +331,7 @@ func (h *endpointHealth) probeOnce(ctx context.Context) {
 	}
 }
 
-// ProbeAuth selects the header scheme NewHTTPHealthProbe uses to send apiKey.
+// ProbeAuth selects the header scheme NewHTTPHealthProbeWithHeaders uses to send apiKey.
 type ProbeAuth int
 
 const (
@@ -354,18 +380,7 @@ func isAnthropicNativeHost(baseURL string) bool {
 	return u.Hostname() == "api.anthropic.com"
 }
 
-// NewHTTPHealthProbe returns a HealthProbe that GETs probeURL with apiKey sent
-// per auth, and treats any 2xx response as healthy. probeURL is typically the
-// provider base_url joined with "/models" (liveness + auth check) or
-// "/health" (liveness only).
-func NewHTTPHealthProbe(probeURL, apiKey string, auth ProbeAuth, client *http.Client) HealthProbe {
-	return NewHTTPHealthProbeWithHeaders(probeURL, apiKey, auth, nil, client)
-}
-
-// NewHTTPHealthProbeWithHeaders is NewHTTPHealthProbe that also sends the
-// provider's configured extra headers, after the auth headers, so the probe
-// passes the same gateway as the provider's own requests. Entries with an
-// empty value are not sent.
+// NewHTTPHealthProbeWithHeaders sends the provider's extra headers so the probe passes the same gateway as its requests.
 func NewHTTPHealthProbeWithHeaders(probeURL, apiKey string, auth ProbeAuth, headers map[string]string, client *http.Client) HealthProbe {
 	extra := copyExtraHeaders(headers)
 	if client == nil {

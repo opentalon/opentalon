@@ -76,23 +76,6 @@ func (n *fakeNotifier) messageCount() int {
 	return len(n.messages)
 }
 
-func TestJobParseDuration(t *testing.T) {
-	j := Job{Interval: "30m"}
-	d, err := j.parseDuration()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d != 30*time.Minute {
-		t.Errorf("expected 30m, got %v", d)
-	}
-
-	j2 := Job{Interval: "bad"}
-	_, err = j2.parseDuration()
-	if err == nil {
-		t.Error("expected error for bad interval")
-	}
-}
-
 func TestJobParseAction(t *testing.T) {
 	tests := []struct {
 		action string
@@ -135,7 +118,7 @@ func TestJobParseAction(t *testing.T) {
 
 func TestSchedulerTickExecution(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 
 	err := s.Start([]Job{
 		{Name: "fast", Interval: "50ms", Action: "test.ping"},
@@ -156,7 +139,7 @@ func TestSchedulerTickExecution(t *testing.T) {
 func TestSchedulerNotification(t *testing.T) {
 	runner := &fakeRunner{results: map[string]string{"test.ping": "pong"}}
 	notifier := &fakeNotifier{}
-	s := New(runner, notifier, "")
+	s := NewWithPolicy(runner, notifier, "", nil, 0)
 
 	err := s.Start([]Job{
 		{Name: "notify-test", Interval: "50ms", Action: "test.ping", NotifyChannel: "slack", NotifyConversationID: "C123"},
@@ -191,7 +174,7 @@ func TestSchedulerNotification(t *testing.T) {
 func TestSchedulerNotifySkipsWithoutConversationID(t *testing.T) {
 	runner := &fakeRunner{results: map[string]string{"test.ping": "pong"}}
 	notifier := &fakeNotifier{}
-	s := New(runner, notifier, "")
+	s := NewWithPolicy(runner, notifier, "", nil, 0)
 
 	err := s.Start([]Job{
 		{Name: "legacy", Interval: "50ms", Action: "test.ping", NotifyChannel: "telegram"},
@@ -211,7 +194,7 @@ func TestSchedulerNotifySkipsWithoutConversationID(t *testing.T) {
 func TestSchedulerDynamicCRUD(t *testing.T) {
 	runner := &fakeRunner{}
 	dir := t.TempDir()
-	s := New(runner, nil, dir)
+	s := NewWithPolicy(runner, nil, dir, nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +241,7 @@ func TestSchedulerDynamicCRUD(t *testing.T) {
 
 func TestSchedulerPauseResume(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +280,7 @@ func TestSchedulerPauseResume(t *testing.T) {
 
 func TestSchedulerPausedJobNotStarted(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 
 	err := s.Start([]Job{
 		{Name: "paused", Interval: "50ms", Action: "test.act", Paused: true},
@@ -316,7 +299,7 @@ func TestSchedulerPausedJobNotStarted(t *testing.T) {
 
 func TestSchedulerBadActionFormat(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 
 	err := s.Start(nil)
 	if err != nil {
@@ -332,7 +315,7 @@ func TestSchedulerBadActionFormat(t *testing.T) {
 
 func TestSchedulerBadInterval(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 
 	err := s.Start(nil)
 	if err != nil {
@@ -348,7 +331,7 @@ func TestSchedulerBadInterval(t *testing.T) {
 
 func TestSchedulerEmptyName(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +347,7 @@ func TestSchedulerPersistence(t *testing.T) {
 	dir := t.TempDir()
 	runner := &fakeRunner{}
 
-	s1 := New(runner, nil, dir)
+	s1 := NewWithPolicy(runner, nil, dir, nil, 0)
 	if err := s1.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +367,7 @@ func TestSchedulerPersistence(t *testing.T) {
 		t.Error("persist file should not be empty")
 	}
 
-	s2 := New(runner, nil, dir)
+	s2 := NewWithPolicy(runner, nil, dir, nil, 0)
 	if err := s2.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +385,7 @@ func TestSchedulerPersistence(t *testing.T) {
 func TestSchedulerPersistenceRoundTripsConversationID(t *testing.T) {
 	dir := t.TempDir()
 
-	s1 := New(&fakeRunner{}, nil, dir)
+	s1 := NewWithPolicy(&fakeRunner{}, nil, dir, nil, 0)
 	if err := s1.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +400,7 @@ func TestSchedulerPersistenceRoundTripsConversationID(t *testing.T) {
 	}
 	s1.Stop()
 
-	s2 := New(&fakeRunner{}, nil, dir)
+	s2 := NewWithPolicy(&fakeRunner{}, nil, dir, nil, 0)
 	if err := s2.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +422,7 @@ func TestSchedulerStaticJobsNotPersisted(t *testing.T) {
 	dir := t.TempDir()
 	runner := &fakeRunner{}
 
-	s := New(runner, nil, dir)
+	s := NewWithPolicy(runner, nil, dir, nil, 0)
 	if err := s.Start([]Job{
 		{Name: "static1", Interval: "1h", Action: "a.b"},
 	}); err != nil {
@@ -450,7 +433,7 @@ func TestSchedulerStaticJobsNotPersisted(t *testing.T) {
 	}
 	s.Stop()
 
-	s2 := New(runner, nil, dir)
+	s2 := NewWithPolicy(runner, nil, dir, nil, 0)
 	if err := s2.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +450,7 @@ func TestSchedulerStaticJobsNotPersisted(t *testing.T) {
 
 func TestSchedulerStopDrainsGoroutines(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 
 	if err := s.Start([]Job{
 		{Name: "drain1", Interval: "50ms", Action: "a.b"},
@@ -494,7 +477,7 @@ func TestSchedulerStopDrainsGoroutines(t *testing.T) {
 func TestSchedulerUpdateJob(t *testing.T) {
 	runner := &fakeRunner{}
 	dir := t.TempDir()
-	s := New(runner, nil, dir)
+	s := NewWithPolicy(runner, nil, dir, nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +515,7 @@ func TestSchedulerUpdateJob(t *testing.T) {
 
 func TestSchedulerRunnerError(t *testing.T) {
 	runner := &fakeRunner{err: fmt.Errorf("plugin crashed")}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 
 	if err := s.Start([]Job{
 		{Name: "err-test", Interval: "50ms", Action: "crash.now"},
@@ -550,7 +533,7 @@ func TestSchedulerRunnerError(t *testing.T) {
 
 func TestSchedulerResumeNonPaused(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -568,7 +551,7 @@ func TestSchedulerResumeNonPaused(t *testing.T) {
 
 func TestSchedulerRemoveNonexistent(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -583,7 +566,7 @@ func TestSchedulerRemoveNonexistent(t *testing.T) {
 
 func TestSchedulerConfigJobCannotBeRemoved(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start([]Job{
 		{Name: "static1", Interval: "1h", Action: "a.b"},
 	}); err != nil {
@@ -604,7 +587,7 @@ func TestSchedulerConfigJobCannotBeRemoved(t *testing.T) {
 
 func TestSchedulerConfigJobCannotBeUpdated(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start([]Job{
 		{Name: "static1", Interval: "1h", Action: "a.b"},
 	}); err != nil {
@@ -626,7 +609,7 @@ func TestSchedulerConfigJobCannotBeUpdated(t *testing.T) {
 
 func TestSchedulerConfigJobCanBePaused(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start([]Job{
 		{Name: "static1", Interval: "50ms", Action: "a.b"},
 	}); err != nil {
@@ -718,7 +701,7 @@ func TestSchedulerApproverUpdateRequired(t *testing.T) {
 
 func TestSchedulerNoApproversAllowsEveryone(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -850,7 +833,7 @@ func TestJobScheduleValidation(t *testing.T) {
 
 func TestSchedulerCronExecution(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 
 	// robfig/cron v3 supports "@every Xs" shorthand via ParseStandard's descriptor
 	// fallback; but to avoid that edge case, use the plain 5-field form with
@@ -870,7 +853,7 @@ func TestSchedulerCronExecution(t *testing.T) {
 }
 
 func TestSchedulerAddJobRejectsBadCron(t *testing.T) {
-	s := New(&fakeRunner{}, nil, "")
+	s := NewWithPolicy(&fakeRunner{}, nil, "", nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -883,7 +866,7 @@ func TestSchedulerAddJobRejectsBadCron(t *testing.T) {
 }
 
 func TestSchedulerAddJobRejectsBothSpecs(t *testing.T) {
-	s := New(&fakeRunner{}, nil, "")
+	s := NewWithPolicy(&fakeRunner{}, nil, "", nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -896,7 +879,7 @@ func TestSchedulerAddJobRejectsBothSpecs(t *testing.T) {
 }
 
 func TestSchedulerUpdateSwitchIntervalToCron(t *testing.T) {
-	s := New(&fakeRunner{}, nil, t.TempDir())
+	s := NewWithPolicy(&fakeRunner{}, nil, t.TempDir(), nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -919,7 +902,7 @@ func TestSchedulerUpdateSwitchIntervalToCron(t *testing.T) {
 }
 
 func TestSchedulerUpdateRejectsBadCron(t *testing.T) {
-	s := New(&fakeRunner{}, nil, t.TempDir())
+	s := NewWithPolicy(&fakeRunner{}, nil, t.TempDir(), nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -941,7 +924,7 @@ func TestSchedulerUpdateRejectsBadCron(t *testing.T) {
 
 func TestSchedulerCreatedByTracked(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -964,7 +947,7 @@ func TestSchedulerCreatedByTracked(t *testing.T) {
 
 func TestSchedulerOneShotFiresOnceAndRemoves(t *testing.T) {
 	runner := &fakeRunner{}
-	s := New(runner, nil, "")
+	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -986,7 +969,7 @@ func TestSchedulerOneShotFiresOnceAndRemoves(t *testing.T) {
 }
 
 func TestSchedulerOneShotPastDueRejected(t *testing.T) {
-	s := New(&fakeRunner{}, nil, "")
+	s := NewWithPolicy(&fakeRunner{}, nil, "", nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1016,7 +999,7 @@ func TestSchedulerOneShotPersistedAndReloaded(t *testing.T) {
 	dir := t.TempDir()
 	at := time.Now().Add(200 * time.Millisecond).UTC().Format(time.RFC3339Nano)
 
-	s1 := New(&fakeRunner{}, nil, dir)
+	s1 := NewWithPolicy(&fakeRunner{}, nil, dir, nil, 0)
 	if err := s1.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1027,7 +1010,7 @@ func TestSchedulerOneShotPersistedAndReloaded(t *testing.T) {
 
 	// Reload — at is still in the future; should fire.
 	runner2 := &fakeRunner{}
-	s2 := New(runner2, nil, dir)
+	s2 := NewWithPolicy(runner2, nil, dir, nil, 0)
 	if err := s2.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1070,7 +1053,7 @@ func TestSchedulerOneShotExpiredOnReload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := New(&fakeRunner{}, nil, dir)
+	s := NewWithPolicy(&fakeRunner{}, nil, dir, nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1143,7 +1126,7 @@ func newTestToolWithPolicy(t *testing.T, approvers []string, maxPerUser int) *Sc
 func newTestToolWithConfigJob(t *testing.T) *SchedulerTool {
 	t.Helper()
 	runner := &fakeRunner{}
-	sched := New(runner, nil, "")
+	sched := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := sched.Start([]Job{
 		{Name: "config-job", Interval: "1h", Action: "a.b"},
 	}); err != nil {
@@ -1423,7 +1406,7 @@ func TestToolListJobsMineFallbackToCreator(t *testing.T) {
 }
 
 func TestSchedulerListJobsByEntity(t *testing.T) {
-	s := New(&fakeRunner{}, nil, "")
+	s := NewWithPolicy(&fakeRunner{}, nil, "", nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1472,7 +1455,7 @@ func TestToolCreateJobVisibleToCreator(t *testing.T) {
 // non-empty CreatedBy) must still be retrievable by the caller who created
 // them, otherwise they appear to vanish after an upgrade.
 func TestListJobsForCallerLegacyFallback(t *testing.T) {
-	s := New(&fakeRunner{}, nil, "")
+	s := NewWithPolicy(&fakeRunner{}, nil, "", nil, 0)
 	if err := s.Start(nil); err != nil {
 		t.Fatal(err)
 	}

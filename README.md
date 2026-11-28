@@ -30,7 +30,6 @@ Most "AI integrations" inside large organizations hit the same walls:
 
 - **No separation of business logic from AI** — company-specific transformations (terminology, routing, validation) are tangled into prompts instead of handled by deterministic, testable code
 - **Every rule burns LLM tokens** — business vocabulary, compliance checks, and formatting rules all get stuffed into the prompt, inflating cost and latency on every single request
-- **No smart model routing** — you either pick one model and overpay, or manually juggle providers yourself
 - **No expert-in-the-loop story** — domain experts have no way to encode rules, gates, or review steps that the system actually enforces (see the [EITL essay](https://opakalex.github.io/posts/expert-in-the-loop/))
 - **Weak isolation between integrations** — one buggy or compromised tool can poison the LLM's context and pivot into others
 - **Poor maintainability, repeatable bugs, hard to extend** — tangled codebases, inconsistent patterns, and architectures that fight you when you try to add features
@@ -39,7 +38,7 @@ OpenTalon is engineered for long-term quality from day one. Every architectural 
 
 ## Core Principles
 
-Two principles drive the architecture. Everything else — extensibility, the scheduler, smart routing, persistence — is implementation in service of these.
+Two principles drive the architecture. Everything else — extensibility, the scheduler, model routing, persistence — is implementation in service of these.
 
 ### 1. Security & isolation first
 
@@ -102,30 +101,9 @@ plugins:
 
 Each tool exposed by the MCP servers is automatically registered in OpenTalon's tool registry and becomes callable by the LLM. All security guards (response sanitization, size limits, timeouts, namespace isolation) apply to MCP tool results exactly as they do to native gRPC plugins.
 
-## Smart Model Routing
+## Model Routing
 
-OpenTalon includes a **weighted smart router** that automatically picks the best AI model for each task — optimizing for cost without sacrificing quality.
-
-```mermaid
-graph LR
-    Request[Request] --> Classifier[Task Classifier]
-    Classifier --> Router[Weighted Router]
-    Router --> CheapModel["Cheap Model (weight: 90)"]
-    Router --> MidModel["Mid Model (weight: 50)"]
-    Router --> StrongModel["Strong Model (weight: 10)"]
-    CheapModel --> Signal{User accepts?}
-    Signal --> |Yes| Store[Affinity Store]
-    Signal --> |No| MidModel
-    Store --> |"learns over time"| Router
-```
-
-### How it works
-
-1. **Weights** — each model has a weight (0–100). Cheaper models get higher weight and are tried first
-2. **Auto-classification** — incoming requests are categorized by heuristics (message length, code blocks, keywords, conversation depth)
-3. **Escalation** — if the user rejects a response (regenerates, says "try again", or thumbs-down), the system escalates to the next model by weight
-4. **Learning** — the affinity store records which model succeeded for which task type. Over time, the router learns: "code generation needs Sonnet, simple Q&A is fine on Haiku"
-5. **User overrides** — if you already know what you want, pin a model per request (`--model`), per session (`/model`), or per task type in config
+`routing.primary` names the model that answers. With `routing.fallbacks`, a health gate probes the primary's endpoint and sends requests to the fallbacks, in order, while the primary fails or is marked unhealthy; after `routing.health.recover_after` healthy probes in a row the primary answers again. See [Failover chain](docs/configuration.md#failover-chain).
 
 ### Multi-Provider Support
 
@@ -134,8 +112,6 @@ OpenTalon supports multiple AI providers out of the box, with a unified configur
 - **Built-in providers** — Anthropic, OpenAI, Google, and more
 - **Custom providers** — any OpenAI-compatible or Anthropic-compatible endpoint (self-hosted, OVH, Ollama, vLLM, etc.)
 - **Provider plugins** — add new providers via the gRPC plugin system
-- **Auth profile rotation** — multiple API keys or OAuth tokens per provider, with automatic round-robin and cooldown on rate limits
-- **Two-stage failover** — first rotate credentials within a provider, then fall back to the next model in the chain. Exponential backoff on failures.
 
 > **Getting started?** See the [Configuration Guide](docs/configuration.md). For the full architecture, see [docs/design/providers.md](docs/design/providers.md).
 

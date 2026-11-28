@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -88,20 +87,6 @@ func (s *MemoryStore) MemoriesForContext(ctx context.Context, tag string) ([]*st
 		})
 	}
 	return out, rows.Err()
-}
-
-// Search returns memories whose content contains the query (case-insensitive). No actor scope; global only.
-// For backward compatibility when needed.
-func (s *MemoryStore) Search(query string) []*state.Memory {
-	lower := strings.ToLower(query)
-	rows, err := s.db.SQLDB().Query(
-		s.db.Dialect().Rebind(`SELECT id, actor_id, content, tags, created_at FROM memories WHERE LOWER(content) LIKE ? ORDER BY created_at DESC`),
-		"%"+lower+"%")
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = rows.Close() }()
-	return scanMemories(rows)
 }
 
 // SearchByTag returns all memories that have the given tag (exact match). No actor scope; global only.

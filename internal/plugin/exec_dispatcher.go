@@ -323,8 +323,3 @@ func parseExecRequest(msg redis.XMessage) (execRequest, error) {
 func (d *ExecDispatcher) Wait() {
 	<-d.done
 }
-
-// Close shuts down the Redis client.
-func (d *ExecDispatcher) Close() error {
-	return d.client.Close()
-}

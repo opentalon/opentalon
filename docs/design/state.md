@@ -95,11 +95,8 @@ Environment variable substitution is supported (`${VAR_NAME}`).
 <data_dir>/
 ├── sessions/          # per-session conversation history
 │   └── <session_id>.yaml
-├── memory/            # long-term facts
-│   └── memories.yaml
-└── plugins/           # isolated per-plugin key-value state
-    └── <plugin_id>/
-        └── state.yaml
+└── memory/            # long-term facts
+    └── memories.yaml
 ```
 
 ## State Layers
@@ -137,24 +134,7 @@ type Memory struct {
 ```
 
 - Persisted to `<data_dir>/memory/`
-- Searchable by content and tags
-
-### 3. Plugin State
-
-Each plugin gets its own isolated key-value namespace.
-
-```go
-type PluginStateStore interface {
-    Get(pluginID, key string) (string, error)
-    Set(pluginID, key, value string) error
-    Delete(pluginID, key string) error
-    Keys(pluginID string) ([]string, error)
-}
-```
-
-- Persisted to `<data_dir>/plugins/<plugin_id>/state.yaml`
-- Full isolation: Plugin A cannot read Plugin B's state
-- Core manages persistence -- plugins use a simple Get/Set API over gRPC
+- Searchable by tags
 
 ## Plugin Security Guards
 
@@ -208,15 +188,7 @@ The core validates every `ToolResult` before accepting it:
 
 Invalid results are replaced with a generic error.
 
-#### 4. State Namespace Enforcement
-
-The `PluginStateStore` enforces isolation at the API level:
-
-- The `pluginID` is set by the core when it calls the plugin — the plugin cannot override it
-- `Get(pluginID, key)` / `Set(pluginID, key, value)` — the plugin only sees its own namespace
-- Filesystem paths are derived from `pluginID` — no path traversal possible (plugin IDs are validated to be alphanumeric)
-
-#### 5. Strict gRPC Contract
+#### 4. Strict gRPC Contract
 
 The plugin gRPC interface (see `proto/plugin.proto`) exposes exactly two methods:
 

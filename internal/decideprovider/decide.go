@@ -141,12 +141,6 @@ func (r *Registry) Model(name string) string {
 	return name
 }
 
-// Has reports whether name is a configured decider.
-func (r *Registry) Has(name string) bool {
-	_, ok := r.Get(name)
-	return ok
-}
-
 // Names returns the configured decider names in sorted order.
 func (r *Registry) Names() []string {
 	if r == nil {

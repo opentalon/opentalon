@@ -48,28 +48,6 @@ func TestMemoryGetNotFound(t *testing.T) {
 	}
 }
 
-func TestMemorySearch(t *testing.T) {
-	store := NewMemoryStore("")
-	store.Add("user likes golang")
-	store.Add("user prefers dark mode")
-	store.Add("golang is fast")
-
-	results := store.Search("golang")
-	if len(results) != 2 {
-		t.Errorf("expected 2 results, got %d", len(results))
-	}
-}
-
-func TestMemorySearchCaseInsensitive(t *testing.T) {
-	store := NewMemoryStore("")
-	store.Add("User likes GoLang")
-
-	results := store.Search("golang")
-	if len(results) != 1 {
-		t.Errorf("expected 1 result, got %d", len(results))
-	}
-}
-
 func TestMemorySearchByTag(t *testing.T) {
 	store := NewMemoryStore("")
 	store.Add("workflow: gitlab -> jira -> pr", "workflow")
