@@ -330,12 +330,10 @@ func TestSubprocessToolAllowlist(t *testing.T) {
 	}{
 		{name: "allowlist narrows the tools", tools: "search__query", call: "math__calculate",
 			wantTools: []string{"search__query"}},
-		{name: "allowlist adds no plugin the caller may not use", plugins: []string{"search"},
-			tools: "search__query,math__calculate", call: "math__calculate", wantTools: []string{"search__query"}},
+		{name: "no allowlist offers only what the caller may use", plugins: []string{"search"},
+			call: "math__calculate", wantTools: []string{"search__query"}},
 		{name: "_subprocess stays uncallable", call: "_subprocess__run",
 			wantTools: []string{"math__calculate", "search__query"}},
-		{name: "_subprocess stays uncallable when listed", tools: "_subprocess__run,search__query", call: "_subprocess__run",
-			wantTools: []string{"search__query"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			llm := &subagentLLM{children: map[string][]provider.CompletionResponse{"t": {
@@ -356,6 +354,54 @@ func TestSubprocessToolAllowlist(t *testing.T) {
 			if got := llm.requests[1].Messages[3]; !reflect.DeepEqual(got, want) {
 				t.Errorf("result of the refused call = %+v, want %+v", got, want)
 			}
+		})
+	}
+}
+
+// A sub-agent's tool names resolve as the agent loop's call names do, and a
+// name that is not a tool the sub-agent can be given fails the call before the
+// sub-agent starts, as an unknown model does.
+func TestSubprocessToolNamesResolveAsTheAgentLoops(t *testing.T) {
+	for _, tt := range []struct {
+		name, action, tools, refused string
+		plugins                      []string
+		wantTools                    []string
+	}{
+		{name: "the plugin left out, underscores for hyphens", tools: "depot__remove_item",
+			wantTools: []string{"depot__depot__remove-item"}},
+		{name: "a parallel task's names resolve the same", action: "parallel", tools: "depot__remove_item",
+			wantTools: []string{"depot__depot__remove-item"}},
+		{name: "a name that resolves to no tool", tools: "search__query,depot__purge", refused: "depot__purge"},
+		{name: "a tool the caller may not use", plugins: []string{"search"}, tools: "search__query,math__calculate",
+			refused: "math__calculate"},
+		{name: "_subprocess itself", tools: "_subprocess__run,search__query", refused: "_subprocess__run"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			llm := &subagentLLM{}
+			orch := setupSubprocessOrchestrator(llm)
+			if err := orch.registry.Register(PluginCapability{Name: "depot", Actions: []Action{
+				{Name: "depot__remove-item", Description: "Remove an item."},
+			}}, &echoExecutor{}); err != nil {
+				t.Fatalf("register depot: %v", err)
+			}
+			ctx := profile.WithProfile(context.Background(), &profile.Profile{Plugins: tt.plugins})
+			call := ToolCall{ID: "o1", Plugin: "_subprocess", Action: "run", Args: map[string]string{"task": "t", "tools": tt.tools}}
+			if tt.action == "parallel" {
+				call.Action, call.Args = "parallel", map[string]string{"tasks": `[{"task":"t","tools":"` + tt.tools + `"}]`}
+			}
+
+			res := (&subprocessExecutor{orch: orch}).Execute(ctx, call)
+			if tt.refused == "" {
+				if res.Error != "" {
+					t.Fatalf("result = %+v, want the sub-agent's answer", res)
+				}
+				llm.assertTools(t, 1, tt.wantTools...)
+				return
+			}
+			if !strings.Contains(res.Error, tt.refused) || !strings.Contains(res.Error, "did not start") {
+				t.Errorf("error = %q, want it to name %s and say the sub-agent did not start", res.Error, tt.refused)
+			}
+			llm.assertTools(t, 0)
 		})
 	}
 }
