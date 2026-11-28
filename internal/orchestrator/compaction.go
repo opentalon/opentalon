@@ -36,9 +36,6 @@ import (
 // roundRequests.round owns the lifecycle; the rest of this file is its parts.
 
 const (
-	// compactionTrigger is the share of a model's input budget at which a
-	// request is compacted first.
-	compactionTrigger = 0.95
 	// keptUserShare and summaryShare bound the user messages a compaction
 	// keeps and its summary, as shares of the room (see room).
 	keptUserShare = 0.25
@@ -461,15 +458,15 @@ func (l chainLimit) tokens(raw int) int { return int(float64(raw) * l.factor) }
 func (r *roundRequests) limits() []chainLimit {
 	var out []chainLimit
 	for _, m := range r.chain {
-		budget := inputTokenBudget(m.ContextWindow, m.MaxTokens)
-		if budget <= 0 {
+		l, ok := m.Limits()
+		if !ok {
 			continue
 		}
 		out = append(out, chainLimit{
 			ref:     m.Ref(),
 			factor:  r.o.calibrators.factor(string(m.Ref())),
-			budget:  budget,
-			trigger: int(float64(budget) * compactionTrigger),
+			budget:  l.InputBudget,
+			trigger: l.Trigger,
 		})
 	}
 	return out
