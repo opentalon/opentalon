@@ -3,12 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
-	"strings"
-	"sync"
 	"testing"
 
 	"github.com/opentalon/opentalon/internal/actor"
@@ -16,41 +12,6 @@ import (
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state/store/events"
 )
-
-type endpointServer struct {
-	*httptest.Server
-	mu     sync.Mutex
-	status int
-}
-
-func newEndpointServer(t *testing.T, status int) *endpointServer {
-	t.Helper()
-	s := &endpointServer{status: status}
-	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		if r.Method == http.MethodGet {
-			_, _ = io.WriteString(w, `{"data":[]}`)
-			return
-		}
-		s.mu.Lock()
-		status := s.status
-		s.mu.Unlock()
-		if status != http.StatusOK {
-			w.WriteHeader(status)
-			_, _ = io.WriteString(w, `{"error":{"message":"endpoint down"}}`)
-			return
-		}
-		if strings.Contains(string(body), `"stream":true`) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w, "data: [DONE]\n\n")
-			return
-		}
-		_, _ = io.WriteString(w, `{"id":"c1","model":"gpt-oss-120b","choices":[{"message":{"role":"assistant","content":"ok"},`+
-			`"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
-	}))
-	t.Cleanup(s.Close)
-	return s
-}
 
 func modelSwitches(t *testing.T, r *eventRecorder, sessionID string) []events.ModelSwitchPayload {
 	t.Helper()
@@ -93,14 +54,15 @@ func TestHealthGateFallbackEmitsModelSwitch(t *testing.T) {
 		{"the request names another model both serve", "gpt-oss-20b", http.StatusInternalServerError, 1, []events.ModelSwitchPayload{override}},
 	}
 	calls := []struct {
-		name string
-		send func(ctx context.Context, p provider.Provider, model string) error
+		name   string
+		answer string
+		send   func(ctx context.Context, p provider.Provider, model string) error
 	}{
-		{"complete", func(ctx context.Context, p provider.Provider, model string) error {
+		{"complete", defaultTextBody, func(ctx context.Context, p provider.Provider, model string) error {
 			_, err := p.Complete(ctx, &provider.CompletionRequest{Model: model, Messages: []provider.Message{{Role: provider.RoleUser, Content: "hi"}}})
 			return err
 		}},
-		{"stream", func(ctx context.Context, p provider.Provider, model string) error {
+		{"stream", "data: [DONE]\n\n", func(ctx context.Context, p provider.Provider, model string) error {
 			s, err := p.Stream(ctx, &provider.CompletionRequest{Model: model, Messages: []provider.Message{{Role: provider.RoleUser, Content: "hi"}}})
 			if err != nil {
 				return err
@@ -112,8 +74,12 @@ func TestHealthGateFallbackEmitsModelSwitch(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(call.name+"/"+tc.name, func(t *testing.T) {
 				captureLogs(t)
-				primary := newEndpointServer(t, tc.primaryStatus)
-				fallback := newEndpointServer(t, http.StatusOK)
+				primaryAnswer := fakeAnswer{http.StatusOK, call.answer}
+				if tc.primaryStatus != http.StatusOK {
+					primaryAnswer = fakeAnswer{tc.primaryStatus, `{"error":{"message":"endpoint down"}}`}
+				}
+				primary := newFakeLLMServer(t, primaryAnswer)
+				fallback := newFakeLLMServer(t, fakeAnswer{http.StatusOK, call.answer})
 				cfg, err := config.Parse([]byte(`
 models:
   providers:

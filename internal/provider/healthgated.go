@@ -160,7 +160,7 @@ func (h *healthGatedProvider) Complete(ctx context.Context, req *CompletionReque
 		cp.Model = h.modelFor(e, req.Model)
 		resp, err := e.Prov.Complete(ctx, &cp)
 		if err == nil {
-			h.emitSwitch(ctx, req.Model, idx, primaryFailed)
+			h.emitSwitch(ctx, req.Model, idx, cp.Model, primaryFailed)
 			return resp, nil
 		}
 		// Our prompt is too long: every remaining endpoint runs the same model
@@ -194,7 +194,7 @@ func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest
 		cp.Stream = true
 		stream, err := e.Prov.Stream(ctx, &cp)
 		if err == nil {
-			h.emitSwitch(ctx, req.Model, idx, primaryFailed)
+			h.emitSwitch(ctx, req.Model, idx, cp.Model, primaryFailed)
 			return stream, nil
 		}
 		// Same reasoning as Complete: an oversized prompt is ours, not the
@@ -217,7 +217,7 @@ func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest
 	return nil, lastErr
 }
 
-func (h *healthGatedProvider) emitSwitch(ctx context.Context, requested string, served int, primaryFailed bool) {
+func (h *healthGatedProvider) emitSwitch(ctx context.Context, requested string, served int, servedModel string, primaryFailed bool) {
 	if served == 0 {
 		return
 	}
@@ -225,16 +225,13 @@ func (h *healthGatedProvider) emitSwitch(ctx context.Context, requested string, 
 	if primaryFailed {
 		reason = "primary_failed"
 	}
+	primary := h.entries[0]
+	primaryModel, _ := h.served(primary, requested)
 	emit.EmitModelSwitch(ctx, h.sink, emit.ModelSwitchArgs{
-		From:   h.endpointName(h.entries[0], requested),
-		To:     h.endpointName(h.entries[served], requested),
+		From:   NewModelRef(primary.Prov.ID(), primaryModel).String(),
+		To:     NewModelRef(h.entries[served].Prov.ID(), servedModel).String(),
 		Reason: reason,
 	})
-}
-
-func (h *healthGatedProvider) endpointName(e ProviderEntry, requested string) string {
-	m, _ := h.served(e, requested)
-	return e.Prov.ID() + "/" + m
 }
 
 func (h *healthGatedProvider) tripPreferred() {
