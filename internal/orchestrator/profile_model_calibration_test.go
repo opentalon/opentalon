@@ -10,8 +10,6 @@ import (
 	"github.com/opentalon/opentalon/internal/state"
 )
 
-// answeringLLM answers as ref, charging ratio times the request's estimate
-// (a million tokens without a ratio).
 type answeringLLM struct {
 	ref   provider.ModelRef
 	ratio float64
@@ -26,8 +24,6 @@ func (a answeringLLM) Complete(ctx context.Context, req *provider.CompletionRequ
 		Usage: provider.Usage{InputTokens: input, OutputTokens: 1}}, nil
 }
 
-// The provider's count teaches the estimate of the model that answered, not
-// of the one the profile selected.
 func TestCalibrationObservesTheAnsweringModel(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
@@ -60,8 +56,6 @@ func TestCalibrationObservesTheAnsweringModel(t *testing.T) {
 	}
 }
 
-// The factor is fed the raw estimate: an answer at 1.6 times the estimate
-// sets 1.6, whatever the factor of another model.
 func TestCalibrationLearnsTheRatioOfTheRawEstimate(t *testing.T) {
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})

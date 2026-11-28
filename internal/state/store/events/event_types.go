@@ -58,9 +58,6 @@ const (
 	// write failed.
 	TypeToolMessagesRepaired = "tool_messages_repaired"
 
-	// compaction_started fires when a chat-loop request reaches the trigger
-	// of a model of its chain; compaction_finished or compaction_failed
-	// follows, with the summary call's llm_request / llm_response between.
 	TypeCompactionStarted     = "compaction_started"
 	TypeCompactionFinished    = "compaction_finished"
 	TypeCompactionFailed      = "compaction_failed"
@@ -671,9 +668,6 @@ type ToolMessagesRepairedPayload struct {
 
 const ToolMessagesRepairedVersion = 1
 
-// CompactionStartedPayload — Model is the model whose estimate reached its
-// trigger; ExpectedMS is the expected duration of the compaction for the
-// chain's first model, absent while it has no compaction that counts.
 type CompactionStartedPayload struct {
 	Header
 	Model           string `json:"model"`
@@ -684,9 +678,6 @@ type CompactionStartedPayload struct {
 
 const CompactionStartedVersion = 1
 
-// CompactionFinishedPayload — SummaryModel wrote the summary; Fallback is
-// true when that is not the first model of the chain. ToolsDropped are the
-// loaded tools the compaction dropped.
 type CompactionFinishedPayload struct {
 	Header
 	SummaryModel     string   `json:"summary_model"`

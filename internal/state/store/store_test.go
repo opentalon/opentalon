@@ -243,8 +243,6 @@ func TestSessionStore_SetTitleOnlyFillsEmpty(t *testing.T) {
 	}
 }
 
-// TruncateMessages keeps the first n messages and drops the rest; a
-// compaction row reads back with the user messages it keeps.
 func TestSessionStore_TruncateMessagesAndCompactionRow(t *testing.T) {
 	db, err := Open(config.DBConfig{}, t.TempDir())
 	if err != nil {

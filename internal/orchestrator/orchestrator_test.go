@@ -1758,8 +1758,6 @@ func TestChannelFormatHint(t *testing.T) {
 	}
 }
 
-// turnSystemPrompt is the system text a turn's first request carries on an
-// empty conversation: the turn's system text with the tool catalog.
 func (o *Orchestrator) turnSystemPrompt(ctx context.Context, userMessage string, includeServerInstructions bool) provider.SystemSegments {
 	var tools toolSurface
 	if o.supportsNativeTools() {
@@ -1768,7 +1766,6 @@ func (o *Orchestrator) turnSystemPrompt(ctx context.Context, userMessage string,
 	return withToolCatalog(o.buildSystemPrompt(ctx, userMessage, includeServerInstructions), tools.catalog, tools.inline)
 }
 
-// The output-format section of a round's system text waits for a tool result.
 func TestRoundSystemIncludesFormatSectionAfterAToolResult(t *testing.T) {
 	o, sessionID := setupOrchestrator(&fakeLLM{responses: []string{"hello"}}, DefaultParser)
 	system := func(ctx context.Context) string {

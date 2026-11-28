@@ -21,14 +21,8 @@ import (
 // system prompt, sourced directly from the Core tool registry. The LLM loads
 // a catalog tool's full schema on demand via load_tools, or by calling it.
 
-// loadedTools returns the on-demand tools the conversation conv has loaded,
-// and marks on each tool result the ones the call it answers loaded
-// (Message.LoadedTools), the place a request announces them. A call loads a
-// tool when it is a _meta__load_tools call naming it or a call to it (an
-// unloaded tool is loaded on call, see answerUnloadedCall), either way with its
-// companions; only a call answered by a result in conv counts, so what a
-// request offers and what it announces agree. conv starts at the session's
-// last compaction, so a compaction drops every loaded tool.
+// Only a call answered by a result in conv counts, so what a request offers
+// and what it announces agree.
 func (o *Orchestrator) loadedTools(ctx context.Context, conv []provider.Message) map[string]bool {
 	loaded := map[string]bool{}
 	allowed, allowedPlugins := allowedToolsSet(ctx, o), o.resolveAllowedPlugins(ctx)
@@ -61,11 +55,8 @@ func (o *Orchestrator) loadedTools(ctx context.Context, conv []provider.Message)
 	return loaded
 }
 
-// callsOf returns the calls an assistant message makes: its native calls, or
-// the one, without an id, of a text-format row as formatToolCallMessage wrote
-// it, answered by the [plugin_output] row after it. The names of a
-// _meta__load_tools row are read whole: parseInlineToolCall splits arguments
-// at ", ", which a list of names may hold.
+// The names of a _meta__load_tools row are read whole: parseInlineToolCall
+// splits arguments at ", ", which a list of names may hold.
 func callsOf(m provider.Message) []provider.ToolCall {
 	if m.Role != provider.RoleAssistant {
 		return nil
@@ -92,11 +83,6 @@ func callsOf(m provider.Message) []provider.ToolCall {
 	return []provider.ToolCall{{Name: toolFQN(call.Plugin, call.Action), Arguments: call.Args}}
 }
 
-// toolsLoadedBy returns the on-demand tools call loads, each followed by its
-// companions: the tools a _meta__load_tools call names, or the tool any other
-// call calls. A tool the session cannot see loads nothing; one always
-// included loads only its companions, and only when a _meta__load_tools call
-// names it, as that call's answer says (loadToolsExecutor).
 func (o *Orchestrator) toolsLoadedBy(call provider.ToolCall, allowed map[string]struct{}, allowedPlugins cachedAllowedPlugins) []string {
 	names, named := []string{call.Name}, false
 	if plugin, action, err := parseToolName(call.Name); err == nil && plugin == metaPluginName && action == metaLoadTools {
@@ -341,7 +327,6 @@ func toolArraySet(tools []provider.ToolDefinition) map[string]bool {
 	return set
 }
 
-// toolArrayNames is the set of the tools array's names, as the tool-load gate reads it.
 func toolArrayNames(tools []provider.ToolDefinition) map[string]struct{} {
 	set := make(map[string]struct{}, len(tools))
 	for _, td := range tools {

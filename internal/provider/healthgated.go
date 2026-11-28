@@ -106,8 +106,6 @@ func (h *healthGatedProvider) modelFor(e ProviderEntry, requested string) string
 	return model
 }
 
-// served is modelFor's choice, and false when entry e does not serve the
-// explicitly requested model.
 func (h *healthGatedProvider) served(e ProviderEntry, requested string) (model string, ok bool) {
 	if requested == "" || requested == h.entries[0].Model || requested == e.Model {
 		return e.Model, true

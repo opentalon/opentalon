@@ -21,7 +21,7 @@ func TestRecordToolOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		outcomes []outcome
-		want     string // the nudge after the last outcome, "" for none
+		want     string
 	}{
 		{"a first error below the cap", []outcome{{a, failed}}, ""},
 		{"the error that reaches the cap", []outcome{{a, failed}, {a, failed}}, "[system] Tool p__a failed 2 times"},

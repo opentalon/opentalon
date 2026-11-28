@@ -6,8 +6,6 @@ import (
 	"github.com/opentalon/opentalon/internal/state/store/events"
 )
 
-// CompactionStartedArgs: see events.CompactionStartedPayload. ExpectedMS 0
-// means no expected duration.
 type CompactionStartedArgs struct {
 	Model           string
 	EstimatedTokens int
@@ -15,8 +13,6 @@ type CompactionStartedArgs struct {
 	ExpectedMS      int64
 }
 
-// EmitCompactionStarted writes one compaction_started event and returns its
-// id, the parent of the summary call's events.
 func EmitCompactionStarted(ctx context.Context, sink Sink, args CompactionStartedArgs) string {
 	return send(ctx, sink, events.TypeCompactionStarted, events.CompactionStartedPayload{
 		Header:          events.Header{V: events.CompactionStartedVersion},
@@ -27,7 +23,6 @@ func EmitCompactionStarted(ctx context.Context, sink Sink, args CompactionStarte
 	}, 0)
 }
 
-// CompactionFinishedArgs: see events.CompactionFinishedPayload.
 type CompactionFinishedArgs struct {
 	SummaryModel     string
 	SummaryBytes     int
@@ -37,7 +32,6 @@ type CompactionFinishedArgs struct {
 	Fallback         bool
 }
 
-// EmitCompactionFinished writes one compaction_finished event.
 func EmitCompactionFinished(ctx context.Context, sink Sink, args CompactionFinishedArgs) string {
 	return send(ctx, sink, events.TypeCompactionFinished, events.CompactionFinishedPayload{
 		Header:           events.Header{V: events.CompactionFinishedVersion},
@@ -50,7 +44,6 @@ func EmitCompactionFinished(ctx context.Context, sink Sink, args CompactionFinis
 	}, args.DurationMS)
 }
 
-// EmitCompactionFailed writes one compaction_failed event.
 func EmitCompactionFailed(ctx context.Context, sink Sink, err error) string {
 	return send(ctx, sink, events.TypeCompactionFailed, events.CompactionFailedPayload{
 		Header: events.Header{V: events.CompactionFailedVersion},

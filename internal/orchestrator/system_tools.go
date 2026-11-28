@@ -299,8 +299,6 @@ func splitToolNames(raw string) []string {
 	return out
 }
 
-// companionsOf returns the companions the action of the tool canonical
-// declares that load with it: visible to the session and not always included.
 func (o *Orchestrator) companionsOf(canonical string, allowed map[string]struct{}, allowedPlugins cachedAllowedPlugins) []string {
 	plugin, name, err := parseToolName(canonical)
 	if err != nil {

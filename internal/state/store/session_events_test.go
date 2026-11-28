@@ -213,9 +213,6 @@ func TestSessionEventStore_PruneByTimestamp(t *testing.T) {
 	}
 }
 
-// RecentPayloads reads one event type across sessions, newest first, and
-// keeps the ones accept takes, at most limit, reading past a page of events it
-// does not take.
 func TestSessionEventStore_RecentPayloads(t *testing.T) {
 	es := NewSessionEventStore(openTestDB(t))
 	ctx := context.Background()

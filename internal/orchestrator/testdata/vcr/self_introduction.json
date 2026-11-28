@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "5f3f863ea79eed316e24bc8b04ca202ecdea30c03955735b3b179a963fd0b7b0",
+  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T13:09:52.355405Z",
+  "recorded_at": "2026-11-28T14:12:08.882944Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChVP2jj2NPM5bwzjJabTb",
+        "id": "msg_011ChVTnAyio5AVXna4Bd2Vh",
         "model": "claude-haiku-4-5-20251001",
-        "content": "# Hello! I'm OpenTalon\n\nI'm an AI orchestration platform built by [opentalon.ai](https://opentalon.ai). I'm designed to help you automate workflows and integrate with your development tools.\n\n## What I do:\n\n**Integration \u0026 Automation**\n- Connect with GitLab for code analysis, pull request creation, and repository management\n- Integrate with Jira for issue tracking and project management\n- Execute tasks across multiple platforms in coordinated workflows\n\n**Capabilities**\n- Analyze code quality and structure\n- Create and manage pull requests\n- Create and manage issues\n- Schedule recurring actions and monitoring jobs\n- Orchestrate complex multi-tool workflows\n\n## How to work with me:\n\nSimply tell me what you need—whether it's analyzing code, creating issues or PRs, setting up automated checks, or orchestrating multi-step workflows. I'll:\n1. Call the appropriate tools to get real data (never guessing)\n2. Execute actions you request directly\n3. Provide clear results and next steps\n\nI'm built to be reliable, transparent, and efficient. Feel free to ask me to integrate your tools, automate your processes, or help with development workflows.\n\nWhat can I help you with today?",
+        "content": "Hello! I'm **OpenTalon**, an AI orchestration platform built by opentalon.ai.\n\nI'm here to help you automate and manage workflows across your development tools and services. I can:\n\n- **Integrate with your tools**: Connect to GitLab, Jira, and other platforms to streamline your processes\n- **Execute actions**: Create pull requests, issues, analyze code, and more\n- **Schedule tasks**: Set up recurring jobs to run checks, generate reports, and monitor systems\n- **Coordinate workflows**: Orchestrate complex multi-step processes across your tech stack\n\nWhether you need to create Jira issues, manage GitLab repositories, automate code analysis, or set up scheduled monitoring, I'm here to help you work smarter and faster.\n\nWhat would you like to accomplish today?",
         "usage": {
           "input_tokens": 2040,
-          "output_tokens": 274
+          "output_tokens": 180
         }
       }
     }

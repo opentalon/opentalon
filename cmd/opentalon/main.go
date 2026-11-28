@@ -243,8 +243,6 @@ func main() {
 	var sessionEventWriter *store.SessionEventWriter
 	var sessionEventsRetentionCancel context.CancelFunc
 	var eventWebhookSink *eventwebhook.Sink
-	// sessionEvents reads earlier compactions' durations; stays nil (no
-	// expected duration) when the state DB is unavailable.
 	var sessionEvents orchestrator.SessionEventReader
 	if dataDir != "" || cfg.State.DB.Driver == "postgres" {
 		db, err := store.Open(cfg.State.DB, dataDir)
@@ -1564,8 +1562,6 @@ func (c *defaultModelClient) Stream(ctx context.Context, req *provider.Completio
 	return c.provider.Stream(ctx, req)
 }
 
-// ModelChain implements orchestrator.ModelChainer: the models a request for
-// ref may be answered by, in the order they are tried.
 func (c *defaultModelClient) ModelChain(ref provider.ModelRef) []provider.ModelInfo {
 	model := ref.Model()
 	if model == "" {

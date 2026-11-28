@@ -1,9 +1,5 @@
 package provider
 
-// Chain returns the models that can answer a request for ref on p, in the
-// order p tries them: the model of another configured provider ref selects,
-// then the default model, then the endpoints that model falls back to. model
-// is the model a request carries when ref selects no other provider's.
 func Chain(p Provider, ref ModelRef, model string) []ModelInfo {
 	switch p := p.(type) {
 	case *selectingProvider:

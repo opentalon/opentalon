@@ -202,8 +202,8 @@ type OrchestratorOpts struct {
 	ShowToolCalls                 string                  // "raw" = debug blocks, "friendly" = short labels, "" = hidden
 	ToolErrorHandling             ToolErrorHandlingConfig // tool-failure protection; opt-in (a zero/unset threshold disables it)
 	ChannelSender                 ChannelSender           // optional; when set, the session.title and session.compaction frames reach the session's chat clients
-	SessionEvents                 SessionEventReader      // optional; the stored compaction_finished events an expected compaction duration is computed from
-	Repair                        RepairConfig            // post-failure tool-call repair phase; default off
+	SessionEvents                 SessionEventReader
+	Repair                        RepairConfig // post-failure tool-call repair phase; default off
 	// SessionLocker is the cross-pod per-session turn lease. In multi-pod
 	// deployments the in-memory session mutex only serializes turns within
 	// one pod; the locker extends the "one turn at a time per session"
@@ -262,7 +262,6 @@ type SessionStoreInterface interface {
 	// AddMessage.
 	AddMessageWithMetadata(id string, msg provider.Message, metadata map[string]string) error
 	SetModel(id string, model provider.ModelRef) error
-	// TruncateMessages keeps the session's first n messages, unchanged, and deletes the rest.
 	TruncateMessages(id string, n int) error
 	SetTitle(id, title string) error         // fill the short session label ONLY while empty; never overwrites a title set elsewhere; missing id is a no-op
 	SetMetadata(id, key, value string) error // upsert a single metadata key; empty value removes it
@@ -443,7 +442,7 @@ type Orchestrator struct {
 	showToolCalls     string                  // "raw" = debug blocks, "friendly" = short labels, "" = hidden
 	toolErrorHandling ToolErrorHandlingConfig // tool-failure protection; opt-in (a zero/unset threshold disables it)
 	channelSender     ChannelSender           // optional; nil = no live push of session.title / session.compaction frames
-	sessionEvents     SessionEventReader      // optional; nil = no expected compaction duration
+	sessionEvents     SessionEventReader
 	// titleMuxes serializes per-session title-generation goroutines
 	// without blocking the foreground Run path: title generation runs on
 	// every first turn and the user is most likely to follow up quickly,

@@ -1015,8 +1015,6 @@ orchestrator:
 	}
 }
 
-// A configuration that still sets a setting compaction replaced starts, and
-// the settings around it keep their values.
 func TestParseIgnoresSettingsCompactionReplaced(t *testing.T) {
 	yaml := `
 orchestrator:
