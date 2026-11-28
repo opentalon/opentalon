@@ -45,15 +45,9 @@ models:
             input: 0
             output: 0
   catalog:
-    anthropic/claude-haiku-4:
-      alias: haiku
-      weight: 90
-    anthropic/claude-sonnet-4:
-      alias: sonnet
-      weight: 50
-    anthropic/claude-opus-4-6:
-      alias: opus
-      weight: 10
+    anthropic/claude-haiku-4: {}
+    anthropic/claude-sonnet-4: {}
+    anthropic/claude-opus-4-6: {}
 
 routing:
   primary: anthropic/claude-haiku-4
@@ -61,19 +55,6 @@ routing:
     - anthropic/claude-sonnet-4
     - openai/gpt-5.2
     - anthropic/claude-opus-4-6
-  pin:
-    code: anthropic/claude-sonnet-4
-  affinity:
-    enabled: true
-    store: ~/.opentalon/affinity.json
-    decay_days: 30
-
-auth:
-  cooldowns:
-    initial: "1m"
-    max: "1h"
-    multiplier: 5
-    billing_max_hours: 24
 
 state:
   data_dir: /var/lib/opentalon
@@ -146,18 +127,8 @@ func TestParseCatalog(t *testing.T) {
 	if len(cfg.Models.Catalog) != 3 {
 		t.Errorf("expected 3 catalog entries, got %d", len(cfg.Models.Catalog))
 	}
-
-	haiku := cfg.Models.Catalog["anthropic/claude-haiku-4"]
-	if haiku.Alias != "haiku" {
-		t.Errorf("haiku alias = %q, want haiku", haiku.Alias)
-	}
-	if haiku.Weight != 90 {
-		t.Errorf("haiku weight = %d, want 90", haiku.Weight)
-	}
-
-	opus := cfg.Models.Catalog["anthropic/claude-opus-4-6"]
-	if opus.Weight != 10 {
-		t.Errorf("opus weight = %d, want 10", opus.Weight)
+	if _, ok := cfg.Models.Catalog["anthropic/claude-opus-4-6"]; !ok {
+		t.Errorf("catalog = %v, want an entry for anthropic/claude-opus-4-6", cfg.Models.Catalog)
 	}
 }
 
@@ -172,15 +143,6 @@ func TestParseRouting(t *testing.T) {
 	}
 	if len(cfg.Routing.Fallbacks) != 3 {
 		t.Errorf("fallbacks = %d, want 3", len(cfg.Routing.Fallbacks))
-	}
-	if cfg.Routing.Pin["code"] != "anthropic/claude-sonnet-4" {
-		t.Errorf("pin[code] = %q, want anthropic/claude-sonnet-4", cfg.Routing.Pin["code"])
-	}
-	if !cfg.Routing.Affinity.Enabled {
-		t.Error("affinity should be enabled")
-	}
-	if cfg.Routing.Affinity.DecayDays != 30 {
-		t.Errorf("decay_days = %d, want 30", cfg.Routing.Affinity.DecayDays)
 	}
 }
 
@@ -388,25 +350,6 @@ func TestLoadFileNotFound(t *testing.T) {
 	_, err := Load("/nonexistent/config.yaml")
 	if err == nil {
 		t.Error("expected error for missing file")
-	}
-}
-
-func TestParseAuthCooldowns(t *testing.T) {
-	cfg, err := Parse([]byte(testYAML))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Auth.Cooldowns.Initial != "1m" {
-		t.Errorf("cooldown initial = %q, want 1m", cfg.Auth.Cooldowns.Initial)
-	}
-	if cfg.Auth.Cooldowns.Max != "1h" {
-		t.Errorf("cooldown max = %q, want 1h", cfg.Auth.Cooldowns.Max)
-	}
-	if cfg.Auth.Cooldowns.Multiplier != 5 {
-		t.Errorf("cooldown multiplier = %d, want 5", cfg.Auth.Cooldowns.Multiplier)
-	}
-	if cfg.Auth.Cooldowns.BillingMaxHours != 24 {
-		t.Errorf("cooldown billing_max_hours = %d, want 24", cfg.Auth.Cooldowns.BillingMaxHours)
 	}
 }
 

@@ -20,7 +20,6 @@ import (
 type Config struct {
 	Models          ModelsConfig             `yaml:"models"`
 	Routing         RoutingConfig            `yaml:"routing"`
-	Auth            AuthConfig               `yaml:"auth"`
 	State           StateConfig              `yaml:"state"`
 	Log             LogConfig                `yaml:"log"`
 	Metrics         MetricsConfig            `yaml:"metrics,omitempty"`
@@ -805,16 +804,11 @@ func (c *CostConfig) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-type CatalogEntry struct {
-	Alias  string `yaml:"alias"`
-	Weight int    `yaml:"weight"`
-}
+type CatalogEntry struct{}
 
 type RoutingConfig struct {
 	Primary   string            `yaml:"primary"`
 	Fallbacks []string          `yaml:"fallbacks"`
-	Pin       map[string]string `yaml:"pin"`
-	Affinity  AffinityConfig    `yaml:"affinity"`
 	Health    HealthCheckConfig `yaml:"health"`
 }
 
@@ -836,23 +830,6 @@ type HealthCheckConfig struct {
 	Interval     string `yaml:"interval"`      // probe interval (Go duration); default "10s"
 	Timeout      string `yaml:"timeout"`       // per-probe timeout (Go duration); default "3s"
 	RecoverAfter int    `yaml:"recover_after"` // consecutive healthy probes before switching back; default 3
-}
-
-type AffinityConfig struct {
-	Enabled   bool   `yaml:"enabled"`
-	Store     string `yaml:"store"`
-	DecayDays int    `yaml:"decay_days"`
-}
-
-type AuthConfig struct {
-	Cooldowns CooldownConfig `yaml:"cooldowns"`
-}
-
-type CooldownConfig struct {
-	Initial         string `yaml:"initial"`
-	Max             string `yaml:"max"`
-	Multiplier      int    `yaml:"multiplier"`
-	BillingMaxHours int    `yaml:"billing_max_hours"`
 }
 
 var envPattern = regexp.MustCompile(`\$\{([^}]+)}`)

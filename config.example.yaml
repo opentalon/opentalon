@@ -69,12 +69,8 @@ models:
     #       cost: { input: 2.00, output: 10.00, cache_write: 2.50, cache_read: 0.20 }
 
   catalog:
-    deepseek/deepseek-chat:
-      alias: deepseek
-      weight: 80
-    deepseek/deepseek-reasoner:
-      alias: deepseek-r
-      weight: 20
+    deepseek/deepseek-chat: {}
+    deepseek/deepseek-reasoner: {}
 
   # deciders — external "System 1" typed-decision models (issue #361). A tln
   # `decide "..." using model "<name>"` block resolves <name> here; the call is
