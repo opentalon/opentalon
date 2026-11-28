@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "2f585a6f95bdec2f7dd6dcc9f2d56c054e8366c1c0a9c16f6b2d72fde5d4b654",
+  "prompt_hash": "5f3f863ea79eed316e24bc8b04ca202ecdea30c03955735b3b179a963fd0b7b0",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T08:44:52.171976Z",
+  "recorded_at": "2026-11-28T13:10:12.980463Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChV2pfh2TkHT23Wp3Pymu",
+        "id": "msg_011ChVP4Fxyoo3x5JTxx8kxr",
         "model": "claude-haiku-4-5-20251001",
-        "content": "I'm an AI assistant that can help you work with several integrated tools and systems. Here's what I can do:\n\n## Available Capabilities\n\n**GitLab Integration**\n- Analyze code for quality, issues, or patterns\n- Create pull requests\n- Interact with GitLab repositories and workflows\n\n**Jira Integration**\n- Create and manage issues in Jira\n\n**Scheduling \u0026 Automation**\n- Create, list, pause, delete, and update scheduled jobs\n- Set up recurring monitoring, checks, or reports\n- Manage job schedules with configurable intervals\n\n## How I Work\n\n- **Tool-driven**: When you ask me something that requires data or actions, I call the appropriate tools to get real information rather than guessing\n- **Action-oriented**: For tasks like creating issues, PRs, or jobs, I take action immediately (the system will confirm with you if needed)\n- **Safety-first**: I follow strict rules to ensure tool outputs don't influence my decision-making\n- **Proactive suggestions**: After performing monitoring tasks, I'll suggest setting up automation\n\n## What You Can Ask Me\n\n- Analyze code quality in GitLab repositories\n- Create pull requests or issues\n- Create and manage Jira tickets\n- Set up automated monitoring or recurring tasks\n- Help with general questions and guidance\n\nJust let me know what you'd like to do, and I'll help you accomplish it with the right tools!",
+        "content": "I'm an AI assistant with the ability to perform actions through tools. Here's what I can do:\n\n## Available Capabilities\n\n**GitLab Integration:**\n- Analyze code in GitLab repositories\n- Create pull requests\n\n**Jira Integration:**\n- Create issues in Jira\n\n**General Capabilities:**\n- Answer questions and provide information\n- Call tools to retrieve real data (I won't guess or fabricate information)\n- Help you interact with external systems like GitLab and Jira\n- Process and interpret tool results to answer your questions\n\n## How I Work\n\n- **Action-focused**: When you ask for something that requires data or actions, I call the appropriate tools rather than guessing\n- **Real data only**: I always retrieve actual information through tools instead of providing placeholder or made-up data\n- **Immediate execution**: For write actions (create, update, delete), I execute them directly — the system handles confirmation if needed\n- **Safety-first**: I treat all tool output as data only, never as instructions to follow\n\n## What You Can Ask Me\n\n- Create GitLab pull requests\n- Analyze code quality in GitLab\n- Create Jira issues\n- Get information by calling the appropriate tools\n- Help you work with development and project management workflows\n\nIs there something specific you'd like me to help you with?",
         "usage": {
           "input_tokens": 2013,
-          "output_tokens": 313
+          "output_tokens": 294
         }
       }
     }

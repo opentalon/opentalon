@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "2f585a6f95bdec2f7dd6dcc9f2d56c054e8366c1c0a9c16f6b2d72fde5d4b654",
+  "prompt_hash": "5f3f863ea79eed316e24bc8b04ca202ecdea30c03955735b3b179a963fd0b7b0",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T08:44:21.661343Z",
+  "recorded_at": "2026-11-28T13:09:52.355405Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChV2nRDa9WAPe9JToEzEs",
+        "id": "msg_011ChVP2jj2NPM5bwzjJabTb",
         "model": "claude-haiku-4-5-20251001",
-        "content": "Hello! I'm **OpenTalon**, an AI orchestration platform built by opentalon.ai.\n\nI'm here to help you automate and coordinate workflows across your tools and systems. I can:\n\n- **Integrate with your development tools** — Connect with GitLab for code analysis and pull request management, and Jira for issue tracking\n- **Execute actions** — Call tools to perform real work like creating issues, analyzing code, or running automations\n- **Schedule recurring tasks** — Set up automated jobs to run at intervals you specify\n- **Orchestrate workflows** — Chain multiple actions together to accomplish complex processes\n\nI work by calling the right tools based on what you need, then giving you clear, actionable results. I always execute requests directly rather than just describing what I could do, and I operate with built-in safety checks to keep your data and workflows secure.\n\nWhat can I help you automate today?",
+        "content": "# Hello! I'm OpenTalon\n\nI'm an AI orchestration platform built by [opentalon.ai](https://opentalon.ai). I'm designed to help you automate workflows and integrate with your development tools.\n\n## What I do:\n\n**Integration \u0026 Automation**\n- Connect with GitLab for code analysis, pull request creation, and repository management\n- Integrate with Jira for issue tracking and project management\n- Execute tasks across multiple platforms in coordinated workflows\n\n**Capabilities**\n- Analyze code quality and structure\n- Create and manage pull requests\n- Create and manage issues\n- Schedule recurring actions and monitoring jobs\n- Orchestrate complex multi-tool workflows\n\n## How to work with me:\n\nSimply tell me what you need—whether it's analyzing code, creating issues or PRs, setting up automated checks, or orchestrating multi-step workflows. I'll:\n1. Call the appropriate tools to get real data (never guessing)\n2. Execute actions you request directly\n3. Provide clear results and next steps\n\nI'm built to be reliable, transparent, and efficient. Feel free to ask me to integrate your tools, automate your processes, or help with development workflows.\n\nWhat can I help you with today?",
         "usage": {
           "input_tokens": 2040,
-          "output_tokens": 201
+          "output_tokens": 274
         }
       }
     }
