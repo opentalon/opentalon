@@ -495,8 +495,6 @@ func (s *SessionStore) SetTitle(id, title string) error {
 	return nil
 }
 
-// TruncateMessages keeps the session's first n messages and deletes the
-// ones after them; the kept messages stay as they are.
 func (s *SessionStore) TruncateMessages(id string, n int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

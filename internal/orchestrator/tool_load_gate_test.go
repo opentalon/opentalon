@@ -706,8 +706,6 @@ func TestRun_LoadedToolAndCompanionsAreInTheNextRequest(t *testing.T) {
 	}
 }
 
-// A tool loaded in one turn is still in the requests of the next: the loaded
-// tools are read from the conversation, not from the turn.
 func TestRun_LoadedToolsStayLoadedInTheNextTurn(t *testing.T) {
 	orch, llm, _ := loadOnCallOrch(t, callOf("l1", "_meta__load_tools", map[string]string{"names": "p__other"}),
 		provider.CompletionResponse{Content: "done"}, provider.CompletionResponse{Content: "again"})
@@ -954,8 +952,6 @@ func TestLoad_CompanionsLoadWithTheTool(t *testing.T) {
 	}
 }
 
-// An always-included tool named in _meta__load_tools loads its companions, as
-// the call's answer says; a call to it loads nothing.
 func TestLoad_AlwaysIncludedToolLoadsItsCompanionsByName(t *testing.T) {
 	registry := NewToolRegistry()
 	if err := registry.Register(PluginCapability{
@@ -994,8 +990,6 @@ func TestLoad_AlwaysIncludedToolLoadsItsCompanionsByName(t *testing.T) {
 	}
 }
 
-// A text-format _meta__load_tools row loads every tool its list names, also
-// when the list separates them with ", ".
 func TestLoad_TextFormatRowLoadsEveryNamedTool(t *testing.T) {
 	orch, _, _ := loadOnCallOrch(t)
 	conv := []provider.Message{

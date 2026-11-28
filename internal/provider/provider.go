@@ -48,14 +48,9 @@ type Message struct {
 	// narrated tool-confirmation prompt and the button reply that resolved
 	// it). Internal history-filtering signal only — never serialized toward
 	// a provider (see orchestrator's stripApprovedConfirmationExchanges).
-	PromptType string `json:"-"`
-	// KeptUserMessages is, on a compaction's row (PromptTypeCompaction), how
-	// many of the user messages before it every later request carries word
-	// for word; persisted as the row's "kept" metadata.
-	KeptUserMessages int `json:"-"`
-	// LoadedTools are, on a tool result, the on-demand tools the call it
-	// answers loaded; set on a request's messages only, never stored.
-	LoadedTools []string `json:"-"`
+	PromptType       string   `json:"-"`
+	KeptUserMessages int      `json:"-"`
+	LoadedTools      []string `json:"-"`
 }
 
 // IsToolResult reports whether m is a tool result: a native RoleTool message or a text-format [plugin_output] user message.
@@ -74,9 +69,7 @@ const VisibilityHidden = "hidden"
 const (
 	PromptTypeToolConfirmation     = "tool_confirmation"
 	PromptTypeConfirmationResponse = "confirmation_response"
-	// PromptTypeCompaction marks the user-role row that holds a compaction's
-	// summary, which stands in every later request for the messages before it.
-	PromptTypeCompaction = "compaction"
+	PromptTypeCompaction           = "compaction"
 )
 
 // ToolDefinition describes a tool the LLM can call (native function calling).
@@ -138,12 +131,9 @@ type CompletionRequest struct {
 	// LoadableTools are the allowed tools the session has not loaded, in name order, never in Tools.
 	LoadableTools []ToolDefinition `json:"-"`
 	ModelRef      ModelRef         `json:"-"`
-	// Compaction marks the request that writes a compaction's summary: it is
-	// rendered like the chat loop's, but its response is no chat-loop round.
-	Compaction bool `json:"-"`
+	Compaction    bool             `json:"-"`
 }
 
-// chatLoop reports whether the response to req is a round of the chat loop.
 func (r *CompletionRequest) chatLoop() bool {
 	return r.Segments != nil && !r.Compaction
 }
@@ -184,8 +174,7 @@ type CompletionResponse struct {
 	// dispatch back to the LLM round that produced it.
 	EventID string `json:"-"`
 
-	Fallback bool `json:"-"`
-	// ModelRef names the provider and model that answered.
+	Fallback bool     `json:"-"`
 	ModelRef ModelRef `json:"-"`
 }
 

@@ -40,7 +40,9 @@ post-processing makes config text behave differently from the default.
 A prompt that carries a value holds a `{{name}}` placeholder, and the caller
 fills it with `strings.ReplaceAll`, never with a `fmt` verb: an override may be
 empty or contain `%`. `confirmation_subagent_task.txt` holds `{{task}}`, which
-`narrateConfirmation` replaces with the sub-agent's task.
+`narrateConfirmation` replaces with the sub-agent's task;
+`orchestrator_compaction.txt` holds `{{words}}` and
+`orchestrator_compaction_tools.txt` holds `{{tools}}`.
 
 ## A prompt edit is a behaviour change
 

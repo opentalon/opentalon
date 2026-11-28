@@ -76,15 +76,11 @@ func (s *selectingProvider) route(req *CompletionRequest) (*selected, ModelInfo,
 	return p, m, &def
 }
 
-// servesBare reports whether ref is a bare model id the default provider
-// serves: a request for it goes there with that model.
 func (s *selectingProvider) servesBare(ref string) bool {
 	_, _, qualified := strings.Cut(ref, "/")
 	return !qualified && findModel(s.def.Models(), ref).ID != ""
 }
 
-// lookup resolves ref to a model of a configured provider other than the
-// default model; why says what is wrong with a ref that names none.
 func (s *selectingProvider) lookup(ref string) (p *selected, m ModelInfo, why string) {
 	providerID, modelID, qualified := strings.Cut(ref, "/")
 	switch {

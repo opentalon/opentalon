@@ -837,10 +837,8 @@ type anthToolReference struct {
 	Name string `json:"name"`
 }
 
-// toolAnnouncements turns the tools a request's tool results loaded
-// (Message.LoadedTools) into tool_addition blocks, each tool announced once,
-// at the result that loaded it, so every later request repeats them at the
-// same place and keeps the cached prefix.
+// Each tool is announced once, at the result that loaded it, so every later
+// request repeats them at the same place and keeps the cached prefix.
 type toolAnnouncements struct {
 	declared  map[string]bool
 	announced map[string]bool
@@ -867,8 +865,6 @@ func (a *toolAnnouncements) add(loaded []string) {
 	}
 }
 
-// message returns the pending additions as one system message, or nil when
-// there are none.
 func (a *toolAnnouncements) message() (*anthMessage, error) {
 	if len(a.pending) == 0 {
 		return nil, nil

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,10 +28,6 @@ const (
 	compactTurn   = "What is low on stock?"
 )
 
-// compactingLLM serves a chain of models with windows and answers chat rounds
-// and summary requests (CompletionRequest.Compaction) apart: it refuses the
-// first refusals chat rounds for size, then answers them as the chain's first
-// model; a summary request gets summary, or summaryErr.
 type compactingLLM struct {
 	mu         sync.Mutex
 	chain      []provider.ModelInfo
@@ -81,8 +78,7 @@ func (l *compactingLLM) chats() []*provider.CompletionRequest {
 	return out
 }
 
-// windowModel is a model of the chain whose input budget is budget estimate
-// tokens (no max_tokens, so the budget is 90 % of the window).
+// No max_tokens, so the budget is 90 % of the window.
 func windowModel(ref provider.ModelRef, budget int) provider.ModelInfo {
 	return provider.ModelInfo{ProviderID: ref.Provider(), ID: ref.Model(), ContextWindow: budget * 10 / 9}
 }
@@ -107,9 +103,6 @@ func (r eventReader) RecentPayloads(_ context.Context, _ string, limit int, acce
 	return out, nil
 }
 
-// compactionRun is a text-mode orchestrator over session s1, seeded with
-// history, and raw: the uncalibrated estimate of the first request of a turn
-// asking compactTurn, measured on an identical session.
 type compactionRun struct {
 	ctx      context.Context // carries a profile, so the turn's usage is recorded
 	orch     *Orchestrator
@@ -153,7 +146,6 @@ func newCompactionRun(t *testing.T, history []provider.Message, opts Orchestrato
 	return run
 }
 
-// longHistory is a conversation whose assistant answers fill the window.
 func longHistory() []provider.Message {
 	long := strings.Repeat("stock ", 7000)
 	return []provider.Message{
@@ -189,15 +181,12 @@ func frameStates(frames []map[string]string) []string {
 	return out
 }
 
-// A request is compacted first when its estimate reaches 95 % of the input
-// budget of any model of the chain, each with its own calibration; a model
-// without a window sets no trigger.
 func TestCompaction_TriggersPerChainModel(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		chain   func(raw int) []provider.ModelInfo
 		factorA float64
-		reached provider.ModelRef // "" when nothing is compacted
+		reached provider.ModelRef
 	}{
 		{"under every trigger", func(raw int) []provider.ModelInfo {
 			return []provider.ModelInfo{windowModel(compactModelA, 2*raw), windowModel(compactModelB, 2*raw)}
@@ -240,10 +229,6 @@ func TestCompaction_TriggersPerChainModel(t *testing.T) {
 	}
 }
 
-// A compaction stores one summary row; from it on a request carries the
-// unchanged system text, the summary, the kept user messages in their order
-// and the messages stored after it. The summary request continues the round's
-// request, its usage counts, and the events and frames tell of it.
 func TestCompaction_CompactsTheConversation(t *testing.T) {
 	prior, _ := json.Marshal(events.CompactionFinishedPayload{SummaryModel: string(compactModelA), DurationMS: 1500})
 	run := newCompactionRun(t, longHistory(), OrchestratorOpts{SessionEvents: eventReader{payloads: []json.RawMessage{prior}}})
@@ -263,7 +248,7 @@ func TestCompaction_CompactsTheConversation(t *testing.T) {
 	summaryReq := summaries[0]
 	words := summaryWords(int(float64(room(run.orchLimits(t), fixedTokens(summaryReq))) * summaryShare))
 	if last := summaryReq.Messages[len(summaryReq.Messages)-1]; last.Role != provider.RoleUser ||
-		last.Content != fmt.Sprintf(prompts.Compaction, words) {
+		last.Content != strings.ReplaceAll(prompts.Compaction, "{{words}}", strconv.Itoa(words)) {
 		t.Errorf("the summary request must end on the instruction for %d words, ends on %+v", words, last)
 	}
 	if len(summaryReq.Messages) != 8 || summaryReq.Segments == nil {
@@ -309,7 +294,6 @@ func TestCompaction_CompactsTheConversation(t *testing.T) {
 	}
 }
 
-// orchLimits are the limits of a turn on s1 as the run's chain sets them.
 func (r compactionRun) orchLimits(t *testing.T) []chainLimit {
 	t.Helper()
 	req, err := r.orch.newRoundRequests(context.Background(), r.sessions, "s1", provider.SystemSegments{}, "")
@@ -319,10 +303,6 @@ func (r compactionRun) orchLimits(t *testing.T) []chainLimit {
 	return req.limits()
 }
 
-// A request that still exceeds the input budget right after a compaction ends
-// the turn with context_length_exceeded instead of compacting again; so does a
-// summary call that fails while the request does not fit. A failed summary
-// call on a request that fits leaves the turn going on uncompacted.
 func TestCompaction_WhenItCannotMakeRoom(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -371,10 +351,6 @@ func TestCompaction_WhenItCannotMakeRoom(t *testing.T) {
 	}
 }
 
-// A refusal for size starts one compaction and one retry; a second refusal,
-// one right after a compaction, a retry that still exceeds the budget the
-// refusal raised, or a refusal without a window ends the turn with
-// context_length_exceeded.
 func TestCompaction_RefusalForSize(t *testing.T) {
 	longTurn := strings.Repeat("why ", 80000)
 	longRaw := func(raw int) int {
@@ -419,9 +395,6 @@ func TestCompaction_RefusalForSize(t *testing.T) {
 	}
 }
 
-// The user messages a compaction keeps: the newest always, the turn's own
-// even when hidden, then visible ones newest first while they fit; tool
-// results and rows with a prompt type never.
 func TestCompaction_KeptUserMessages(t *testing.T) {
 	user := func(content string) provider.Message {
 		return provider.Message{Role: provider.RoleUser, Content: content}
@@ -433,7 +406,7 @@ func TestCompaction_KeptUserMessages(t *testing.T) {
 		name   string
 		before []provider.Message
 		cap    int
-		want   []int // indices kept, newest first
+		want   []int
 	}{
 		{"visible ones newest first", []provider.Message{user("0123456789"), {Role: provider.RoleAssistant}, user("0123456789")},
 			10 * cost, []int{2, 0}},
@@ -454,9 +427,6 @@ func TestCompaction_KeptUserMessages(t *testing.T) {
 	}
 }
 
-// The stored summary is the model's text cut at a rune boundary, and the line
-// naming the tools called before it, natively or in text format, without the
-// core's meta-tools.
 func TestCompaction_SummaryText(t *testing.T) {
 	stored := []provider.Message{
 		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{Name: "inv__list"}, {Name: "_meta__load_tools"}}},
@@ -467,7 +437,7 @@ func TestCompaction_SummaryText(t *testing.T) {
 	if !reflect.DeepEqual(tools, []string{"inv__add", "inv__count", "inv__list"}) {
 		t.Fatalf("tools called = %v", tools)
 	}
-	line := "\n\n" + fmt.Sprintf(prompts.CompactionTools, "inv__add, inv__count, inv__list")
+	line := "\n\n" + strings.ReplaceAll(prompts.CompactionTools, "{{tools}}", "inv__add, inv__count, inv__list")
 	if got := toolsLine(tools); got != line {
 		t.Errorf("toolsLine = %q, want %q", got, line)
 	}
@@ -490,8 +460,6 @@ func TestCompaction_SummaryText(t *testing.T) {
 	}
 }
 
-// A compaction whose line naming the tools called fills the summary's share
-// of the room alone fails before the summary call; the turn goes on.
 func TestCompaction_ToolsLineFillsTheSummaryShare(t *testing.T) {
 	var calls []provider.ToolCall
 	for i := range 400 {
@@ -515,8 +483,6 @@ func TestCompaction_ToolsLineFillsTheSummaryShare(t *testing.T) {
 	}
 }
 
-// Tool results are shortened in a summary request only while it exceeds a
-// model's input budget: the longest first, never below shortenedResultMin.
 func TestCompaction_ShortenToolResults(t *testing.T) {
 	result := func(n int) provider.Message {
 		return provider.Message{Role: provider.RoleTool, ToolCallID: "c", Content: strings.Repeat("{}", n/2)}
@@ -550,7 +516,6 @@ func TestCompaction_ShortenToolResults(t *testing.T) {
 	}
 }
 
-// A compaction drops the tools the conversation before it loaded.
 func TestCompaction_DropsLoadedTools(t *testing.T) {
 	orch, _, _ := loadOnCallOrch(t)
 	ctx := sentCtx("p__always")
@@ -569,9 +534,6 @@ func TestCompaction_DropsLoadedTools(t *testing.T) {
 	}
 }
 
-// The expected duration is the weighted mean of the model's newest
-// compactions without a fallback, newest weighing most; none without such
-// compactions or a readable event store.
 func TestExpectedCompactionMS(t *testing.T) {
 	finished := func(model string, ms int64, fallback bool) json.RawMessage {
 		b, _ := json.Marshal(events.CompactionFinishedPayload{SummaryModel: model, DurationMS: ms, Fallback: fallback})
@@ -606,5 +568,113 @@ func TestExpectedCompactionMS(t *testing.T) {
 	}
 	if got := weightedMean([]int64{1000, 2000}); got != 1412 {
 		t.Errorf("weightedMean(1000, 2000) = %d, want 1412 ((1000 + 0.7×2000) / 1.7)", got)
+	}
+}
+
+func TestCompactionPromptsTakeAnOverrideAsWritten(t *testing.T) {
+	origCompaction, origTools := prompts.Compaction, prompts.CompactionTools
+	t.Cleanup(func() { prompts.Compaction, prompts.CompactionTools = origCompaction, origTools })
+
+	prompts.Compaction = "Summarise 100% of it in {{words}} words."
+	prompts.CompactionTools = "Tools (100%): {{tools}}"
+	req := summaryRequest(&provider.CompletionRequest{}, nil, 1000)
+	want := "Summarise 100% of it in " + strconv.Itoa(summaryWords(1000)) + " words."
+	if got := req.Messages[len(req.Messages)-1].Content; got != want {
+		t.Errorf("summary instruction = %q, want %q", got, want)
+	}
+	if got := toolsLine([]string{"inv__add"}); got != "\n\nTools (100%): inv__add" {
+		t.Errorf("toolsLine = %q", got)
+	}
+
+	prompts.Compaction = "Summarise."
+	prompts.CompactionTools = ""
+	if got := summaryRequest(&provider.CompletionRequest{}, nil, 1000).Messages[0].Content; got != "Summarise." {
+		t.Errorf("summary instruction without a placeholder = %q, want it unchanged", got)
+	}
+	if got := toolsLine([]string{"inv__add"}); got != "\n\n" {
+		t.Errorf("toolsLine with an empty override = %q", got)
+	}
+}
+
+type toolRoundLLM struct {
+	*compactingLLM
+	toolRound *provider.CompletionResponse
+}
+
+func (l *toolRoundLLM) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureTools }
+
+func (l *toolRoundLLM) Complete(ctx context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
+	l.mu.Lock()
+	if resp := l.toolRound; resp != nil && !req.Compaction {
+		l.toolRound = nil
+		l.requests = append(l.requests, req)
+		l.mu.Unlock()
+		return resp, nil
+	}
+	l.mu.Unlock()
+	return l.compactingLLM.Complete(ctx, req)
+}
+
+type sizedResultExecutor struct{ content string }
+
+func (e *sizedResultExecutor) Execute(_ context.Context, call ToolCall) ToolResult {
+	return ToolResult{CallID: call.ID, Content: e.content}
+}
+
+func TestCompaction_ToolResultCrossingTheTriggerCompactsBeforeTheNextRound(t *testing.T) {
+	llm := &toolRoundLLM{compactingLLM: &compactingLLM{summary: "The user keeps a warehouse."}}
+	exec := &sizedResultExecutor{}
+	registry := NewToolRegistry()
+	if err := registry.Register(PluginCapability{Name: "inv", Actions: []Action{
+		native(Action{Name: "list", Description: "List items", ReadOnly: true}),
+	}}, exec); err != nil {
+		t.Fatal(err)
+	}
+	sessions := state.NewSessionStore("")
+	sessions.Create(state.SessionParams{ID: "probe"})
+	sessions.Create(state.SessionParams{ID: "s1"})
+	sink := &recordingEventSink{}
+	orch := NewWithRules(llm, noToolCalls(), registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{EventSink: sink})
+	if _, err := orch.Run(context.Background(), "probe", compactTurn); err != nil {
+		t.Fatal(err)
+	}
+	raw := estimateRequestTokens(llm.requests[0])
+	llm.requests, sink.events = nil, nil
+
+	llm.chain = []provider.ModelInfo{windowModel(compactModelA, raw*3/2)}
+	exec.content = strings.Repeat("row ", 4*raw)
+	llm.toolRound = &provider.CompletionResponse{ModelRef: compactModelA,
+		ToolCalls: []provider.ToolCall{{ID: "c1", Name: "inv__list", Arguments: map[string]string{}}}}
+
+	res, err := orch.Run(context.Background(), "s1", compactTurn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Response != "Answer." {
+		t.Errorf("response = %q, want the second round's answer", res.Response)
+	}
+	var order []bool
+	for _, r := range llm.requests {
+		order = append(order, r.Compaction)
+	}
+	if !reflect.DeepEqual(order, []bool{false, true, false}) {
+		t.Fatalf("request order (true = summary call) = %v, want the tool round, the summary, then the next round", order)
+	}
+	if first := estimateRequestTokens(llm.requests[0]); first >= raw*3/2*95/100 {
+		t.Fatalf("the first round's estimate %d must stay below the trigger", first)
+	}
+	next := llm.chats()[1]
+	var turn bool
+	for _, m := range next.Messages {
+		if m.Content == exec.content {
+			t.Error("the round after the compaction must not carry the tool result the summary replaced")
+		}
+		turn = turn || (m.Role == provider.RoleUser && m.Content == compactTurn)
+	}
+	if !turn {
+		t.Error("the round after the compaction must keep the turn's user message")
+	}
+	if started := eventPayloads[events.CompactionStartedPayload](t, sink.snapshot(), events.TypeCompactionStarted); len(started) != 1 {
+		t.Errorf("want one compaction_started, got %d", len(started))
 	}
 }
