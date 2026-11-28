@@ -79,26 +79,29 @@ func modelSwitches(t *testing.T, r *eventRecorder, sessionID string) []events.Mo
 func TestHealthGateFallbackEmitsModelSwitch(t *testing.T) {
 	failed := events.ModelSwitchPayload{From: "dedicated/gpt-oss-120b", To: "shared/gpt-oss-120b", Reason: "primary_failed"}
 	unhealthy := events.ModelSwitchPayload{From: "dedicated/gpt-oss-120b", To: "shared/gpt-oss-120b", Reason: "primary_unhealthy"}
+	override := events.ModelSwitchPayload{From: "dedicated/gpt-oss-20b", To: "shared/gpt-oss-20b", Reason: "primary_failed"}
 	cases := []struct {
 		name          string
+		model         string
 		primaryStatus int
 		requests      int
 		want          []events.ModelSwitchPayload
 	}{
-		{"the primary serves", http.StatusOK, 2, nil},
-		{"the primary fails during the request", http.StatusInternalServerError, 1, []events.ModelSwitchPayload{failed}},
-		{"the primary is already marked unhealthy", http.StatusInternalServerError, 2, []events.ModelSwitchPayload{failed, unhealthy}},
+		{"the primary serves", "", http.StatusOK, 2, nil},
+		{"the primary fails during the request", "", http.StatusInternalServerError, 1, []events.ModelSwitchPayload{failed}},
+		{"the primary is already marked unhealthy", "", http.StatusInternalServerError, 2, []events.ModelSwitchPayload{failed, unhealthy}},
+		{"the request names another model both serve", "gpt-oss-20b", http.StatusInternalServerError, 1, []events.ModelSwitchPayload{override}},
 	}
 	calls := []struct {
 		name string
-		send func(ctx context.Context, p provider.Provider) error
+		send func(ctx context.Context, p provider.Provider, model string) error
 	}{
-		{"complete", func(ctx context.Context, p provider.Provider) error {
-			_, err := p.Complete(ctx, &provider.CompletionRequest{Messages: []provider.Message{{Role: provider.RoleUser, Content: "hi"}}})
+		{"complete", func(ctx context.Context, p provider.Provider, model string) error {
+			_, err := p.Complete(ctx, &provider.CompletionRequest{Model: model, Messages: []provider.Message{{Role: provider.RoleUser, Content: "hi"}}})
 			return err
 		}},
-		{"stream", func(ctx context.Context, p provider.Provider) error {
-			s, err := p.Stream(ctx, &provider.CompletionRequest{Messages: []provider.Message{{Role: provider.RoleUser, Content: "hi"}}})
+		{"stream", func(ctx context.Context, p provider.Provider, model string) error {
+			s, err := p.Stream(ctx, &provider.CompletionRequest{Model: model, Messages: []provider.Message{{Role: provider.RoleUser, Content: "hi"}}})
 			if err != nil {
 				return err
 			}
@@ -121,6 +124,7 @@ models:
         max_attempts: 1
       models:
         - id: gpt-oss-120b
+        - id: gpt-oss-20b
     shared:
       api: openai-completions
       base_url: ` + fallback.URL + `
@@ -128,6 +132,7 @@ models:
         max_attempts: 1
       models:
         - id: gpt-oss-120b
+        - id: gpt-oss-20b
 routing:
   primary: dedicated/gpt-oss-120b
   fallbacks: [shared/gpt-oss-120b]
@@ -142,7 +147,7 @@ routing:
 				}
 				ctx := actor.WithSessionID(context.Background(), "s1")
 				for i := 0; i < tc.requests; i++ {
-					if err := call.send(ctx, prov); err != nil {
+					if err := call.send(ctx, prov, tc.model); err != nil {
 						t.Fatalf("request %d: %v", i+1, err)
 					}
 				}
