@@ -107,8 +107,6 @@ func (h *healthGatedProvider) modelFor(e ProviderEntry, requested string) string
 	return e.Model
 }
 
-// servedModel is modelFor without the warning; ok is false when e does not
-// serve requested and falls back to its own id.
 func (h *healthGatedProvider) servedModel(e ProviderEntry, requested string) (string, bool) {
 	if requested == "" || requested == h.entries[0].Model || requested == e.Model {
 		return e.Model, true
