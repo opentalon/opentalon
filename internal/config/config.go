@@ -1,12 +1,16 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -189,18 +193,8 @@ func (e *LuaPluginEntry) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.MappingNode {
 		return fmt.Errorf("lua plugin must be a string (name) or object { name, github?, ref? }")
 	}
-	var raw struct {
-		Name   string `yaml:"name"`
-		GitHub string `yaml:"github"`
-		Ref    string `yaml:"ref"`
-	}
-	if err := n.Decode(&raw); err != nil {
-		return err
-	}
-	e.Name = raw.Name
-	e.GitHub = raw.GitHub
-	e.Ref = raw.Ref
-	return nil
+	type plain LuaPluginEntry
+	return decodeKnownFields(n, reflect.TypeOf(*e), (*plain)(e))
 }
 
 // RequestPackagesConfig configures skill-style request packages (no compiled plugin).
@@ -229,18 +223,8 @@ func (s *SkillEntry) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.MappingNode {
 		return fmt.Errorf("skill must be a string (name) or object { name, github?, ref? }")
 	}
-	var raw struct {
-		Name   string `yaml:"name"`
-		GitHub string `yaml:"github"`
-		Ref    string `yaml:"ref"`
-	}
-	if err := n.Decode(&raw); err != nil {
-		return err
-	}
-	s.Name = raw.Name
-	s.GitHub = raw.GitHub
-	s.Ref = raw.Ref
-	return nil
+	type plain SkillEntry
+	return decodeKnownFields(n, reflect.TypeOf(*s), (*plain)(s))
 }
 
 // MCPServerConfigInl is the inline config shape for one MCP server.
@@ -391,8 +375,21 @@ type OrchestratorConfig struct {
 	Escalation            EscalationOrchestratorConfig `yaml:"escalation,omitempty"`      // background-trigger LLM turn entrypoint (_escalate)
 	Notify                NotifyOrchestratorConfig     `yaml:"notify,omitempty"`          // background-trigger message push entrypoint (_notify)
 	ShowToolCalls         string                       `yaml:"show_tool_calls,omitempty"` // "raw" = debug blocks, "friendly" = short labels, "" = hidden
-	Preparer              PreparerOrchestratorConfig   `yaml:"preparer,omitempty"`        // RFC #249 preparer-phase behaviour (tool error handling)
-	Repair                RepairOrchestratorConfig     `yaml:"repair,omitempty"`          // post-failure tool-call repair phase; default off
+	Confirmation          ConfirmationConfig           `yaml:"confirmation,omitempty"`
+	ToolErrorHandling     ToolErrorHandlingConfig      `yaml:"tool_error_handling,omitempty"`
+	Repair                RepairOrchestratorConfig     `yaml:"repair,omitempty"` // post-failure tool-call repair phase; default off
+}
+
+// ConfirmationConfig configures the confirmation check: before a call that is
+// not read-only runs, the core asks Plugin's Action whether the user must
+// approve it, and asks the user when it says so. Without Plugin and Action
+// nothing is asked. ClassifierEnabled has a typed reply to the question read
+// as approve, amend or reject by an LLM call; without it only the Approve and
+// Reject buttons decide, and a typed reply rejects the call.
+type ConfirmationConfig struct {
+	Plugin            string `yaml:"plugin"`             // e.g. "planner"
+	Action            string `yaml:"action"`             // e.g. "check_confirmation"
+	ClassifierEnabled bool   `yaml:"classifier_enabled"` // default false
 }
 
 // RepairOrchestratorConfig configures the post-failure tool-call repair
@@ -414,12 +411,6 @@ type RepairOrchestratorConfig struct {
 	Timeout     string `yaml:"timeout,omitempty"`      // Go duration for each corrector call; default "10s"
 }
 
-// PreparerOrchestratorConfig groups the RFC #249 preparer-phase
-// behaviour flags.
-type PreparerOrchestratorConfig struct {
-	ToolErrorHandling ToolErrorHandlingConfig `yaml:"tool_error_handling,omitempty"`
-}
-
 // ToolErrorHandlingConfig configures the runaway-tool-failure protection.
 // LoopCapPerTurn bounds how many consecutive identical-tool errors the
 // orchestrator tolerates in a single turn before injecting a nudge message
@@ -431,19 +422,10 @@ type ToolErrorHandlingConfig struct {
 
 // PipelineOrchestratorConfig enables structured multi-step pipeline execution.
 type PipelineOrchestratorConfig struct {
-	Enabled            bool   `yaml:"enabled"`             // default false
-	MaxStepRetries     int    `yaml:"max_step_retries"`    // default 3
-	StepTimeout        string `yaml:"step_timeout"`        // Go duration, default "60s"
-	PlanTimeout        string `yaml:"plan_timeout"`        // Go duration, default "15s"; max time for planner LLM call
-	ConfirmationPlugin string `yaml:"confirmation_plugin"` // plugin name for confirmation strategy (e.g. "planner")
-	ConfirmationAction string `yaml:"confirmation_action"` // action name (e.g. "check_confirmation")
-	// ConfirmationClassifierEnabled turns on the free-text confirmation
-	// classifier (approve/amend/reject of a typed reply to a pending
-	// confirmation). Default false → ship dark; flip in a watched window.
-	// Independent of Enabled: it uses a separate classifier handle and does
-	// NOT activate server-side pipeline execution. Requires
-	// confirmation_plugin/confirmation_action to be set.
-	ConfirmationClassifierEnabled bool `yaml:"confirmation_classifier_enabled"` // default false
+	Enabled        bool   `yaml:"enabled"`          // default false
+	MaxStepRetries int    `yaml:"max_step_retries"` // default 3
+	StepTimeout    string `yaml:"step_timeout"`     // Go duration, default "60s"
+	PlanTimeout    string `yaml:"plan_timeout"`     // Go duration, default "15s"; max time for planner LLM call
 }
 
 // SubprocessOrchestratorConfig enables subprocess (sub-agent) forking from the main agent loop.
@@ -605,7 +587,7 @@ type ProviderConfig struct {
 // as an absent one.
 func (p *ProviderConfig) UnmarshalYAML(n *yaml.Node) error {
 	type plain ProviderConfig
-	if err := n.Decode((*plain)(p)); err != nil {
+	if err := decodeKnownFields(n, reflect.TypeOf(*p), (*plain)(p)); err != nil {
 		return err
 	}
 	for key, b := range map[string]*StrictBool{"prompt_cache": &p.PromptCache, "cache_diagnostics": &p.CacheDiagnostics} {
@@ -620,6 +602,118 @@ func (p *ProviderConfig) UnmarshalYAML(n *yaml.Node) error {
 		p.currencyLine = v.Line
 	}
 	return nil
+}
+
+// decodeKnownFields decodes n into v, the plain form of the struct type t,
+// and rejects a key that t does not declare, anywhere below n, as Parse's
+// decoder does: a section that decodes itself goes through yaml.Node.Decode,
+// which does not carry that check. The errors read like the decoder's own,
+// with key and line.
+func decodeKnownFields(n *yaml.Node, t reflect.Type, v any) error {
+	var unknown []string
+	collectUnknownFields(n, t, &unknown)
+	err := n.Decode(v)
+	if len(unknown) == 0 {
+		return err
+	}
+	var typeErr *yaml.TypeError
+	if errors.As(err, &typeErr) {
+		unknown = append(unknown, typeErr.Errors...)
+	} else if err != nil {
+		return err
+	}
+	return &yaml.TypeError{Errors: unknown}
+}
+
+var yamlUnmarshaler = reflect.TypeOf((*yaml.Unmarshaler)(nil)).Elem()
+
+// collectUnknownKeys appends an error for each key below n that t does not
+// declare. A type that decodes itself checks its own keys; the keys of a map
+// are data and any key is taken.
+func collectUnknownKeys(n *yaml.Node, t reflect.Type, unknown *[]string) {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if reflect.PointerTo(t).Implements(yamlUnmarshaler) {
+		return
+	}
+	if n.Kind == yaml.AliasNode && n.Alias != nil {
+		n = n.Alias
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		collectUnknownFields(n, t, unknown)
+	case reflect.Slice, reflect.Array:
+		if n.Kind == yaml.SequenceNode {
+			for _, item := range n.Content {
+				collectUnknownKeys(item, t.Elem(), unknown)
+			}
+		}
+	case reflect.Map:
+		if n.Kind == yaml.MappingNode {
+			for i := 1; i < len(n.Content); i += 2 {
+				collectUnknownKeys(n.Content[i], t.Elem(), unknown)
+			}
+		}
+	}
+}
+
+// collectUnknownFields is collectUnknownKeys for the mapping n of the struct
+// type t, including the mappings a "<<" merge key brings in.
+func collectUnknownFields(n *yaml.Node, t reflect.Type, unknown *[]string) {
+	if n.Kind == yaml.AliasNode && n.Alias != nil {
+		n = n.Alias
+	}
+	if n.Kind != yaml.MappingNode {
+		return
+	}
+	fields := yamlFields(t)
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i], n.Content[i+1]
+		if k.Kind == yaml.ScalarNode && k.Value == "<<" && (k.Tag == "" || k.Tag == "!" || k.ShortTag() == "!!merge") {
+			merged := []*yaml.Node{v}
+			if v.Kind == yaml.SequenceNode {
+				merged = v.Content
+			}
+			for _, m := range merged {
+				collectUnknownFields(m, t, unknown)
+			}
+			continue
+		}
+		ft, ok := fields[k.Value]
+		if !ok {
+			*unknown = append(*unknown, fmt.Sprintf("line %d: field %s not found in type %s", k.Line, k.Value, t))
+			continue
+		}
+		collectUnknownKeys(v, ft, unknown)
+	}
+}
+
+// yamlFields maps the keys a struct type declares to their field types, the
+// way yaml.v3 names them: the tag's name, else the lower-cased field name,
+// with inline structs flattened and "-" left out.
+func yamlFields(t reflect.Type) map[string]reflect.Type {
+	fields := make(map[string]reflect.Type, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		tag := f.Tag.Get("yaml")
+		name, opts, _ := strings.Cut(tag, ",")
+		if name == "-" {
+			continue
+		}
+		if slices.Contains(strings.Split(opts, ","), "inline") && f.Type.Kind() == reflect.Struct {
+			maps.Copy(fields, yamlFields(f.Type))
+			continue
+		}
+		if name == "" {
+			name = strings.ToLower(f.Name)
+		}
+		fields[name] = f.Type
+	}
+	return fields
 }
 
 // mappingValue returns the value of key in the mapping node n, or nil when n
@@ -783,7 +877,7 @@ type CostConfig struct {
 // which a decoded 0 cannot show.
 func (c *CostConfig) UnmarshalYAML(n *yaml.Node) error {
 	type plain CostConfig
-	if err := n.Decode((*plain)(c)); err != nil {
+	if err := decodeKnownFields(n, reflect.TypeOf(*c), (*plain)(c)); err != nil {
 		return err
 	}
 	for _, key := range []string{"input", "output", "cache_write", "cache_read"} {
@@ -1143,9 +1237,13 @@ func Load(path string) (*Config, error) {
 	return Parse(data)
 }
 
+// Parse reads a configuration strictly: a key that the configuration types do
+// not declare stops it with an error naming the key and its line.
 func Parse(data []byte) (*Config, error) {
 	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("parsing config: %w", err)
 	}
 	unresolvedMu.Lock()

@@ -224,11 +224,18 @@ orchestrator:
   #   action: ingest                     # action name for single-article ingestion
   #   dir: ./knowledge                   # optional: scan .md files at startup
   #   refresh_interval: 15m              # periodically re-fetch upstream capabilities + re-sync ("0" = disabled)
-  # Preparer-phase behaviour: runaway-tool-failure protection. Opt-in —
-  # omit it (or set <= 0) to disable it.
-  # preparer:
-  #   tool_error_handling:
-  #     loop_cap_per_turn: 2                 # consecutive identical-tool errors per turn before the "tool X failed N times" nudge; <= 0 disables
+  # Confirmation check: before a call that is not read-only runs, the core
+  # asks this plugin action whether the user must approve it. Without it no
+  # call is asked about.
+  # confirmation:
+  #   plugin: planner
+  #   action: check_confirmation
+  #   classifier_enabled: true   # an LLM call reads a typed reply as approve, amend or reject; default false: only the buttons decide
+  # Once a tool failed this many times in a row within one turn, the turn's
+  # next request asks the model to try another approach. Opt-in: omit it or
+  # set <= 0 to turn it off.
+  # tool_error_handling:
+  #   loop_cap_per_turn: 2
   # Post-failure tool-call repair: when a tool call fails the core's own
   # pre-dispatch argument validation (unknown argument names — the tool
   # provably never ran), a one-shot corrector LLM side-call repairs the SHAPE

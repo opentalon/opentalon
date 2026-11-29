@@ -23,6 +23,14 @@ opentalon -config config.yaml
 
 With the console channel enabled, you get an interactive prompt: type a message, press Enter, and the LLM replies. Ctrl+C or Ctrl+D to exit. OpenTalon uses the provider and model from your config (e.g. `routing.primary`). Without the console channel, the process may run other channels only and not show a prompt.
 
+## Unknown keys
+
+The file is read strictly: a key OpenTalon does not know stops the start with
+an error that names the key and its line, such as `line 3: field extra not
+found in type config.Config`. Maps whose keys are names take any key: a
+plugin's or channel's `config`, header maps, and the maps of providers,
+catalog models, deciders, plugins, channels, groups and `prompt_overrides`.
+
 ## Adding Providers
 
 Every provider needs three things:
@@ -673,8 +681,8 @@ compaction.
   stored `compaction_finished` events, so every instance gives the same value.
   Only compactions without a fallback count, each for the model that wrote
   its summary; a model without one gets no `expected_ms`.
-- Settings of the removed message-count summariser and message window are
-  ignored: a configuration that still sets them starts. A summary that
+- Settings of the removed message-count summariser and message window stop
+  the start like any other [unknown key](#unknown-keys). A summary that
   summariser stored is no longer read; the messages it kept stay.
 
 ## Orchestrator
@@ -711,6 +719,39 @@ orchestrator:
 - **Failure behavior**: defaults to **fail-closed** (`fail_open: false`) — if the preparer/guard errors or is missing, the request is blocked. Set `fail_open: true` only for non-critical cases where skipping is acceptable.
 
 See the [Hello World plugin](https://github.com/opentalon/hellow-world-plugin) for an example.
+
+### Confirmation
+
+```yaml
+orchestrator:
+  confirmation:
+    plugin: planner
+    action: check_confirmation
+    classifier_enabled: true   # default false
+```
+
+- Before a call that is not read-only runs, the core sends it to `plugin`'s
+  `action` and asks the user for approval when the answer is
+  `requires_confirmation: true`. An error of that action, or an answer it
+  cannot read, counts as `true`. Without `plugin` and `action` no call is
+  asked about.
+- `classifier_enabled` has an LLM call read a typed reply to the question as
+  approve, amend or reject. Without it only the Approve and Reject buttons
+  decide, and a typed reply rejects the call.
+
+### Tool errors
+
+```yaml
+orchestrator:
+  tool_error_handling:
+    loop_cap_per_turn: 2
+```
+
+- The core counts each tool's failures in a row within one turn; a success
+  resets the count, and a call its check refused counts as a failure. Once a
+  tool reaches `loop_cap_per_turn`, the turn's next request carries
+  `[system] Tool <tool> failed <n> times in this turn — consider a different
+  approach.` Unset or 0 sends none.
 
 ### Plugin call limits
 
