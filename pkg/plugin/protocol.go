@@ -102,7 +102,7 @@ type ActionMsg struct {
 	// ReadOnly is true for actions that do not mutate any user-visible
 	// state (queries, lookups). The host's confirmation gate skips the
 	// "I'm about to execute X" prompt for these actions, eliminating the
-	// per-call user friction and the planner-narration LLM call that
+	// per-call user friction and the narration LLM call that
 	// would otherwise fire on every list/show invocation. Default false
 	// — every action is treated as a potential write until the plugin
 	// declares otherwise.

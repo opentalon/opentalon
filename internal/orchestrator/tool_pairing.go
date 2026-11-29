@@ -63,7 +63,7 @@ func pairToolMessages(msgs []provider.Message) ([]provider.Message, toolPairingR
 	// position i, searching only the call's own exchange: it ends at the next
 	// user turn or the next assistant message that calls tools. Call ids are
 	// not unique across rounds (a provider that omits them gets "call-1" every
-	// round, planner calls are "planner-<plugin>-<action>"), so a result past
+	// round), so a result past
 	// that point belongs to a later call with the same id, not to this one.
 	// Assistant text with no calls (e.g. a notification) does not end it.
 	nextResult := func(id string, i int) (int, bool) {

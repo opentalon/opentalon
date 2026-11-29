@@ -35,13 +35,7 @@ func TestConfirmationFrameMetadata_KeyContract(t *testing.T) {
 		t.Error("empty tool_call_id must be omitted, not set to \"\"")
 	}
 
-	pipe := pipelineConfirmationFrameMetadata("pipeline-7")
-	if pipe["type"] != "confirmation" || pipe["prompt_type"] != "confirmation" ||
-		pipe["options"] != "approve,reject" || pipe["pipeline_id"] != "pipeline-7" {
-		t.Errorf("pipeline confirmation metadata contract drift: %+v", pipe)
-	}
-
-	reply := confirmationReplyMetadata("approve")
+	reply := confirmationApprovalMetadata()
 	if reply["prompt_type"] != "confirmation_response" || reply["action"] != "approve" {
 		t.Errorf("confirmation reply metadata contract drift: %+v", reply)
 	}
@@ -82,7 +76,7 @@ func TestPendingConfirmationFrame_ToolCallFromPersistedBlob(t *testing.T) {
 		t.Errorf("tool_call_id = %q, want call_restored", meta["tool_call_id"])
 	}
 
-	// Read-only: the pending state must survive the lookup so Run's Block A2
+	// Read-only: the pending state must survive the lookup so Run's Block A
 	// can still consume it when the decision arrives.
 	if pc, _, _, _ := loadPendingToolCall(orch.sessions, sid); pc == nil {
 		t.Error("PendingConfirmationFrame consumed the pending state; it must be read-only")

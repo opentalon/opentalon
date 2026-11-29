@@ -132,10 +132,6 @@ routing:
 orchestrator:
   rules: []
   content_preparers: []
-  pipeline:
-    enabled: true
-    max_step_retries: 2
-    step_timeout: "30s"
 
 channels:
   telegram:
@@ -893,10 +889,6 @@ orchestrator:
     - "Always respond in the same language the user writes in."
     - "Keep responses concise."
   content_preparers: []
-  pipeline:
-    enabled: true
-    max_step_retries: 2
-    step_timeout: "30s"
 ```
 
 ---

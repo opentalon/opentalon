@@ -590,10 +590,6 @@ func TestAllEmitHelpers_StampMatchingVersion(t *testing.T) {
 		{"LLMResponse", func(c context.Context, s Sink) { EmitLLMResponse(c, s, LLMResponseArgs{RawContent: "r"}) }, events.TypeLLMResponse, events.LLMResponseVersion},
 		{"LLMError", func(c context.Context, s Sink) { EmitLLMError(c, s, LLMErrorArgs{Phase: "p"}) }, events.TypeLLMError, events.LLMErrorVersion},
 		{"LLMRefused", func(c context.Context, s Sink) { EmitLLMRefused(c, s, LLMRefusedArgs{RefusalText: "r"}) }, events.TypeLLMRefused, events.LLMRefusedVersion},
-		{"PlannerInvoked", func(c context.Context, s Sink) { EmitPlannerInvoked(c, s, "r") }, events.TypePlannerInvoked, events.PlannerInvokedVersion},
-		{"PlannerRequest", func(c context.Context, s Sink) { EmitPlannerRequest(c, s, PlannerRequestArgs{}) }, events.TypePlannerRequest, events.PlannerRequestVersion},
-		{"PlannerResponse", func(c context.Context, s Sink) { EmitPlannerResponse(c, s, PlannerResponseArgs{}) }, events.TypePlannerResponse, events.PlannerResponseVersion},
-		{"PlannerStep", func(c context.Context, s Sink) { EmitPlannerStep(c, s, PlannerStepArgs{}) }, events.TypePlannerStep, events.PlannerStepVersion},
 		{"ToolRetrieval", func(c context.Context, s Sink) { EmitToolRetrieval(c, s, ToolRetrievalArgs{}) }, events.TypeToolRetrieval, events.ToolRetrievalVersion},
 		{"KnowledgeRetrieval", func(c context.Context, s Sink) { EmitKnowledgeRetrieval(c, s, KnowledgeRetrievalArgs{}) }, events.TypeKnowledgeRetrieval, events.KnowledgeRetrievalVersion},
 		{"GlossaryRetrieval", func(c context.Context, s Sink) { EmitGlossaryRetrieval(c, s, GlossaryRetrievalArgs{}) }, events.TypeGlossaryRetrieval, events.GlossaryRetrievalVersion},
@@ -627,7 +623,7 @@ func TestAllEmitHelpers_StampMatchingVersion(t *testing.T) {
 	// All event types must be exercised — keep this in lockstep with
 	// the constants in event_types.go. If you add a new event type and
 	// this count drops below it, add a row above.
-	const wantCases = 31
+	const wantCases = 27
 	if len(cases) != wantCases {
 		t.Fatalf("len(cases) = %d, want %d — keep TestAllEmitHelpers in sync with event_types.go", len(cases), wantCases)
 	}
@@ -837,19 +833,6 @@ func TestEmit_SanitizesAllFreeTextFields(t *testing.T) {
 			},
 		},
 		{
-			"PlannerResponse.RawContentExcerpt",
-			func(c context.Context, s Sink) {
-				EmitPlannerResponse(c, s, PlannerResponseArgs{RawContent: invalidUTF8Raw})
-			},
-			func(t *testing.T, p []byte) string {
-				var v events.PlannerResponsePayload
-				if err := json.Unmarshal(p, &v); err != nil {
-					t.Fatalf("unmarshal: %v", err)
-				}
-				return v.RawContentExcerpt
-			},
-		},
-		{
 			"ToolRetrieval.Query",
 			func(c context.Context, s Sink) {
 				EmitToolRetrieval(c, s, ToolRetrievalArgs{Query: invalidUTF8Raw})
@@ -1022,18 +1005,6 @@ func TestEmit_ExcerptAndTruncatedFlag_AllHelpers(t *testing.T) {
 			},
 			true,
 		},
-		{
-			"PlannerResponse.RawContent",
-			func(c context.Context, s Sink) {
-				EmitPlannerResponse(c, s, PlannerResponseArgs{RawContent: long})
-			},
-			func(p []byte) (string, bool) {
-				var v events.PlannerResponsePayload
-				_ = json.Unmarshal(p, &v)
-				return v.RawContentExcerpt, v.RawContentTruncated
-			},
-			true,
-		},
 	}
 
 	for _, tc := range cases {
@@ -1104,18 +1075,6 @@ func TestEmit_RowDurationMirrorsPayloadLatency(t *testing.T) {
 		latency int64
 		extract func(payload []byte) int64
 	}{
-		{
-			"PlannerResponse",
-			func(c context.Context, s Sink) {
-				EmitPlannerResponse(c, s, PlannerResponseArgs{RawContent: "r", LatencyMS: 432})
-			},
-			432,
-			func(p []byte) int64 {
-				var v events.PlannerResponsePayload
-				_ = json.Unmarshal(p, &v)
-				return v.LatencyMS
-			},
-		},
 		{
 			"ToolRetrieval",
 			func(c context.Context, s Sink) {
@@ -1226,30 +1185,6 @@ func TestAllEmitHelpers_PopulateDistinctiveField(t *testing.T) {
 				_ = json.Unmarshal(p, &v)
 				if v.ContentSafetyHit != "self_harm" {
 					t.Errorf("ContentSafetyHit = %q", v.ContentSafetyHit)
-				}
-			},
-		},
-		{
-			"PlannerInvoked.Reason",
-			func(c context.Context, s Sink) { EmitPlannerInvoked(c, s, "user_request") },
-			func(t *testing.T, p []byte) {
-				var v events.PlannerInvokedPayload
-				_ = json.Unmarshal(p, &v)
-				if v.Reason != "user_request" {
-					t.Errorf("Reason = %q", v.Reason)
-				}
-			},
-		},
-		{
-			"PlannerStep.StepKind",
-			func(c context.Context, s Sink) {
-				EmitPlannerStep(c, s, PlannerStepArgs{StepIndex: 3, StepKind: "decide_tool"})
-			},
-			func(t *testing.T, p []byte) {
-				var v events.PlannerStepPayload
-				_ = json.Unmarshal(p, &v)
-				if v.StepIndex != 3 || v.StepKind != "decide_tool" {
-					t.Errorf("StepIndex/Kind = %d/%q", v.StepIndex, v.StepKind)
 				}
 			},
 		},

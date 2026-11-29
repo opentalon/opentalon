@@ -407,7 +407,7 @@ func TestRun_ApprovalSummaryKeepsTheProfileConfirmedLanguage(t *testing.T) {
 	}, exec)
 	_ = registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
 	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
-		state.NewMemoryStore(""), sessions, OrchestratorOpts{ConfirmationPlugin: "conf", ConfirmationAction: "check"})
+		state.NewMemoryStore(""), sessions, OrchestratorOpts{Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"}})
 	ctx := profile.WithProfile(context.Background(), &profile.Profile{ChannelID: "web", Language: "en"})
 	const pinned = "## Reply language\nReply in English."
 

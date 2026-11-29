@@ -1,7 +1,7 @@
 // Package emit is the producer side of the session_events log.
 //
 // Subsystems (provider wrapper, orchestrator, tool dispatcher, parser,
-// planner, …) never marshal payloads or call the underlying writer
+// …) never marshal payloads or call the underlying writer
 // directly. Instead each event type has a typed helper here —
 // EmitLLMResponse, EmitToolCallExtracted, … — that takes a Sink and an
 // args struct, then encapsulates:
@@ -117,7 +117,7 @@ type parentEventIDKey struct{}
 // WithParent returns a context that carries parentEventID as the parent
 // of any event emitted with it.
 //
-// Pattern: at a logical boundary (tool dispatch, planner step, …) the
+// Pattern: at a logical boundary (tool dispatch, compaction, …) the
 // caller captures the event_id it just emitted via Emit<Type> and wraps
 // the ctx with WithParent before passing it deeper. Helpers further down
 // the stack auto-populate Event.ParentID from this slot.

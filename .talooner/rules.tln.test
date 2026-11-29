@@ -36,7 +36,7 @@ test "A draft with no description is left alone" {
 test "Every sensitive path needs its reviewer" {
   given {
     record 1 type "pr"
-    attr 1 "pr.changed_files" ["internal/prompts/planner_preamble.txt"]
+    attr 1 "pr.changed_files" ["internal/prompts/orchestrator_preamble.txt"]
 
     record 2 type "pr"
     attr 2 "pr.changed_files" ["internal/provider/anthropic.go"]
@@ -278,7 +278,7 @@ test "Auto-approve never fires on a sensitive path" {
     attr 1 "pr.tests_passing" true
     attr 1 "pr.lint_passing" true
     attr 1 "pr.lines_changed" 10
-    attr 1 "pr.changed_files" ["internal/prompts/planner_preamble.txt"]
+    attr 1 "pr.changed_files" ["internal/prompts/orchestrator_preamble.txt"]
   }
 
   when rule "Auto-approve a small, tested PR"

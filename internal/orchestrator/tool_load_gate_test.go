@@ -246,8 +246,7 @@ func TestRun_UnloadedWriteAsksNoConfirmationUntilCalledAgain(t *testing.T) {
 	llm := &scriptedNativeLLM{rounds: []provider.CompletionResponse{write("w1"), write("w2")}}
 	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{
-			ConfirmationPlugin: "conf",
-			ConfirmationAction: "check",
+			Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 		})
 
 	if _, err := orch.Run(actor.WithSessionID(context.Background(), "s1"), "s1", "create A"); err != nil {
@@ -286,8 +285,7 @@ func TestMaybeRequireConfirmation_UnresolvableCallNeverPrompts(t *testing.T) {
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 	ctx := sentCtx("p__sent_write")
 
@@ -338,8 +336,7 @@ func TestMaybeRequireConfirmation_InterruptedBatchRecordedBeforePrompt(t *testin
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 	ctx := sentCtx("p__write_a", "p__write_b")
 
@@ -462,8 +459,7 @@ func interruptedTraceFixture(t *testing.T) (*Orchestrator, *state.SessionStore) 
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 	return orch, sessions
 }
@@ -503,8 +499,7 @@ func TestRun_ConfirmationMidBatchLeavesNotExecutedTrace(t *testing.T) {
 	}}
 	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{
-			ConfirmationPlugin: "conf",
-			ConfirmationAction: "check",
+			Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 		})
 
 	res, err := orch.Run(actor.WithSessionID(context.Background(), "s1"), "s1", "create both")

@@ -478,8 +478,6 @@ func (e *Executor) clearSession(ctx context.Context, call orchestrator.ToolCall)
 	// Drop the messages in one transaction. The session row itself
 	// stays (entity_id, group_id, active_model, metadata preserved), and
 	// session_events is untouched — see SessionStoreInterface.ClearMessages.
-	// TODO: If the orchestrator maintains pending pipeline state per
-	// session, it should be cleared here too (e.g. via a ClearSession hook).
 	if err := e.sessions.ClearMessages(sessionID); err != nil {
 		return orchestrator.ToolResult{CallID: call.ID, Error: fmt.Sprintf("clear session: %v", err)}
 	}

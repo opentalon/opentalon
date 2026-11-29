@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/opentalon/opentalon/internal/actor"
-	"github.com/opentalon/opentalon/internal/pipeline"
 	"github.com/opentalon/opentalon/internal/profile"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
@@ -1101,7 +1099,7 @@ func TestOrchestrator_ExecuteCall_EmitsArgsInvalid_OnRejectUnknownArgs(t *testin
 }
 
 func TestOrchestrator_ExecuteCall_NoEmission_WhenFromLLMFalse(t *testing.T) {
-	// Internal calls (preparers, guards, pipelines) carry FromLLM=false.
+	// Internal calls (preparers, guards) carry FromLLM=false.
 	// They are host-orchestrated, not part of the LLM reasoning trace, and
 	// must not pollute session_events analytics.
 	sink := &recordingEventSink{}
@@ -1475,10 +1473,6 @@ func TestOrchestrator_ExecuteCall_NoEventSink_DoesNotPanic(t *testing.T) {
 	})
 }
 
-// -----------------------------------------------------------------------------
-// Planner + summarization instrumentation tests
-// -----------------------------------------------------------------------------
-
 func findPayloadsByType(t *testing.T, evs []emit.Event, eventType string) []json.RawMessage {
 	t.Helper()
 	var out []json.RawMessage
@@ -1488,176 +1482,6 @@ func findPayloadsByType(t *testing.T, evs []emit.Event, eventType string) []json
 		}
 	}
 	return out
-}
-
-// setupOrchestratorWithPlanner builds an orchestrator with PipelineEnabled
-// so the real *pipeline.Planner is constructed against the fake LLM. The
-// fake LLM must produce a parseable JSON plan as its first response.
-func setupOrchestratorWithPlanner(llm LLMClient, parser ToolCallParser, sink emit.Sink) (*Orchestrator, string) {
-	registry := NewToolRegistry()
-	_ = registry.Register(PluginCapability{
-		Name:    "gitlab",
-		Actions: []Action{{Name: "analyze_code"}},
-	}, &echoExecutor{})
-	memory := state.NewMemoryStore("")
-	sessions := state.NewSessionStore("")
-	sessions.Create(state.SessionParams{ID: "sess"})
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:       sink,
-		PipelineEnabled: true,
-	})
-	return orch, "sess"
-}
-
-func TestOrchestrator_Planner_EmitsInvokedRequestResponseOnDirectPlan(t *testing.T) {
-	sink := &recordingEventSink{}
-	// Round 1: planner LLM returns "direct" plan.
-	// Round 2: agent loop LLM returns final answer.
-	llm := &fakeLLM{responses: []string{
-		`{"type":"direct"}`,
-		"final answer",
-	}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithPlanner(llm, parser, sink)
-
-	if _, err := orch.Run(context.Background(), sessID, "hello"); err != nil {
-		t.Fatal(err)
-	}
-
-	evs := sink.snapshot()
-	if len(findPayloadsByType(t, evs, events.TypePlannerInvoked)) != 1 {
-		t.Errorf("planner_invoked count != 1")
-	}
-	if len(findPayloadsByType(t, evs, events.TypePlannerRequest)) != 1 {
-		t.Errorf("planner_request count != 1")
-	}
-	if len(findPayloadsByType(t, evs, events.TypePlannerResponse)) != 1 {
-		t.Errorf("planner_response count != 1")
-	}
-	// Direct plan has no steps, no planner_step events.
-	if n := len(findPayloadsByType(t, evs, events.TypePlannerStep)); n != 0 {
-		t.Errorf("planner_step count = %d, want 0 on direct plan", n)
-	}
-
-	// planner_invoked payload: reason set.
-	var inv events.PlannerInvokedPayload
-	_ = json.Unmarshal(findPayloadsByType(t, evs, events.TypePlannerInvoked)[0], &inv)
-	if inv.Reason == "" {
-		t.Errorf("planner_invoked.Reason empty")
-	}
-
-	// planner_response payload: synthetic summary, latency >= 0.
-	var resp events.PlannerResponsePayload
-	_ = json.Unmarshal(findPayloadsByType(t, evs, events.TypePlannerResponse)[0], &resp)
-	if !strings.Contains(resp.RawContentExcerpt, "type=direct") {
-		t.Errorf("planner_response.RawContentExcerpt = %q, want contains type=direct", resp.RawContentExcerpt)
-	}
-	if resp.LatencyMS < 0 {
-		t.Errorf("planner_response.LatencyMS = %d, want >= 0", resp.LatencyMS)
-	}
-}
-
-func TestOrchestrator_Planner_EmitsStepEventsOnPipelinePlan(t *testing.T) {
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{
-		// Pipeline plan with 2 steps. Single-step pipelines are special-cased,
-		// so use 2 to trigger the full pipeline path (and reach the planner
-		// branch we care about — single-step paths return early).
-		`{"type":"pipeline","steps":[
-			{"id":"s1","name":"step one","plugin":"gitlab","action":"analyze_code","args":{},"depends_on":[]},
-			{"id":"s2","name":"step two","plugin":"gitlab","action":"analyze_code","args":{},"depends_on":["s1"]}
-		]}`,
-		// In case pipeline confirmation needs an LLM round.
-		"continue",
-		"final",
-	}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithPlanner(llm, parser, sink)
-
-	// Plan-only path can pause for confirmation. We only need the planner
-	// events; tolerate any final state.
-	_, _ = orch.Run(context.Background(), sessID, "do two things")
-
-	steps := findPayloadsByType(t, sink.snapshot(), events.TypePlannerStep)
-	if len(steps) != 2 {
-		t.Fatalf("planner_step count = %d, want 2", len(steps))
-	}
-	for i, raw := range steps {
-		var p events.PlannerStepPayload
-		_ = json.Unmarshal(raw, &p)
-		if p.StepIndex != i {
-			t.Errorf("step[%d].StepIndex = %d, want %d", i, p.StepIndex, i)
-		}
-		if p.StepKind != "tool" {
-			t.Errorf("step[%d].StepKind = %q, want tool", i, p.StepKind)
-		}
-		if p.Note != "gitlab__analyze_code" {
-			t.Errorf("step[%d].Note = %q, want gitlab__analyze_code", i, p.Note)
-		}
-	}
-}
-
-func TestOrchestrator_Planner_EmitsResponseOnPlannerError(t *testing.T) {
-	// Planner LLM returns unparseable content; parsePlanResponse falls back
-	// to {Type: "direct"} but returns no error. To trigger an actual error
-	// we'd need the LLM Complete itself to fail — use an LLM that errors on
-	// the first call. The agent loop then runs against a fresh LLM call.
-	sink := &recordingEventSink{}
-	llm := &erroringPlannerLLM{plannerErr: errPlannerCallFailed}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithPlanner(llm, parser, sink)
-
-	_, _ = orch.Run(context.Background(), sessID, "hi")
-
-	evs := sink.snapshot()
-	// planner_invoked + planner_request + planner_response all fire even on error.
-	if len(findPayloadsByType(t, evs, events.TypePlannerInvoked)) != 1 {
-		t.Errorf("planner_invoked count != 1 on error path")
-	}
-	if len(findPayloadsByType(t, evs, events.TypePlannerResponse)) != 1 {
-		t.Errorf("planner_response count != 1 on error path")
-	}
-	var resp events.PlannerResponsePayload
-	_ = json.Unmarshal(findPayloadsByType(t, evs, events.TypePlannerResponse)[0], &resp)
-	if !strings.Contains(resp.RawContentExcerpt, "planner error:") {
-		t.Errorf("planner_response.RawContentExcerpt = %q, want contains 'planner error:'", resp.RawContentExcerpt)
-	}
-}
-
-var errPlannerCallFailed = errors.New("simulated planner LLM failure")
-
-// erroringPlannerLLM returns plannerErr on the first Complete (the planner's
-// own LLM call) and "fallback ok" on subsequent ones so the orchestrator's
-// agent loop can still terminate.
-type erroringPlannerLLM struct {
-	plannerErr error
-	calls      int
-}
-
-func (l *erroringPlannerLLM) Complete(_ context.Context, _ *provider.CompletionRequest) (*provider.CompletionResponse, error) {
-	l.calls++
-	if l.calls == 1 {
-		return nil, l.plannerErr
-	}
-	return &provider.CompletionResponse{Content: "fallback ok"}, nil
-}
-
-func TestOrchestrator_Planner_NoEventsWhenPlannerDisabled(t *testing.T) {
-	// PipelineEnabled defaults to false → planner is nil → no events.
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{"plain answer"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
-	if _, err := orch.Run(context.Background(), sessID, "hi"); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range sink.snapshot() {
-		switch e.EventType {
-		case events.TypePlannerInvoked, events.TypePlannerRequest,
-			events.TypePlannerResponse, events.TypePlannerStep:
-			t.Errorf("planner event %q fired with no planner configured", e.EventType)
-		}
-	}
 }
 
 // -----------------------------------------------------------------------------
@@ -1746,41 +1570,6 @@ func TestOrchestrator_Retry_EmitsOnEmptyResponse(t *testing.T) {
 	}
 }
 
-func TestOrchestrator_Retry_EmitsOnPlannerExpectedTools(t *testing.T) {
-	sink := &recordingEventSink{}
-	// Three rounds of plain text — the agent loop retries twice (toolRetries
-	// caps at 2) then gives up and finalizes with the third response.
-	llm := &fakeLLM{responses: []string{"plain 1", "plain 2", "plain 3"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
-
-	// Seed expected-tools directly on the ctx so the planner-informed retry
-	// branch fires without needing a planner setup. Use a sentinel step
-	// (no Command) so the retries-exhausted fallback skips server-side
-	// invocation and the loop finalizes with the third response.
-	ctx := withExpectedTools(context.Background(), []*pipeline.Step{{ID: "direct"}})
-
-	if _, err := orch.Run(ctx, sessID, "do it"); err != nil {
-		t.Fatal(err)
-	}
-
-	retries := findRetryPayloads(t, sink.snapshot())
-	if len(retries) != 2 {
-		t.Fatalf("retry count = %d, want 2", len(retries))
-	}
-	for i, got := range retries {
-		if got.Phase != "llm_call" {
-			t.Errorf("retry[%d].Phase = %q, want llm_call", i, got.Phase)
-		}
-		if got.Attempt != i+1 {
-			t.Errorf("retry[%d].Attempt = %d, want %d", i, got.Attempt, i+1)
-		}
-		if got.LastError != "planner expected tool call but LLM returned plain text" {
-			t.Errorf("retry[%d].LastError = %q", i, got.LastError)
-		}
-	}
-}
-
 // -----------------------------------------------------------------------------
 // Confirmation instrumentation tests
 // -----------------------------------------------------------------------------
@@ -1815,60 +1604,6 @@ func findConfirmationRequestedPayloads(t *testing.T, evs []emit.Event) []events.
 		out = append(out, p)
 	}
 	return out
-}
-
-func TestOrchestrator_Confirmation_PipelineApproved_EmitsResolved(t *testing.T) {
-	sink := &recordingEventSink{}
-	// fakeLLM is only reached if the pending-pipeline path falls through to the
-	// agent loop after approval; the empty pipeline executes immediately so
-	// one fallback response is enough to terminate cleanly.
-	llm := &fakeLLM{responses: []string{"done"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
-
-	orch.pendingMu.Lock()
-	orch.pendingPipelines[sessID] = pendingPipeline{plan: pipeline.NewPipeline(nil, pipeline.PipelineConfig{})}
-	orch.pendingMu.Unlock()
-
-	// Approve via the deterministic frontend button signal (metadata["confirmation"]).
-	ctx := actor.WithConfirmationDecision(context.Background(), "approve")
-	if _, err := orch.Run(ctx, sessID, "yes"); err != nil {
-		t.Fatal(err)
-	}
-
-	got := findConfirmationResolvedPayloads(t, sink.snapshot())
-	if len(got) != 1 {
-		t.Fatalf("confirmation_resolved count = %d, want 1", len(got))
-	}
-	if got[0].Choice != "approve" {
-		t.Errorf("Choice = %q, want approve", got[0].Choice)
-	}
-	if got[0].ToolCallID != "" {
-		t.Errorf("ToolCallID = %q, want empty for pipeline confirmation", got[0].ToolCallID)
-	}
-}
-
-func TestOrchestrator_Confirmation_PipelineRejected_EmitsResolved(t *testing.T) {
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{"never reached"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
-
-	orch.pendingMu.Lock()
-	orch.pendingPipelines[sessID] = pendingPipeline{plan: pipeline.NewPipeline(nil, pipeline.PipelineConfig{})}
-	orch.pendingMu.Unlock()
-
-	if _, err := orch.Run(context.Background(), sessID, "no"); err != nil {
-		t.Fatal(err)
-	}
-
-	got := findConfirmationResolvedPayloads(t, sink.snapshot())
-	if len(got) != 1 {
-		t.Fatalf("confirmation_resolved count = %d, want 1", len(got))
-	}
-	if got[0].Choice != "reject" {
-		t.Errorf("Choice = %q, want reject", got[0].Choice)
-	}
 }
 
 func TestOrchestrator_Confirmation_ToolCallApproved_EmitsResolved(t *testing.T) {
@@ -1970,9 +1705,8 @@ func TestOrchestrator_Confirmation_ToolCallRequiresConfirmation_EmitsRequested(t
 	sessions.Create(state.SessionParams{ID: "sess"})
 
 	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:          sink,
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		EventSink:    sink,
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 
 	if _, err := orch.Run(context.Background(), "sess", "analyze it"); err != nil {
@@ -2035,9 +1769,8 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_SkipsPrompt(t *testing.T) {
 	sessions.Create(state.SessionParams{ID: "sess"})
 
 	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:          sink,
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		EventSink:    sink,
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 
 	if _, err := orch.Run(context.Background(), "sess", "list my issues"); err != nil {
@@ -2091,9 +1824,8 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_MatchesPrefixedManifestName(t 
 	sessions.Create(state.SessionParams{ID: "sess"})
 
 	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:          sink,
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		EventSink:    sink,
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 
 	if _, err := orch.Run(context.Background(), "sess", "list my items"); err != nil {
@@ -2142,9 +1874,8 @@ func TestOrchestrator_Confirmation_NonReadOnlyAction_StillPrompts(t *testing.T) 
 	sessions.Create(state.SessionParams{ID: "sess"})
 
 	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:          sink,
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		EventSink:    sink,
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 
 	if _, err := orch.Run(context.Background(), "sess", "create an issue"); err != nil {
@@ -2173,17 +1904,6 @@ func findEventByType(evs []emit.Event, eventType string) *emit.Event {
 		}
 	}
 	return nil
-}
-
-// findEventsByType returns all events of the given type.
-func findEventsByType(evs []emit.Event, eventType string) []emit.Event {
-	var out []emit.Event
-	for i := range evs {
-		if evs[i].EventType == eventType {
-			out = append(out, evs[i])
-		}
-	}
-	return out
 }
 
 func TestParentID_TurnStartParentsUserMessage(t *testing.T) {
@@ -2247,45 +1967,6 @@ func TestParentID_ToolCallResultParentsExtracted(t *testing.T) {
 	}
 }
 
-func TestParentID_PlannerRequestResponseStepParentsInvoked(t *testing.T) {
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{
-		// Round 1: planner returns pipeline plan with 2 steps.
-		`{"type":"pipeline","steps":[
-			{"id":"s1","name":"one","plugin":"gitlab","action":"analyze_code","args":{},"depends_on":[]},
-			{"id":"s2","name":"two","plugin":"gitlab","action":"analyze_code","args":{},"depends_on":["s1"]}
-		]}`,
-		"continue",
-		"final",
-	}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithPlanner(llm, parser, sink)
-	_, _ = orch.Run(context.Background(), sessID, "two-step task")
-	evs := sink.snapshot()
-	invoked := findEventByType(evs, events.TypePlannerInvoked)
-	req := findEventByType(evs, events.TypePlannerRequest)
-	resp := findEventByType(evs, events.TypePlannerResponse)
-	steps := findEventsByType(evs, events.TypePlannerStep)
-	if invoked == nil || req == nil || resp == nil {
-		t.Fatalf("missing planner events: invoked=%v request=%v response=%v",
-			invoked != nil, req != nil, resp != nil)
-	}
-	if invoked.ID == "" {
-		t.Errorf("planner_invoked.ID empty")
-	}
-	if req.ParentID != invoked.ID {
-		t.Errorf("planner_request.ParentID = %q, want %q", req.ParentID, invoked.ID)
-	}
-	if resp.ParentID != invoked.ID {
-		t.Errorf("planner_response.ParentID = %q, want %q", resp.ParentID, invoked.ID)
-	}
-	for i, s := range steps {
-		if s.ParentID != invoked.ID {
-			t.Errorf("planner_step[%d].ParentID = %q, want %q", i, s.ParentID, invoked.ID)
-		}
-	}
-}
-
 func TestParentID_ConfirmationResolvedParentsRequested_ToolCall(t *testing.T) {
 	// Turn 1: native LLM emits a tool call, confirmation plugin says
 	// requires_confirmation → confirmation_requested fires, pending state
@@ -2313,9 +1994,8 @@ func TestParentID_ConfirmationResolvedParentsRequested_ToolCall(t *testing.T) {
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
 	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:          sink,
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		EventSink:    sink,
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 
 	if _, err := orch.Run(context.Background(), "sess", "analyze"); err != nil {
@@ -2336,33 +2016,6 @@ func TestParentID_ConfirmationResolvedParentsRequested_ToolCall(t *testing.T) {
 	}
 	if resolved.ParentID != req.ID {
 		t.Errorf("confirmation_resolved.ParentID = %q, want %q (requested.ID)", resolved.ParentID, req.ID)
-	}
-}
-
-func TestParentID_ConfirmationResolvedParentsRequested_Pipeline(t *testing.T) {
-	// Inject a pending pipeline + the matching confirmation_requested id
-	// directly so we don't have to run a full planner+confirmation turn
-	// first. The under-test linkage is the *resolved* side reading from
-	// the pending plan's stored confID and stamping it as parent.
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{"done"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
-
-	const fakeReqID = "00000000000000000000000000000001"
-	orch.pendingMu.Lock()
-	orch.pendingPipelines[sessID] = pendingPipeline{plan: pipeline.NewPipeline(nil, pipeline.PipelineConfig{}), confID: fakeReqID}
-	orch.pendingMu.Unlock()
-
-	if _, err := orch.Run(context.Background(), sessID, "yes"); err != nil {
-		t.Fatal(err)
-	}
-	resolved := findEventByType(sink.snapshot(), events.TypeConfirmationResolved)
-	if resolved == nil {
-		t.Fatal("confirmation_resolved not emitted")
-	}
-	if resolved.ParentID != fakeReqID {
-		t.Errorf("confirmation_resolved.ParentID = %q, want %q", resolved.ParentID, fakeReqID)
 	}
 }
 
@@ -2434,7 +2087,7 @@ func TestParentID_ToolCallExtractedParentsLLMResponse(t *testing.T) {
 }
 
 func TestParentID_EveryEventHasID(t *testing.T) {
-	// Smoke test: across a representative run with planner + tool calls,
+	// Smoke test: across a representative run with tool calls,
 	// every emitted event has a non-empty ID. Catches future helpers that
 	// might forget to thread the send() return value through.
 	sink := &recordingEventSink{}
@@ -2892,9 +2545,7 @@ func TestToolCatalog_LoadedToolLeavesCatalogAndEntersToolsArray(t *testing.T) {
 // ── three-way confirmation (approve / amend / reject) ───────────────────────
 
 // setupClassifierOrchestrator builds an orchestrator with the free-text
-// confirmation classifier enabled (o.classifier != nil) but the pipeline
-// planner disabled — mirroring prod, where an amend re-plan goes through the
-// agent loop rather than Block B.
+// confirmation classifier enabled.
 func setupClassifierOrchestrator(llm LLMClient, parser ToolCallParser, sink emit.Sink) (*Orchestrator, string) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -2905,10 +2556,8 @@ func setupClassifierOrchestrator(llm LLMClient, parser ToolCallParser, sink emit
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "test-session"})
 	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:                     sink,
-		ConfirmationClassifierEnabled: true,
-		ConfirmationPlugin:            "conf",
-		ConfirmationAction:            "check",
+		EventSink:    sink,
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check", ClassifierEnabled: true},
 	})
 	return orch, "test-session"
 }
@@ -2974,48 +2623,6 @@ func TestOrchestrator_PendingToolCall_Amended(t *testing.T) {
 	}
 }
 
-// A reply to a plan confirmation that is neither yes nor no cancels the plan
-// and is answered as an ordinary message, like a single call's amend: no reply
-// row, no "Pipeline cancelled.", the reply stored once by the normal turn.
-func TestOrchestrator_PendingPipeline_AmendCancelsAndAnswers(t *testing.T) {
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{`{"decision":"amend","reason":"asks to check first"}`, "There is no such category yet."}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupClassifierOrchestrator(llm, parser, sink)
-	orch.pendingMu.Lock()
-	orch.pendingPipelines[sessID] = pendingPipeline{plan: pipeline.NewPipeline(nil, pipeline.PipelineConfig{})}
-	orch.pendingMu.Unlock()
-
-	reply := "check first whether it already exists"
-	result, err := orch.Run(context.Background(), sessID, reply)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Metadata["action"] == "pipeline_cancelled" || result.Response != "There is no such category yet." {
-		t.Errorf("Response = %q, action = %q, want the reply answered", result.Response, result.Metadata["action"])
-	}
-	if orch.pendingPipelines[sessID].plan != nil {
-		t.Error("the plan must be cancelled")
-	}
-	got := findConfirmationResolvedPayloads(t, sink.snapshot())
-	if len(got) != 1 || got[0].Choice != "amend" {
-		t.Fatalf("want one amend resolved, got %+v", got)
-	}
-	sess, _ := orch.sessions.Get(sessID)
-	stored := 0
-	for _, m := range sess.Messages {
-		if m.Role == provider.RoleUser && m.Content == reply {
-			stored++
-			if m.PromptType != "" {
-				t.Errorf("the reply was stored as a confirmation reply: %+v", m)
-			}
-		}
-	}
-	if stored != 1 {
-		t.Errorf("reply stored %d times, want once", stored)
-	}
-}
-
 // On reject, the user gets the fixed notice their client words by its action;
 // the classifier's reason, written for the log, stays in the event and never
 // reaches the user.
@@ -3052,205 +2659,32 @@ func TestOrchestrator_PendingToolCall_RejectedWithReason(t *testing.T) {
 	}
 }
 
-// Defense-in-depth: a single-step privileged write produced by the planner's
-// server-side path must pause for confirmation, not execute — the same gate the
-// agent loop uses. Guards the amend re-plan against a write-without-consent gap.
-func TestSingleStepPipeline_PrivilegedWrite_RequiresConfirmation(t *testing.T) {
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{
-		`{"type":"pipeline","steps":[{"id":"1","name":"Analyze","plugin":"gitlab","action":"analyze_code"}]}`,
-		"Shall I proceed?",
-	}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-
-	registry := NewToolRegistry()
-	_ = registry.Register(PluginCapability{Name: "gitlab", Actions: []Action{{Name: "analyze_code"}}}, &echoExecutor{})
-	_ = registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
-	memory := state.NewMemoryStore("")
-	sessions := state.NewSessionStore("")
-	sessions.Create(state.SessionParams{ID: "sess"})
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:          sink,
-		PipelineEnabled:    true,
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
-	})
-
-	result, err := orch.Run(context.Background(), "sess", "analyze myrepo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := len(findConfirmationRequestedPayloads(t, sink.snapshot())); n != 1 {
-		t.Fatalf("confirmation_requested count = %d, want 1 (single-step write must gate)", n)
-	}
-	if result.Metadata["type"] != "confirmation" {
-		t.Errorf("Metadata type = %q, want confirmation", result.Metadata["type"])
-	}
-	if pc, _, _, _ := loadPendingToolCall(orch.sessions, "sess"); pc == nil {
-		t.Error("expected the single-step write stored as a pending tool call (not executed)")
-	}
-}
-
-// singleStepOrch is an orchestrator with the planner and the confirmation
-// classifier on: gitlab.analyze_code is a write the confirmation plugin asks
-// for, gitlab.list_branches a read, and broken.list a read whose call fails.
-func singleStepOrch(llm LLMClient) (*Orchestrator, *state.SessionStore) {
-	registry := NewToolRegistry()
-	_ = registry.Register(PluginCapability{Name: "gitlab", Actions: []Action{
-		{Name: "analyze_code", Description: "Analyze code"},
-		{Name: "list_branches", Description: "List branches", ReadOnly: true},
-	}}, &echoExecutor{})
-	_ = registry.Register(PluginCapability{Name: "broken", Actions: []Action{{Name: "list", Description: "List", ReadOnly: true}}},
-		&errorExecutor{msg: "backend down"})
-	_ = registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
-	sessions := state.NewSessionStore("")
-	sessions.Create(state.SessionParams{ID: "sess"})
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
-		state.NewMemoryStore(""), sessions, OrchestratorOpts{
-			PipelineEnabled:               true,
-			ConfirmationClassifierEnabled: true,
-			ConfirmationPlugin:            "conf",
-			ConfirmationAction:            "check",
-		})
-	return orch, sessions
-}
-
-func singleStepPlan(plugin, action string) string {
-	return fmt.Sprintf(`{"type":"pipeline","steps":[{"id":"1","name":"Step","plugin":%q,"action":%q}]}`, plugin, action)
-}
-
-func userRowsWith(msgs []provider.Message, content string) []int {
-	var at []int
-	for i, m := range msgs {
-		if m.Role == provider.RoleUser && m.Content == content {
-			at = append(at, i)
-		}
-	}
-	return at
-}
-
-// A turn the planner's single write step ends with a question keeps the user's
-// message in the history, once and right before the question, whether it is a
-// new request or a reply that dropped a pending call or plan: a later turn
-// answers the question with the request in view.
-func TestSingleStepQuestion_KeepsTheTurnsMessage(t *testing.T) {
-	const earlier = "Shall I analyze the code of myrepo?"
-	const msg = "analyze the branch develop instead"
-	const question = "Shall I analyze the branch develop?"
+// The classifier is on only when its flag is set and a confirmation check is
+// configured: without a check there is nothing to classify replies for.
+func TestOrchestrator_ClassifierRequiresTheConfirmationCheck(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		pending    string
-		classifier string
+		name string
+		opts OrchestratorOpts
+		want bool
 	}{
-		{"a new request", "", ""},
-		{"a correction the classifier read", "call", `{"decision":"amend","requests_change":true,"reason":"another branch"}`},
-		{"a reply the classifier could not read", "call", "I'm not sure."},
-		{"a correction to a pending plan", "plan", `{"decision":"amend","reason":"another branch"}`},
+		{"on with plugin and action", OrchestratorOpts{Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check", ClassifierEnabled: true}}, true},
+		{"on without plugin and action", OrchestratorOpts{Confirmation: ConfirmationConfig{ClassifierEnabled: true}}, false},
+		{"off with plugin and action", OrchestratorOpts{Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var steps []stepAnswer
-			if tc.classifier != "" {
-				steps = append(steps, stepAnswer{content: tc.classifier})
-			}
-			steps = append(steps, stepAnswer{content: singleStepPlan("gitlab", "analyze_code")}, stepAnswer{content: question})
-			orch, sessions := singleStepOrch(&stepLLM{steps: steps})
-			switch tc.pending {
-			case "call":
-				_ = sessions.AddMessage("sess", provider.Message{Role: provider.RoleAssistant, Content: earlier})
-				savePendingToolCall(sessions, "sess", &ToolCall{ID: "pending", Plugin: "gitlab", Action: "analyze_code"}, "", earlier, false, nil)
-			case "plan":
-				_ = sessions.AddMessage("sess", provider.Message{Role: provider.RoleAssistant, Content: earlier})
-				orch.pendingMu.Lock()
-				orch.pendingPipelines["sess"] = pendingPipeline{plan: pipeline.NewPipeline(nil, pipeline.PipelineConfig{})}
-				orch.pendingMu.Unlock()
-			}
-
-			result, err := orch.Run(context.Background(), "sess", msg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result.Metadata["type"] != "confirmation" || result.Response != question {
-				t.Fatalf("result = %+v, want the single step's question", result)
-			}
-			sess, _ := sessions.Get("sess")
-			last := len(sess.Messages) - 1
-			if at := userRowsWith(sess.Messages, msg); len(at) != 1 || at[0] != last-1 ||
-				sess.Messages[last].Role != provider.RoleAssistant || sess.Messages[last].Content != question {
-				t.Errorf("stored messages = %+v, want the message once, then the question", sess.Messages)
+			orch := NewWithRules(&fakeLLM{}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+				NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""), tc.opts)
+			if got := orch.confirmation.classifiesReplies(); got != tc.want {
+				t.Errorf("classifiesReplies() = %v, want %v", got, tc.want)
 			}
 		})
-	}
-}
-
-// The single step's other outcomes store the turn's message as before, once:
-// a read that ran seeds the history after it, and a read that failed leaves it
-// to the agent loop.
-func TestSingleStepWithoutQuestion_StoresTheTurnsMessageOnce(t *testing.T) {
-	const msg = "list the branches"
-	for _, tc := range []struct {
-		name           string
-		plugin, action string
-	}{
-		{"a read that ran", "gitlab", "list_branches"},
-		{"a read that failed", "broken", "list"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			orch, sessions := singleStepOrch(&stepLLM{steps: []stepAnswer{
-				{content: singleStepPlan(tc.plugin, tc.action)}, {content: "Here they are."},
-			}})
-
-			result, err := orch.Run(context.Background(), "sess", msg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result.Response != "Here they are." {
-				t.Fatalf("result = %+v, want the model's answer", result)
-			}
-			sess, _ := sessions.Get("sess")
-			if at := userRowsWith(sess.Messages, msg); len(at) != 1 || at[0] != 0 {
-				t.Errorf("stored messages = %+v, want the message once, first", sess.Messages)
-			}
-		})
-	}
-}
-
-// Regression guard: enabling the confirmation classifier must build a SEPARATE
-// classifier handle and must NOT activate the planner (which would switch on the
-// server-side single-step execution path). Also pins the "requires plugin/action"
-// and "flag off → no classifier" conditions.
-func TestOrchestrator_ClassifierIsolatedFromPlanner(t *testing.T) {
-	llm := &fakeLLM{}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	mk := func(opts OrchestratorOpts) *Orchestrator {
-		return NewWithRules(llm, parser, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""), opts)
-	}
-
-	// Enabled + plugin/action set, pipeline OFF → classifier built, planner nil.
-	on := mk(OrchestratorOpts{ConfirmationClassifierEnabled: true, ConfirmationPlugin: "conf", ConfirmationAction: "check"})
-	if on.classifier == nil {
-		t.Error("classifier should be built when enabled with plugin/action set")
-	}
-	if on.planner != nil {
-		t.Error("planner must stay nil — building the classifier must NOT activate the single-step path")
-	}
-
-	// Enabled but no plugin/action → nothing to classify for → no classifier.
-	noPlugin := mk(OrchestratorOpts{ConfirmationClassifierEnabled: true})
-	if noPlugin.classifier != nil {
-		t.Error("classifier must not be built without confirmation plugin/action")
-	}
-
-	// Flag off (default) even with plugin/action set → no classifier.
-	off := mk(OrchestratorOpts{ConfirmationPlugin: "conf", ConfirmationAction: "check"})
-	if off.classifier != nil {
-		t.Error("classifier must stay off when the flag is off")
 	}
 }
 
 // The orchestrator-level self-contradiction guard: a classifier result of
 // decision=approve WITH requests_change=true must be coerced to amend, so the
 // frozen pending args are never executed when the user actually asked for a
-// change. The planner does not coerce — this guard is the only line of defense.
+// change. classifyConfirmation does not coerce — this guard is the only line of defense.
 func TestOrchestrator_PendingToolCall_ApproveWithChange_CoercedToAmend(t *testing.T) {
 	sink := &recordingEventSink{}
 	// Self-contradicting classifier output. responses[1] is the re-plan answer the
@@ -3348,7 +2782,7 @@ func TestOrchestrator_PendingToolCall_ClassifierFailure_AnswersTheReply(t *testi
 				t.Errorf("Response = %q, action = %q, want the main model's answer", result.Response, result.Metadata["action"])
 			}
 			got := findConfirmationResolvedPayloads(t, sink.snapshot())
-			if len(got) != 1 || got[0].Choice != pipeline.DecisionAmend || got[0].ResolvedBy != resolvedByFallback ||
+			if len(got) != 1 || got[0].Choice != decisionAmend || got[0].ResolvedBy != resolvedByFallback ||
 				got[0].ToolCallID != "pending-err" || !strings.Contains(got[0].Reason, tc.wantReason) {
 				t.Errorf("confirmation_resolved = %+v, want one amend by fallback whose reason names %q", got, tc.wantReason)
 			}
@@ -3379,44 +2813,6 @@ func TestOrchestrator_PendingToolCall_ClassifierFailure_AnswersTheReply(t *testi
 			}
 			if stored != 1 || len(result.ToolCalls) != 0 {
 				t.Errorf("reply stored %d times and %d tool calls ran, want once and none", stored, len(result.ToolCalls))
-			}
-		})
-	}
-}
-
-// A plan whose reply the classifier could not read is cancelled and the reply
-// answered, as for an amend.
-func TestOrchestrator_PendingPipeline_ClassifierFailure_AnswersTheReply(t *testing.T) {
-	const reply = "check first whether it already exists"
-	const answer = "There is no such category yet."
-	for _, tc := range classifierFailures {
-		t.Run(tc.name, func(t *testing.T) {
-			sink := &recordingEventSink{}
-			llm := &stepLLM{steps: []stepAnswer{tc.classifier, {content: answer}}}
-			parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-			orch, sessID := setupClassifierOrchestrator(llm, parser, sink)
-			orch.pendingMu.Lock()
-			orch.pendingPipelines[sessID] = pendingPipeline{plan: pipeline.NewPipeline(nil, pipeline.PipelineConfig{})}
-			orch.pendingMu.Unlock()
-
-			result, err := orch.Run(context.Background(), sessID, reply)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			if result.Response != answer {
-				t.Errorf("Response = %q, action = %q, want the main model's answer", result.Response, result.Metadata["action"])
-			}
-			if orch.pendingPipelines[sessID].plan != nil {
-				t.Error("the plan must be cancelled")
-			}
-			got := findConfirmationResolvedPayloads(t, sink.snapshot())
-			if len(got) != 1 || got[0].Choice != pipeline.DecisionAmend || got[0].ResolvedBy != resolvedByFallback ||
-				!strings.Contains(got[0].Reason, tc.wantReason) {
-				t.Errorf("confirmation_resolved = %+v, want one amend by fallback whose reason names %q", got, tc.wantReason)
-			}
-			if len(llm.requests) != 2 || lastUserContentForTest(llm.requests[1]) != reply {
-				t.Errorf("model calls = %d, want the classifier's and one sending the reply to the main model", len(llm.requests))
 			}
 		})
 	}

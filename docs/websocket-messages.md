@@ -60,7 +60,6 @@ A server-side command or action was executed without going through the LLM. The 
 | `profile_assign` | Plugin assigned to group |
 | `profile_revoke` | Plugin revoked from group |
 | `profile_list_group` | Group plugins listed |
-| `pipeline_cancelled` | User rejected a multi-step pipeline |
 
 Frontend: render as a system notification (not a chat bubble). The `action` value is stable and can be used as an i18n key.
 
@@ -68,23 +67,23 @@ Frontend: render as a system notification (not a chat bubble). The `action` valu
 
 ### `confirmation`
 
-The system is asking the user to confirm a multi-step pipeline before execution. The `content` is a human-readable description of the planned steps.
+The system is asking the user to approve a tool call before it runs. The `content` is the question.
 
 ```json
 {
   "type": "confirmation",
-  "prompt_type": "confirmation",
-  "pipeline_id": "abc-123",
+  "prompt_type": "tool_confirmation",
+  "tool_call_id": "call_1",
   "options": "approve,reject"
 }
 ```
 
 | Field | Description |
 |---|---|
-| `pipeline_id` | Unique ID of the pending pipeline |
+| `tool_call_id` | ID of the pending call; the live frame, the history rebuild and a resume carry the same one |
 | `options` | Comma-separated list of valid responses |
 
-Frontend: render as a confirmation dialog with approve/reject buttons. The user's next message determines the pipeline's fate.
+Frontend: render as a confirmation dialog with approve/reject buttons. The user's next message decides the call.
 
 ---
 
@@ -194,8 +193,8 @@ function renderMessage(msg: OutboundMessage) {
 | `type` | `system`, `error`, `confirmation`, `assistant`, `session.compaction` | Always (absent = `assistant`) |
 | `error_code` | See error table above | `type=error` |
 | `action` | See system action table above | `type=system` |
-| `prompt_type` | `confirmation` | `type=confirmation` |
-| `pipeline_id` | UUID string | `type=confirmation` |
+| `prompt_type` | `tool_confirmation` | `type=confirmation` |
+| `tool_call_id` | string | `type=confirmation` |
 | `options` | Comma-separated (e.g., `approve,reject`) | `type=confirmation` |
 | `state` | `started`, `finished`, `failed` | `type=session.compaction` |
 | `expected_ms` | milliseconds | `type=session.compaction`, `state=started`, when known |

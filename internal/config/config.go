@@ -1,12 +1,16 @@
 package config
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -189,18 +193,8 @@ func (e *LuaPluginEntry) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.MappingNode {
 		return fmt.Errorf("lua plugin must be a string (name) or object { name, github?, ref? }")
 	}
-	var raw struct {
-		Name   string `yaml:"name"`
-		GitHub string `yaml:"github"`
-		Ref    string `yaml:"ref"`
-	}
-	if err := n.Decode(&raw); err != nil {
-		return err
-	}
-	e.Name = raw.Name
-	e.GitHub = raw.GitHub
-	e.Ref = raw.Ref
-	return nil
+	type plain LuaPluginEntry
+	return n.Decode((*plain)(e))
 }
 
 // RequestPackagesConfig configures skill-style request packages (no compiled plugin).
@@ -229,18 +223,8 @@ func (s *SkillEntry) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.MappingNode {
 		return fmt.Errorf("skill must be a string (name) or object { name, github?, ref? }")
 	}
-	var raw struct {
-		Name   string `yaml:"name"`
-		GitHub string `yaml:"github"`
-		Ref    string `yaml:"ref"`
-	}
-	if err := n.Decode(&raw); err != nil {
-		return err
-	}
-	s.Name = raw.Name
-	s.GitHub = raw.GitHub
-	s.Ref = raw.Ref
-	return nil
+	type plain SkillEntry
+	return n.Decode((*plain)(s))
 }
 
 // MCPServerConfigInl is the inline config shape for one MCP server.
@@ -385,14 +369,26 @@ type OrchestratorConfig struct {
 	DebounceWindow        string                       `yaml:"debounce_window,omitempty"`         // Go duration (e.g. "800ms"); merges rapid messages into one LLM call; default "0" = disabled
 	CallbackTimeout       string                       `yaml:"callback_timeout,omitempty"`
 	MaxResponseBytes      int                          `yaml:"max_response_bytes,omitempty"`
-	Pipeline              PipelineOrchestratorConfig   `yaml:"pipeline,omitempty"`
 	Knowledge             KnowledgeConfig              `yaml:"knowledge,omitempty"`       // knowledge-augmented RAG configuration
 	Subprocess            SubprocessOrchestratorConfig `yaml:"subprocess,omitempty"`      // subprocess (sub-agent) support
 	Escalation            EscalationOrchestratorConfig `yaml:"escalation,omitempty"`      // background-trigger LLM turn entrypoint (_escalate)
 	Notify                NotifyOrchestratorConfig     `yaml:"notify,omitempty"`          // background-trigger message push entrypoint (_notify)
 	ShowToolCalls         string                       `yaml:"show_tool_calls,omitempty"` // "raw" = debug blocks, "friendly" = short labels, "" = hidden
-	Preparer              PreparerOrchestratorConfig   `yaml:"preparer,omitempty"`        // RFC #249 preparer-phase behaviour (tool error handling)
-	Repair                RepairOrchestratorConfig     `yaml:"repair,omitempty"`          // post-failure tool-call repair phase; default off
+	Confirmation          ConfirmationConfig           `yaml:"confirmation,omitempty"`
+	ToolErrorHandling     ToolErrorHandlingConfig      `yaml:"tool_error_handling,omitempty"`
+	Repair                RepairOrchestratorConfig     `yaml:"repair,omitempty"` // post-failure tool-call repair phase; default off
+}
+
+// ConfirmationConfig configures the confirmation check: before a call that is
+// not read-only runs, the core asks Plugin's Action whether the user must
+// approve it, and asks the user when it says so. Without Plugin and Action
+// nothing is asked. ClassifierEnabled has a typed reply to the question read
+// as approve, amend or reject by an LLM call; without it only the Approve and
+// Reject buttons decide, and a typed reply rejects the call.
+type ConfirmationConfig struct {
+	Plugin            string `yaml:"plugin"`             // e.g. "planner"
+	Action            string `yaml:"action"`             // e.g. "check_confirmation"
+	ClassifierEnabled bool   `yaml:"classifier_enabled"` // default false
 }
 
 // RepairOrchestratorConfig configures the post-failure tool-call repair
@@ -414,12 +410,6 @@ type RepairOrchestratorConfig struct {
 	Timeout     string `yaml:"timeout,omitempty"`      // Go duration for each corrector call; default "10s"
 }
 
-// PreparerOrchestratorConfig groups the RFC #249 preparer-phase
-// behaviour flags.
-type PreparerOrchestratorConfig struct {
-	ToolErrorHandling ToolErrorHandlingConfig `yaml:"tool_error_handling,omitempty"`
-}
-
 // ToolErrorHandlingConfig configures the runaway-tool-failure protection.
 // LoopCapPerTurn bounds how many consecutive identical-tool errors the
 // orchestrator tolerates in a single turn before injecting a nudge message
@@ -427,23 +417,6 @@ type PreparerOrchestratorConfig struct {
 // turns it OFF — no default is substituted.
 type ToolErrorHandlingConfig struct {
 	LoopCapPerTurn int `yaml:"loop_cap_per_turn,omitempty"` // consecutive identical-tool errors per turn before nudge injection; <= 0 disables
-}
-
-// PipelineOrchestratorConfig enables structured multi-step pipeline execution.
-type PipelineOrchestratorConfig struct {
-	Enabled            bool   `yaml:"enabled"`             // default false
-	MaxStepRetries     int    `yaml:"max_step_retries"`    // default 3
-	StepTimeout        string `yaml:"step_timeout"`        // Go duration, default "60s"
-	PlanTimeout        string `yaml:"plan_timeout"`        // Go duration, default "15s"; max time for planner LLM call
-	ConfirmationPlugin string `yaml:"confirmation_plugin"` // plugin name for confirmation strategy (e.g. "planner")
-	ConfirmationAction string `yaml:"confirmation_action"` // action name (e.g. "check_confirmation")
-	// ConfirmationClassifierEnabled turns on the free-text confirmation
-	// classifier (approve/amend/reject of a typed reply to a pending
-	// confirmation). Default false → ship dark; flip in a watched window.
-	// Independent of Enabled: it uses a separate classifier handle and does
-	// NOT activate server-side pipeline execution. Requires
-	// confirmation_plugin/confirmation_action to be set.
-	ConfirmationClassifierEnabled bool `yaml:"confirmation_classifier_enabled"` // default false
 }
 
 // SubprocessOrchestratorConfig enables subprocess (sub-agent) forking from the main agent loop.
@@ -620,6 +593,175 @@ func (p *ProviderConfig) UnmarshalYAML(n *yaml.Node) error {
 		p.currencyLine = v.Line
 	}
 	return nil
+}
+
+func decodeConfig(data []byte, cfg *Config) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var root yaml.Node
+	if err := dec.Decode(&root); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return err
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); err == nil {
+		return fmt.Errorf("line %d: a second YAML document; the configuration is one document", extra.Line)
+	} else if !errors.Is(err, io.EOF) {
+		return err
+	}
+	err := root.Decode(cfg)
+	var typeErr *yaml.TypeError
+	if err != nil && !errors.As(err, &typeErr) {
+		return err
+	}
+	unknown := unknownKeys(&root, reflect.TypeOf(*cfg))
+	if len(unknown) == 0 {
+		return err
+	}
+	if typeErr != nil {
+		unknown = append(unknown, typeErr.Errors...)
+	}
+	return &yaml.TypeError{Errors: unknown}
+}
+
+// yaml.v3's KnownFields does not reach yaml.Node.Decode, which every section
+// that decodes itself calls, so the whole tree is walked instead.
+func unknownKeys(root *yaml.Node, t reflect.Type) []string {
+	w := keyWalk{active: map[walkStep]bool{}}
+	if len(root.Content) == 1 {
+		w.walk(root.Content[0], t)
+	}
+	return w.unknown
+}
+
+type keyWalk struct {
+	unknown []string
+	active  map[walkStep]bool
+}
+
+// A walkStep met again below itself is an anchor that contains itself.
+type walkStep struct {
+	node *yaml.Node
+	typ  reflect.Type
+}
+
+// A StrictBool reads any node as its value and reports a wrong one itself.
+var strictBoolType = reflect.TypeOf(StrictBool{})
+
+func (w *keyWalk) walk(n *yaml.Node, t reflect.Type) {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if n.Kind == yaml.AliasNode && n.Alias != nil {
+		n = n.Alias
+	}
+	step := walkStep{n, t}
+	if t == strictBoolType || w.active[step] {
+		return
+	}
+	w.active[step] = true
+	defer delete(w.active, step)
+	switch {
+	case n.Kind == yaml.SequenceNode && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array):
+		for _, item := range n.Content {
+			w.walk(item, t.Elem())
+		}
+	case n.Kind == yaml.MappingNode && (t.Kind() == reflect.Struct || t.Kind() == reflect.Map) && !hasDuplicateKeys(n):
+		w.mapping(n, t)
+	}
+}
+
+// Unlike yaml.v3, a key a merge brings in is checked also where the mapping
+// sets that key itself, so a misspelt merged key always stops the start.
+func (w *keyWalk) mapping(n *yaml.Node, t reflect.Type) {
+	var fields map[string]reflect.Type
+	if t.Kind() == reflect.Struct {
+		fields = yamlFields(t)
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i], n.Content[i+1]
+		if isMergeKey(k) {
+			w.merge(v, t)
+		} else if name, ok := keyName(k); ok {
+			w.entry(k, v, name, t, fields)
+		}
+	}
+}
+
+func (w *keyWalk) entry(k, v *yaml.Node, name string, t reflect.Type, fields map[string]reflect.Type) {
+	if t.Kind() == reflect.Map {
+		w.walk(v, t.Elem())
+		return
+	}
+	ft, ok := fields[name]
+	if !ok {
+		w.unknown = append(w.unknown, fmt.Sprintf("line %d: field %s not found in type %s", k.Line, name, t))
+		return
+	}
+	w.walk(v, ft)
+}
+
+func (w *keyWalk) merge(merge *yaml.Node, t reflect.Type) {
+	sources := []*yaml.Node{merge}
+	if merge.Kind == yaml.SequenceNode {
+		sources = merge.Content
+	}
+	for _, m := range sources {
+		w.walk(m, t)
+	}
+}
+
+// keyName reads a mapping key as yaml.v3 reads a field name; a null or
+// non-scalar key names nothing.
+func keyName(k *yaml.Node) (string, bool) {
+	var name string
+	if k.ShortTag() == "!!null" || k.Decode(&name) != nil {
+		return "", false
+	}
+	return name, true
+}
+
+func isMergeKey(k *yaml.Node) bool {
+	return k.Kind == yaml.ScalarNode && k.Value == "<<" && (k.Tag == "" || k.Tag == "!" || k.ShortTag() == "!!merge")
+}
+
+// hasDuplicateKeys reports a mapping that yaml.v3 rejects before it reads
+// any of its keys.
+func hasDuplicateKeys(n *yaml.Node) bool {
+	for i := 0; i < len(n.Content); i += 2 {
+		for j := i + 2; j < len(n.Content); j += 2 {
+			if n.Content[i].Kind == n.Content[j].Kind && n.Content[i].Value == n.Content[j].Value {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Key names follow yaml.v3: the tag's name, else the lower-cased field name.
+func yamlFields(t reflect.Type) map[string]reflect.Type {
+	fields := make(map[string]reflect.Type, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		tag := f.Tag.Get("yaml")
+		name, opts, _ := strings.Cut(tag, ",")
+		if name == "-" {
+			continue
+		}
+		if slices.Contains(strings.Split(opts, ","), "inline") && f.Type.Kind() == reflect.Struct {
+			maps.Copy(fields, yamlFields(f.Type))
+			continue
+		}
+		if name == "" {
+			name = strings.ToLower(f.Name)
+		}
+		fields[name] = f.Type
+	}
+	return fields
 }
 
 // mappingValue returns the value of key in the mapping node n, or nil when n
@@ -1143,9 +1285,11 @@ func Load(path string) (*Config, error) {
 	return Parse(data)
 }
 
+// Parse reads a configuration strictly: a key that the configuration types do
+// not declare stops it with an error naming the key and its line.
 func Parse(data []byte) (*Config, error) {
 	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	if err := decodeConfig(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parsing config: %w", err)
 	}
 	unresolvedMu.Lock()

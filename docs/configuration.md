@@ -23,6 +23,14 @@ opentalon -config config.yaml
 
 With the console channel enabled, you get an interactive prompt: type a message, press Enter, and the LLM replies. Ctrl+C or Ctrl+D to exit. OpenTalon uses the provider and model from your config (e.g. `routing.primary`). Without the console channel, the process may run other channels only and not show a prompt.
 
+## Unknown keys
+
+The file is read strictly: a key OpenTalon does not know stops the start with
+an error that names the key and its line, such as `line 3: field extra not
+found in type config.Config`. Maps whose keys are names take any key: a
+plugin's or channel's `config`, header maps, and the maps of providers,
+catalog models, deciders, plugins, channels, groups and `prompt_overrides`.
+
 ## Adding Providers
 
 Every provider needs three things:
@@ -242,8 +250,8 @@ How it behaves:
   prompt to the cache again. On a model with [`inline_tools`](#inline-tools)
   a load leaves the tools and the system prompt as they were.
 - Only the chat loop's model calls and a compaction's summary call (see
-  [Long conversations](#long-conversations)) are marked. Session titles, the
-  planner, sub-agents and confirmation messages are sent as before.
+  [Long conversations](#long-conversations)) are marked. Session titles,
+  sub-agents and confirmation messages are sent as before.
 - With `prompt_cache: false`, the default, the system prompt is sent as one
   string, as before.
 - Anthropic caches a prompt only above a minimum length per model. A shorter
@@ -341,8 +349,8 @@ Which requests take this form:
   with `inline_tools` in a model's `features`, get the callable tools in one
   flat `tools` array and the catalog of the tools the session may use but
   has not loaded, without announcements and without the beta value. So does
-  every call outside the chat loop (session titles, the planner,
-  sub-agents, confirmation messages); a compaction's summary call takes the
+  every call outside the chat loop (session titles, sub-agents,
+  confirmation messages); a compaction's summary call takes the
   form of the request it continues.
 - The model that serves a round decides from its own entry. When the default
   chain answers a round for a selected model with the feature (see [When the
@@ -411,7 +419,7 @@ Model fields:
 | `reasoning` | no | Whether the model supports chain-of-thought |
 | `reasoning_effort` | no | Effort the model is asked for: `low`, `medium` or `high`; with `thinking: adaptive` also `xhigh` and `max`. Empty = the provider's default |
 | `thinking` | no | `adaptive` on an `anthropic-messages` provider, for Claude 4.6 and later. See "Adaptive thinking (Anthropic)" |
-| `features` | no | Capabilities of the model: `tools` (native tool calls), `reasoning` (the request asks for reasoning), `retry_tool_calls` (a round answered with text where the planner expected a tool call is retried), `inline_tools` (see [Inline tools](#inline-tools)). Other names, `null` and `[]` turn nothing on |
+| `features` | no | Capabilities of the model: `tools` (native tool calls), `reasoning` (the request asks for reasoning), `inline_tools` (see [Inline tools](#inline-tools)). Other names, `null` and `[]` turn nothing on |
 | `input` | no | Supported input types (`[text]`, `[text, image]`) |
 | `context_window` | no | Max context size in tokens |
 | `max_tokens` | no | Max output tokens |
@@ -525,8 +533,7 @@ provider does not have to be part of `routing`:
 
 - The chat loop follows the profile, for `chat` and `system` runs alike, and
   so do the turn's other calls to the chat models, with the same fallback:
-  the planner and the text of a plan's confirmation, the confirmation
-  question, the confirmation classifier, the repair call, a compaction's
+  the confirmation question, the confirmation classifier, the repair call, a compaction's
   summary, and the session title written after the turn. A turn a used-up budget moved
   to the default chain sends all of them there.
 - A set `repair.model` keeps the repair call on that model. Sub-agents run
@@ -677,8 +684,8 @@ compaction.
   `trigger_tokens` of the model that answered the call, in that model's
   tokens; a call answered by a model without an input budget carries none of
   them.
-- Settings of the removed message-count summariser and message window are
-  ignored: a configuration that still sets them starts. A summary that
+- Settings of the removed message-count summariser and message window stop
+  the start like any other [unknown key](#unknown-keys). A summary that
   summariser stored is no longer read; the messages it kept stay.
 
 ## Orchestrator
@@ -715,6 +722,39 @@ orchestrator:
 - **Failure behavior**: defaults to **fail-closed** (`fail_open: false`) — if the preparer/guard errors or is missing, the request is blocked. Set `fail_open: true` only for non-critical cases where skipping is acceptable.
 
 See the [Hello World plugin](https://github.com/opentalon/hellow-world-plugin) for an example.
+
+### Confirmation
+
+```yaml
+orchestrator:
+  confirmation:
+    plugin: planner
+    action: check_confirmation
+    classifier_enabled: true   # default false
+```
+
+- Before a call that is not read-only runs, the core sends it to `plugin`'s
+  `action` and asks the user for approval when the answer is
+  `requires_confirmation: true`. An error of that action, or an answer it
+  cannot read, counts as `true`. Without `plugin` and `action` no call is
+  asked about.
+- `classifier_enabled` has an LLM call read a typed reply to the question as
+  approve, amend or reject. Without it only the Approve and Reject buttons
+  decide, and a typed reply rejects the call.
+
+### Tool errors
+
+```yaml
+orchestrator:
+  tool_error_handling:
+    loop_cap_per_turn: 2
+```
+
+- The core counts each tool's failures in a row within one turn; a success
+  resets the count, and a call its check refused counts as a failure. Once a
+  tool reaches `loop_cap_per_turn`, the turn's next request carries
+  `[system] Tool <tool> failed <n> times in this turn — consider a different
+  approach.` Unset or 0 sends none.
 
 ### Plugin call limits
 

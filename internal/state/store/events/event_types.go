@@ -3,7 +3,7 @@
 // Every row in the session_events table carries an event_type and a JSON
 // payload. This package declares the canonical list of event_type values
 // (Type* constants) and the Go struct for each payload variant. Producers
-// (orchestrator, planner, tool dispatch, retention worker stub) build a
+// (orchestrator, tool dispatch, retention worker stub) build a
 // struct from here and let the store marshal it; consumers (api-plugin,
 // score worker, Rails UI via the api-plugin) decode the same struct.
 //
@@ -36,12 +36,6 @@ const (
 	TypeLLMResponse = "llm_response"
 	// note_stored: a hidden note stored without a turn; no user_message, turn_start or turn_finished comes with it.
 	TypeNoteStored = "note_stored"
-
-	// Planner / orchestrator internals (debug-view or fold-default in UI).
-	TypePlannerInvoked  = "planner_invoked"
-	TypePlannerRequest  = "planner_request"
-	TypePlannerResponse = "planner_response"
-	TypePlannerStep     = "planner_step"
 
 	// Preparer-phase retrieval + decision events (RFC #249).
 	// Emitted children of user_message: each RAG retrieval becomes one
@@ -99,7 +93,7 @@ const (
 	// turn_finished is the turn's terminal bracket, paired with the
 	// user_message that opened it. The orchestrator emits it via a deferred
 	// call so it fires on EVERY Run return path (normal answer, pending
-	// confirmation, pipeline cancel, error) — see EmitTurnFinished. It is
+	// confirmation, error) — see EmitTurnFinished. It is
 	// the single event a consumer can watch to know "the assistant is done
 	// with this turn" without reconstructing turn boundaries from the
 	// interior event stream.
@@ -121,10 +115,6 @@ var AllEventTypes = []string{
 	TypeLLMRequest,
 	TypeLLMResponse,
 	TypeNoteStored,
-	TypePlannerInvoked,
-	TypePlannerRequest,
-	TypePlannerResponse,
-	TypePlannerStep,
 	TypeKnowledgeRetrieval,
 	TypeGlossaryRetrieval,
 	TypeToolRetrieval,
@@ -483,43 +473,6 @@ const (
 	BlockOther               = "other"
 )
 
-// PlannerInvokedPayload / PlannerRequestPayload / PlannerResponsePayload /
-// PlannerStepPayload — populated by the future planner instrumentation.
-// Structs are reserved here so consumers and the api-plugin can ship a
-// stable shape today.
-type PlannerInvokedPayload struct {
-	Header
-	Reason string `json:"reason,omitempty"`
-}
-
-const PlannerInvokedVersion = 1
-
-type PlannerRequestPayload struct {
-	Header
-	ModelID      string `json:"model_id"`
-	MessageCount int    `json:"message_count"`
-}
-
-const PlannerRequestVersion = 1
-
-type PlannerResponsePayload struct {
-	Header
-	RawContentExcerpt   string `json:"raw_content_excerpt"`
-	RawContentTruncated bool   `json:"raw_content_truncated,omitempty"`
-	LatencyMS           int64  `json:"latency_ms,omitempty"`
-}
-
-const PlannerResponseVersion = 1
-
-type PlannerStepPayload struct {
-	Header
-	StepIndex int    `json:"step_index"`
-	StepKind  string `json:"step_kind"`
-	Note      string `json:"note,omitempty"`
-}
-
-const PlannerStepVersion = 1
-
 // ToolRetrievalPayload — Weaviate-backed tool RAG. Hits include score so
 // regression analysis can spot retrieval quality drift over time.
 type ToolRetrievalPayload struct {
@@ -702,9 +655,8 @@ type CompactionFailedPayload struct {
 const CompactionFailedVersion = 1
 
 // SessionTitleInvokedPayload — sentinel that anchors the parent scope for
-// the inner LLM call's llm_request / llm_response events. Mirrors the
-// planner_invoked role: emitted at the very
-// start of the maybeGenerateTitle goroutine, its event_id is then wrapped
+// the inner LLM call's llm_request / llm_response events. Emitted at the
+// very start of the maybeGenerateTitle goroutine, its event_id is then wrapped
 // onto the goroutine's ctx via emit.WithParent so the provider's auto-
 // emit lands under the title span instead of with parent_id = NULL.
 // MessageCount is the assistant-turn count at trigger time — meaningful

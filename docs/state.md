@@ -10,17 +10,11 @@ When `state.data_dir` is set, conversation and rules persist across restarts usi
 
 Sessions are one per channel/conversation or thread. A conversation that nears a model's input budget is **compacted**: the model writes a summary, stored as one message, and later requests carry it in place of the messages before it, so token usage stays bounded (see [Long conversations](configuration.md#long-conversations)).
 
-Pipeline state is currently in-memory only — persistence is planned for Phase 4.
-
 ```
-User message ──▶ Pre-hooks (Lua / Go / small LLM) ──▶ Planner ──▶ Main LLM ──▶ Post-hooks (Lua / Go) ──▶ Response
-                  │  zero tokens for rules                │            │              │
-                  │  cheap tokens for small LLM           │            │              │  enforce vocabulary
-                  │  full power via gRPC plugins           │            │              │  compliance, transform
-                                                          │            │
-                                                   multi-step?         │
-                                                    ├─ yes ──▶ Pipeline Executor ──▶ Results
-                                                    └─ no  ──▶ Agent Loop ─────────┘
+User message ──▶ Pre-hooks (Lua / Go / small LLM) ──▶ Agent loop (main LLM) ──▶ Post-hooks (Lua / Go) ──▶ Response
+                  │  zero tokens for rules                                         │  enforce vocabulary
+                  │  cheap tokens for small LLM                                    │  compliance, transform
+                  │  full power via gRPC plugins
 ```
 
 See [docs/design/channels.md](design/channels.md) (State and memory) and `config.example.yaml` (`state.session`) for details.

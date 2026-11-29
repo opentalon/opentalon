@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,25 +48,6 @@ func TestLastUserMessage_SkipsHiddenNote(t *testing.T) {
 	}
 	if got := lastUserMessage(msgs); got != "create a ticket for the broken drill" {
 		t.Errorf("lastUserMessage = %q, want the visible user turn (hidden note must be skipped)", got)
-	}
-}
-
-// buildPlannerConversationContext must exclude hidden system-injected notes so
-// the planner never treats a machine note as the user's intent — matching its
-// own contract ("no ... system messages").
-func TestBuildPlannerConversationContext_ExcludesHiddenNote(t *testing.T) {
-	sess := &state.Session{Messages: []provider.Message{
-		{Role: provider.RoleUser, Content: "list all defective devices"},
-		{Role: provider.RoleAssistant, Content: "here they are"},
-		{Role: provider.RoleUser, Visibility: provider.VisibilityHidden,
-			Content: "[system] SECRET job note that must not leak into planner context"},
-	}}
-	got := buildPlannerConversationContext(sess)
-	if strings.Contains(got, "SECRET job note") {
-		t.Errorf("planner context must exclude the hidden system note, got:\n%s", got)
-	}
-	if !strings.Contains(got, "User: list all defective devices") {
-		t.Errorf("planner context should include the visible user turn, got:\n%s", got)
 	}
 }
 
@@ -250,8 +230,8 @@ func TestRun_QueuedTurnPastItsDeadlineStoresNothing(t *testing.T) {
 }
 
 // claimedTurnFixture is a server-opened session s1 whose first-turn claim and
-// chapter-2 reservation were both taken at now, and an orchestrator with the
-// planner on whose model answers responses in order.
+// chapter-2 reservation were both taken at now, and an orchestrator whose
+// model answers responses in order.
 func claimedTurnFixture(t *testing.T, registry *ToolRegistry, opts OrchestratorOpts, responses ...string) (*Orchestrator, *state.SessionStore, time.Time) {
 	t.Helper()
 	sessions := state.NewSessionStore("")
@@ -265,103 +245,21 @@ func claimedTurnFixture(t *testing.T, registry *ToolRegistry, opts OrchestratorO
 	if result, err := sessions.ReserveNote(context.Background(), "s1", "chapter-2", now, time.Minute); err != nil || result != state.ClaimWon {
 		t.Fatalf("ReserveNote = %v, %v", result, err)
 	}
-	opts.PipelineEnabled = true
 	orch := NewWithRules(&fakeLLM{responses: responses}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
 		registry, state.NewMemoryStore(""), sessions, opts)
 	return orch, sessions, now
 }
 
-// A claimed turn stores its input before the planner may run a tool or ask for
-// a confirmation. A single write step that needs the user's approval ends the
-// turn with the confirmation prompt; the input is stored once, before it, and
-// the claim is settled, so a stale re-claim cannot run the turn and ask for the
-// same write again.
-func TestRun_ClaimedTurnStoredBeforeASingleStepConfirmation(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		claim state.TurnClaim
-	}{
-		{"first turn", state.TurnClaim{}},
-		{"keyed note", state.TurnClaim{NoteKey: "chapter-2"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			registry := NewToolRegistry()
-			_ = registry.Register(PluginCapability{Name: "gitlab", Actions: []Action{{Name: "analyze_code"}}}, &echoExecutor{})
-			_ = registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
-			orch, sessions, now := claimedTurnFixture(t, registry,
-				OrchestratorOpts{ConfirmationPlugin: "conf", ConfirmationAction: "check"},
-				`{"type":"pipeline","steps":[{"id":"1","name":"Analyze","plugin":"gitlab","action":"analyze_code"}]}`,
-				"Shall I analyze the repository?")
-			claim := tc.claim
-			claim.At = now
-			const input = "[context] chapter two was caught up"
-
-			result, err := orch.Run(WithTurnClaim(actor.WithVisibility(context.Background(), provider.VisibilityHidden), claim), "s1", input)
-			if err != nil {
-				t.Fatalf("Run: %v", err)
-			}
-			if result.Metadata["type"] != "confirmation" {
-				t.Fatalf("result = %+v, want the single step's confirmation", result)
-			}
-			sess, _ := sessions.Get("s1")
-			if len(sess.Messages) != 2 || sess.Messages[0].Content != input || sess.Messages[1].Role != provider.RoleAssistant {
-				t.Errorf("stored messages = %+v, want the input, then the confirmation prompt", sess.Messages)
-			}
-			later := now.Add(time.Hour)
-			reclaim := func() (state.ClaimResult, error) {
-				return sessions.ClaimOpener(context.Background(), "s1", later, time.Minute)
-			}
-			if claim.NoteKey != "" {
-				reclaim = func() (state.ClaimResult, error) {
-					return sessions.ReserveNote(context.Background(), "s1", claim.NoteKey, later, time.Minute)
-				}
-			}
-			if again, err := reclaim(); err != nil || again != state.ClaimSettled {
-				t.Errorf("stale claim = %v (%v), want settled: the turn ran", again, err)
-			}
-		})
-	}
-}
-
-// A claimed turn whose claim was taken over stops before the planner's single
-// step runs its tool.
-func TestRun_ClaimTakenOverRunsNoPlannedTool(t *testing.T) {
-	exec := &countingExecutor{}
-	registry := NewToolRegistry()
-	_ = registry.Register(PluginCapability{Name: "gitlab", Actions: []Action{{Name: "analyze_code"}}}, exec)
-	orch, sessions, now := claimedTurnFixture(t, registry, OrchestratorOpts{},
-		`{"type":"pipeline","steps":[{"id":"1","name":"Analyze","plugin":"gitlab","action":"analyze_code"}]}`,
-		"Analyzed.")
-	if result, err := sessions.ReserveNote(context.Background(), "s1", "chapter-2", now.Add(2*time.Minute), time.Minute); err != nil || result != state.ClaimWon {
-		t.Fatalf("re-claim = %v, %v", result, err)
-	}
-
-	ctx := WithTurnClaim(actor.WithVisibility(context.Background(), provider.VisibilityHidden), state.TurnClaim{NoteKey: "chapter-2", At: now})
-	_, err := orch.Run(ctx, "s1", "[context] chapter two was caught up")
-
-	if !errors.Is(err, state.ErrClaimLost) {
-		t.Errorf("Run = %v, want state.ErrClaimLost", err)
-	}
-	if exec.count != 0 {
-		t.Errorf("planned tool ran %d times, want 0", exec.count)
-	}
-}
-
 // A claimed turn whose content is empty once prepared (a request holding only a
-// [knowledge_context] block) ends before the planner, whether its claim is
-// still held or was taken over: no planned tool runs and nothing is stored.
+// [knowledge_context] block) ends before the model is asked, whether its claim
+// is still held or was taken over: nothing is stored.
 func TestRun_ClaimedTurnWithEmptyPreparedContentRunsNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		lost bool
 	}{{"claim held", false}, {"claim taken over", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			exec := &countingExecutor{}
-			registry := NewToolRegistry()
-			_ = registry.Register(PluginCapability{Name: "gitlab", Actions: []Action{{Name: "analyze_code"}}}, exec)
-			orch, sessions, now := claimedTurnFixture(t, registry, OrchestratorOpts{},
-				`{"type":"pipeline","steps":[{"id":"1","name":"Analyze","plugin":"gitlab","action":"analyze_code"}]}`,
-				"Analyzed.")
+			orch, sessions, now := claimedTurnFixture(t, NewToolRegistry(), OrchestratorOpts{}, "Analyzed.")
 			if tc.lost {
 				if result, err := sessions.ReserveNote(context.Background(), "s1", "chapter-2", now.Add(2*time.Minute), time.Minute); err != nil || result != state.ClaimWon {
 					t.Fatalf("re-claim = %v, %v", result, err)
@@ -373,9 +271,6 @@ func TestRun_ClaimedTurnWithEmptyPreparedContentRunsNothing(t *testing.T) {
 
 			if err != nil || result.Metadata["error_code"] != "empty_content" {
 				t.Errorf("Run = %+v, %v; want the empty-content answer", result, err)
-			}
-			if exec.count != 0 {
-				t.Errorf("planned tool ran %d times, want 0", exec.count)
 			}
 			if sess, _ := sessions.Get("s1"); len(sess.Messages) != 0 {
 				t.Errorf("stored messages = %+v, want none", sess.Messages)

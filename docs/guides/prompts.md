@@ -1,7 +1,6 @@
 # Guide: system prompts (`internal/prompts/`)
 
-Prompt text drives every model call in the host. Design background:
-[`docs/design/pipeline.md`](../design/pipeline.md), VCR rules:
+Prompt text drives every model call in the host. VCR rules:
 [`docs/vcr-cassettes.md`](../vcr-cassettes.md).
 
 ## Prompts are embedded `.txt` files

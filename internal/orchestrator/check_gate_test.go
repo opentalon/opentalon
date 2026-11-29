@@ -124,7 +124,7 @@ func checkGateOrch(t *testing.T, exec, conf PluginExecutor, always bool, llm LLM
 	sessions.Create(state.SessionParams{ID: "s1"})
 	sink := &recordingEventSink{}
 	opts.EventSink = sink
-	opts.ConfirmationPlugin, opts.ConfirmationAction = "conf", "check"
+	opts.Confirmation.Plugin, opts.Confirmation.Action = "conf", "check"
 	opts.PermissionChecker = stubPermissionChecker{denied: "locked"}
 	orch := NewWithRules(llm, checkGateParser(), registry, state.NewMemoryStore(""), sessions, opts)
 	return orch, sessions, sink
@@ -287,109 +287,34 @@ func TestCheckGate_AgentLoopOutcomes(t *testing.T) {
 	}
 }
 
-// The planner's single step passes the same gate: a passed check and one
-// that cannot be answered ask; a refused check seeds the history with the
-// call and its refusal like a result, and the model answers. The step is not
-// a model's call, so the refusal emits no tool event.
-func TestCheckGate_SingleStepOutcomes(t *testing.T) {
-	plan := `{"type":"pipeline","steps":[{"id":"1","name":"Tag","plugin":"p","action":"tag","args":{"name":"A"}}]}`
-	for _, tc := range []struct {
-		name    string
-		check   func(context.Context, ToolCall) (CheckResult, error)
-		refused bool
-	}{
-		{"passed", verdictOf(CheckResult{Verdict: CheckPassed}, nil), false},
-		{"refused", refuseTaken, true},
-		{"transport error", verdictOf(CheckResult{}, status.Error(codes.Unavailable, "connection refused")), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			exec := &checkingExecutor{check: tc.check}
-			responses := []string{plan, "Shall I tag A?"}
-			if tc.refused {
-				responses = []string{plan, "I cannot tag A: the name is taken."}
-			}
-			orch, sessions, sink := checkGateOrch(t, exec, nil, false, &fakeLLM{responses: responses},
-				OrchestratorOpts{PipelineEnabled: true})
-
-			res, err := orch.Run(context.Background(), "s1", "tag A")
-			if err != nil {
-				t.Fatalf("Run: %v", err)
-			}
-			if checks := exec.checked(); len(checks) != 1 {
-				t.Fatalf("the step must be checked once, got %+v", checks)
-			}
-			if ran := exec.snapshot(); len(ran) != 0 {
-				t.Errorf("the step must not be executed, ran %+v", ran)
-			}
-			pending, _, _, _ := loadPendingToolCall(sessions, "s1")
-			lines, _ := toolEventsOf(t, sink)
-
-			if tc.refused {
-				if res.Metadata["type"] == "confirmation" || res.Response != "I cannot tag A: the name is taken." || pending != nil {
-					t.Errorf("a refused step must be answered by the model without a question, got %+v, pending %+v", res, pending)
-				}
-				want := []string{
-					formatToolCallMessage(ToolCall{Plugin: "p", Action: "tag", Args: map[string]string{"name": "A"}}),
-					orch.guard.WrapContent(ToolResult{Error: takenMessage}),
-				}
-				if rows := exchangeRows(t, sessions); !reflect.DeepEqual(rows, want) {
-					t.Errorf("the refusal must seed the history, got %q, want %q", rows, want)
-				}
-				if len(lines) != 0 {
-					t.Errorf("a refused step emits no tool event, got %q", lines)
-				}
-				return
-			}
-			if res.Metadata["type"] != "confirmation" || pending == nil || pending.ID != "planner-p-tag" {
-				t.Errorf("the user must be asked for the step, got %+v, pending %+v", res, pending)
-			}
-			if !reflect.DeepEqual(lines, []string{"confirmation_requested planner-p-tag"}) {
-				t.Errorf("a step waiting for approval has only its question, got %q", lines)
-			}
-		})
-	}
-}
-
-// A turn that ends while its call is checked ends there, at both sites: no
-// question, no pending call, no history row and no event for the call.
+// A turn that ends while its call is checked ends there: no question, no
+// pending call, no history row and no event for the call.
 func TestCheckGate_TurnCancelledDuringCheck(t *testing.T) {
-	plan := `{"type":"pipeline","steps":[{"id":"1","name":"Tag","plugin":"p","action":"tag","args":{"name":"A"}}]}`
-	for _, tc := range []struct {
-		name     string
-		pipeline bool
-		response string
-	}{
-		{"agent loop", false, "CALL p tag A"},
-		{"single step", true, plan},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			exec := &checkingExecutor{check: func(ctx context.Context, _ ToolCall) (CheckResult, error) {
-				cancel()
-				<-ctx.Done()
-				return CheckResult{}, ctx.Err()
-			}}
-			orch, sessions, sink := checkGateOrch(t, exec, nil, false,
-				&fakeLLM{responses: []string{tc.response, "Shall I tag A?"}}, OrchestratorOpts{PipelineEnabled: tc.pipeline})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	exec := &checkingExecutor{check: func(ctx context.Context, _ ToolCall) (CheckResult, error) {
+		cancel()
+		<-ctx.Done()
+		return CheckResult{}, ctx.Err()
+	}}
+	orch, sessions, sink := checkGateOrch(t, exec, nil, false,
+		&fakeLLM{responses: []string{"CALL p tag A", "Shall I tag A?"}}, OrchestratorOpts{})
 
-			res, err := orch.Run(ctx, "s1", "tag A")
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("the turn must end as cancelled, got %+v, %v", res, err)
-			}
-			if pending, _, _, _ := loadPendingToolCall(sessions, "s1"); pending != nil {
-				t.Errorf("no call may be pending, got %+v", pending)
-			}
-			if rows := exchangeRows(t, sessions); len(rows) != 0 {
-				t.Errorf("no call may be recorded, got %q", rows)
-			}
-			if lines, _ := toolEventsOf(t, sink); len(lines) != 0 {
-				t.Errorf("no event may be emitted for the call, got %q", lines)
-			}
-			if ran := exec.snapshot(); len(ran) != 0 {
-				t.Errorf("the call must not be executed, ran %+v", ran)
-			}
-		})
+	res, err := orch.Run(ctx, "s1", "tag A")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("the turn must end as cancelled, got %+v, %v", res, err)
+	}
+	if pending, _, _, _ := loadPendingToolCall(sessions, "s1"); pending != nil {
+		t.Errorf("no call may be pending, got %+v", pending)
+	}
+	if rows := exchangeRows(t, sessions); len(rows) != 0 {
+		t.Errorf("no call may be recorded, got %q", rows)
+	}
+	if lines, _ := toolEventsOf(t, sink); len(lines) != 0 {
+		t.Errorf("no event may be emitted for the call, got %q", lines)
+	}
+	if ran := exec.snapshot(); len(ran) != 0 {
+		t.Errorf("the call must not be executed, ran %+v", ran)
 	}
 }
 
@@ -512,7 +437,7 @@ func TestCheckGate_AmendedCallRefusedByItsCheck(t *testing.T) {
 		"CALL p tag A", "Shall I tag A?",
 		`{"decision":"amend","requests_change":true,"reason":"use B"}`, "CALL p tag B", "B is taken too. Which name should I use?",
 	}}
-	orch, sessions, sink := checkGateOrch(t, exec, nil, false, llm, OrchestratorOpts{ConfirmationClassifierEnabled: true})
+	orch, sessions, sink := checkGateOrch(t, exec, nil, false, llm, OrchestratorOpts{Confirmation: ConfirmationConfig{ClassifierEnabled: true}})
 
 	if first, err := orch.Run(context.Background(), "s1", "tag A"); err != nil || first.Metadata["type"] != "confirmation" {
 		t.Fatalf("the first call must be confirmed, got %+v, %v", first, err)

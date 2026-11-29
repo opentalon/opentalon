@@ -995,70 +995,308 @@ health:
 	}
 }
 
-func TestParsePreparerToolErrorHandling(t *testing.T) {
-	// Round-trips the Phase-4 tool-error YAML block — guards the
-	// YAML→struct mapping; orchestrator-side default-normalization is
-	// covered in the orchestrator package.
-	yaml := `
+func TestParseToolErrorHandling(t *testing.T) {
+	cfg, err := Parse([]byte(`
 orchestrator:
-  preparer:
-    tool_error_handling:
-      loop_cap_per_turn: 4
-`
-	cfg, err := Parse([]byte(yaml))
+  tool_error_handling:
+    loop_cap_per_turn: 4
+`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := cfg.Orchestrator.Preparer.ToolErrorHandling
-	if got.LoopCapPerTurn != 4 {
-		t.Errorf("LoopCapPerTurn = %d, want 4", got.LoopCapPerTurn)
+	if got := cfg.Orchestrator.ToolErrorHandling.LoopCapPerTurn; got != 4 {
+		t.Errorf("LoopCapPerTurn = %d, want 4", got)
 	}
 }
 
-func TestParseIgnoresSettingsCompactionReplaced(t *testing.T) {
-	yaml := `
+func TestParseConfirmation(t *testing.T) {
+	cfg, err := Parse([]byte(`
 orchestrator:
+  confirmation:
+    plugin: planner
+    action: check_confirmation
+    classifier_enabled: true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ConfirmationConfig{Plugin: "planner", Action: "check_confirmation", ClassifierEnabled: true}
+	if got := cfg.Orchestrator.Confirmation; got != want {
+		t.Errorf("Confirmation = %+v, want %+v", got, want)
+	}
+}
+
+func TestParseRejectsUnknownKeys(t *testing.T) {
+	cases := []struct {
+		name, yaml, key string
+		line            int
+	}{
+		{"top level", `routing:
+  primary: a/b
+extra: 1
+`, "extra", 3},
+		{"nested block", `orchestrator:
+  subprocess:
+    enabled: true
+    max_dept: 2
+`, "max_dept", 4},
+		{"list entry", `orchestrator:
+  content_preparers:
+    - plugin: p
+      action: prepare
+      argkey: text
+`, "argkey", 5},
+		{"catalog entry", `models:
+  catalog:
+    a/b:
+      weight: 2
+`, "weight", 4},
+		{"provider entry", `models:
+  providers:
+    p:
+      api: openai-completions
+      base: http://localhost
+`, "base", 5},
+		{"provider model", `models:
+  providers:
+    p:
+      models:
+        - id: m
+          alias: fast
+`, "alias", 6},
+		{"provider retry", `models:
+  providers:
+    p:
+      retry:
+        attempts: 2
+`, "attempts", 5},
+		{"cost settings", `models:
+  providers:
+    p:
+      models:
+        - id: m
+          cost:
+            input: 1
+            outptu: 2
+`, "outptu", 8},
+		{"decider cost settings", `models:
+  deciders:
+    d:
+      backend: jev
+      cost:
+        cache: 1
+`, "cache", 6},
+		{"lua plugin entry", `lua:
+  plugins:
+    - name: a
+      branch: main
+`, "branch", 4},
+		{"skill entry", `request_packages:
+  skills:
+    - name: a
+      tag: v1
+`, "tag", 4},
+		{"confirmation under the pipeline block", `orchestrator:
+  pipeline:
+    confirmation_plugin: planner
+`, "pipeline", 2},
+		{"tool error handling under the preparer block", `orchestrator:
   preparer:
     tool_error_handling:
-      loop_cap_per_turn: 2
-      sticky_demotion_threshold: 2
-state:
-  session:
-    max_messages: 40
-    context_messages: 10
-    summarize_after_messages: 10
-    max_messages_after_summary: 6
-    summarize_prompt: "Summarize."
-    summarize_update_prompt: "Update the summary."
-    max_idle_days: 7
-`
-	cfg, err := Parse([]byte(yaml))
+      loop_cap_per_turn: 1
+`, "preparer", 2},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(c.yaml))
+			if err == nil {
+				t.Fatal("Parse accepted an unknown key")
+			}
+			if want := fmt.Sprintf("line %d: field %s not found", c.line, c.key); !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %q, want it to contain %q", err, want)
+			}
+		})
+	}
+}
+
+func TestParseRejectsASecondDocument(t *testing.T) {
+	for name, input := range map[string]string{
+		"unknown key": "orchestrator: {}\n---\nextra: true\n",
+		"retired key": "orchestrator: {}\n---\norchestrator:\n  confirmation_classifier_enabled: true\n",
+		"known key":   "orchestrator: {}\n---\norchestrator: {}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse([]byte(input))
+			if err == nil || !strings.Contains(err.Error(), "line 2: a second YAML document") {
+				t.Errorf("err = %v, want the second document named at line 2", err)
+			}
+		})
+	}
+}
+
+func TestParseAcceptsADocumentStartMarker(t *testing.T) {
+	cfg, err := Parse([]byte("---\norchestrator:\n  confirmation:\n    plugin: p\n"))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if got := cfg.Orchestrator.Preparer.ToolErrorHandling; got != (ToolErrorHandlingConfig{LoopCapPerTurn: 2}) {
-		t.Errorf("ToolErrorHandling = %+v, want only loop_cap_per_turn", got)
-	}
-	if got := cfg.State.Session; got != (SessionConfig{MaxMessages: 40, MaxIdleDays: 7}) {
-		t.Errorf("Session = %+v, want only max_messages and max_idle_days", got)
+	if cfg.Orchestrator.Confirmation.Plugin != "p" {
+		t.Errorf("confirmation plugin = %q, want p", cfg.Orchestrator.Confirmation.Plugin)
 	}
 }
 
-func TestParsePreparerToolErrorHandlingAbsentLeavesZeroValues(t *testing.T) {
-	// Regression guard: an absent preparer.tool_error_handling block must
-	// parse to zero values so the orchestrator's normalization step owns
-	// the RFC defaults uniformly across YAML-driven and test-authored opts.
-	yaml := `
+func TestParseRejectsAnAnchorThatMergesItself(t *testing.T) {
+	_, err := Parse([]byte(`models:
+  providers:
+    p: &p
+      unexpected: true
+      <<: *p
+`))
+	if err == nil || !strings.Contains(err.Error(), "anchor 'p' value contains itself") {
+		t.Errorf("err = %v, want the anchor named as containing itself", err)
+	}
+}
+
+// A duplicate key stops yaml.v3 before it reaches the alias, so the key check
+// meets the anchor that merges itself on its own.
+func TestParseRejectsADuplicateKeyBesideAnAnchorThatMergesItself(t *testing.T) {
+	_, err := Parse([]byte(`models:
+  providers:
+    p: &p
+      unexpected: true
+      <<: *p
+      unexpected: false
+`))
+	if err == nil || !strings.Contains(err.Error(), `line 6: mapping key "unexpected" already defined at line 4`) {
+		t.Errorf("err = %v, want the duplicate key named", err)
+	}
+}
+
+func TestParseChecksTheKeysAMergeBringsIn(t *testing.T) {
+	for _, c := range []struct{ name, yaml, want string }{
+		{"merge into a map", `plugins:
+  <<: {p: {enabled: true}}
+  q: {}
+`, ""},
+		{"setting merged into a map entry", `plugins:
+  <<: {p: {enabld: true}}
+`, "line 2: field enabld not found in type config.PluginConfig"},
+		{"merge sequence", `orchestrator:
+  <<: [{max_concurrent_sessions: 2}, {max_sessions: 3}]
+`, "line 2: field max_sessions not found in type config.OrchestratorConfig"},
+		{"merged map entry under a numeric name the map also sets", `plugins:
+  1: {}
+  <<: {1: {enabld: true}}
+`, "line 3: field enabld not found in type config.PluginConfig"},
+		{"merged provider setting the provider also sets", `models:
+  providers:
+    p:
+      retry: {max_attempts: 3}
+      <<: {retry: {max_attempt: 2}}
+`, "line 5: field max_attempt not found in type config.RetryConfig"},
+		{"merged setting the block also sets", `orchestrator:
+  repair: {enabled: true}
+  <<: {repair: {enabeld: true}}
+`, "line 3: field enabeld not found in type config.RepairOrchestratorConfig"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(c.yaml))
+			if c.want == "" && err != nil {
+				t.Fatalf("Parse rejected the merge: %v", err)
+			}
+			if c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Errorf("err = %v, want it to contain %q", err, c.want)
+			}
+		})
+	}
+}
+
+// TestParseTakesAnyKeyInDataMaps: the keys of these maps are names, not
+// settings.
+func TestParseTakesAnyKeyInDataMaps(t *testing.T) {
+	_, err := Parse([]byte(`
+models:
+  providers:
+    any-provider:
+      api: openai-completions
+      headers:
+        X-Any: v
+  catalog:
+    any-provider/any-model: {}
+  deciders:
+    any-decider:
+      backend: jev
+plugins:
+  any-plugin:
+    config:
+      any_setting: v
+      nested:
+        any_key: v
+channels:
+  any-channel:
+    config:
+      any_setting: v
+scheduler:
+  jobs:
+    - name: j
+      action: a.b
+      args:
+        any_arg: v
+request_packages:
+  inline:
+    - plugin: p
+      mcp:
+        server: s
+        headers:
+          X-Any: v
+        context_headers:
+          any_arg: X-Any
+      packages:
+        - action: a
+          headers:
+            X-Any: v
+profiles:
+  who_am_i:
+    extra_headers:
+      X-Any: v
+    metadata_headers:
+      any_key: X-Any
+  groups:
+    any-group:
+      plugins: [p]
 orchestrator:
-  rules: []
-`
-	cfg, err := Parse([]byte(yaml))
+  prompt_overrides:
+    any_prompt: text
+event_webhook:
+  url: http://localhost
+  headers:
+    X-Any: v
+`))
+	if err != nil {
+		t.Fatalf("Parse rejected a data key: %v", err)
+	}
+}
+
+// TestParseTakesAMergeKeyInASectionThatDecodesItself: "<<" is YAML's merge
+// key, not a setting.
+func TestParseTakesAMergeKeyInASectionThatDecodesItself(t *testing.T) {
+	cfg, err := Parse([]byte(`
+models:
+  providers:
+    p:
+      models:
+        - id: a
+          cost: &cost
+            input: 1
+        - id: b
+          cost:
+            <<: *cost
+            output: 2
+`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	eh := cfg.Orchestrator.Preparer.ToolErrorHandling
-	if eh.LoopCapPerTurn != 0 {
-		t.Errorf("absent tool_error_handling block must parse to zero ToolErrorHandlingConfig, got %+v", eh)
+	if got := cfg.Models.Providers["p"].Models[1].Cost; got.Input != 1 || got.Output != 2 {
+		t.Errorf("merged cost = %+v, want input 1 and output 2", got)
 	}
 }
 

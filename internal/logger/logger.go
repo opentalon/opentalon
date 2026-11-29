@@ -57,8 +57,8 @@ func (l *Logger) Error(msg string, args ...any) {
 // JSON instead of Text: earlier versions used TextHandler, which collapsed
 // multi-field events onto a single line of `key=value` pairs and quote-
 // escaped any string value containing whitespace or punctuation — fine for
-// short attrs but unreadable for the bigger payloads we log (planner
-// system prompts, MCP tool descriptions, raw OpenAI HTTP bodies). JSON
+// short attrs but unreadable for the bigger payloads we log (system
+// prompts, MCP tool descriptions, raw OpenAI HTTP bodies). JSON
 // keeps every attr a real value (nested objects, numbers, arrays stay
 // typed), and `kubectl logs -f opentalon-0 | jq` becomes a usable live
 // tail. The cost is one extra layer for human grep'ing — solved by piping

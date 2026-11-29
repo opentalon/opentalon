@@ -18,7 +18,6 @@ import (
 
 const (
 	callChat     = "chat"
-	callPlanner  = "planner"
 	callQuestion = "confirmation question"
 	callClassify = "classifier"
 	callTitle    = "title"
@@ -32,8 +31,6 @@ func callKind(req *provider.CompletionRequest) string {
 	switch {
 	case len(req.Messages) == 1 && first.Role == provider.RoleUser:
 		return callClassify
-	case strings.HasPrefix(first.Content, prompts.PlannerPreamble):
-		return callPlanner
 	case strings.HasPrefix(first.Content, confirmationNarratePrompt):
 		return callQuestion
 	case first.Content == prompts.SessionTitle:
@@ -64,7 +61,6 @@ func (s *helperScript) Complete(_ context.Context, req *provider.CompletionReque
 	}
 	s.asked[kind] = append(s.asked[kind], modelAsked{req.ModelRef, req.Model})
 	answer := map[string]string{
-		callPlanner:  `{"type":"direct"}`,
 		callQuestion: "Shall I analyze myrepo?",
 		callClassify: `{"decision":"amend","requests_change":false,"reason":"asks which branch"}`,
 		callTitle:    "Code analysis",
@@ -91,9 +87,8 @@ func confirmationTurnsOrch(llm LLMClient, opts OrchestratorOpts) *Orchestrator {
 	_ = registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	opts.PipelineEnabled = true
-	opts.ConfirmationClassifierEnabled = true
-	opts.ConfirmationPlugin, opts.ConfirmationAction = "conf", "check"
+	opts.Confirmation.ClassifierEnabled = true
+	opts.Confirmation.Plugin, opts.Confirmation.Action = "conf", "check"
 	parser := &fakeParser{parseFn: func(s string) []ToolCall {
 		if s == "CALL" {
 			return []ToolCall{{ID: "c1", Plugin: "gitlab", Action: "analyze_code"}}
@@ -150,7 +145,7 @@ func TestATurnsHelperCallsAskForTheChatLoopsModel(t *testing.T) {
 			runConfirmationTurns(t, orch, ctx)
 
 			want := modelAsked{tc.want, tc.want.Model()}
-			for _, kind := range []string{callChat, callPlanner, callQuestion, callClassify} {
+			for _, kind := range []string{callChat, callQuestion, callClassify} {
 				got := script.seen(kind)
 				if len(got) == 0 {
 					t.Errorf("no %s call", kind)

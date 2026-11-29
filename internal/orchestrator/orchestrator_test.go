@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/opentalon/opentalon/internal/actor"
-	"github.com/opentalon/opentalon/internal/pipeline"
 	"github.com/opentalon/opentalon/internal/profile"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
@@ -912,148 +911,22 @@ func TestInvokeStepsUnmarshalSingleAndArray(t *testing.T) {
 	}
 }
 
-// --- Pipeline integration tests ---
-
-func setupPipelineOrchestrator(plannerLLM *fakeLLM, agentLLM *fakeLLM) (*Orchestrator, string) {
-	registry := NewToolRegistry()
-	_ = registry.Register(PluginCapability{
-		Name:        "appsignal",
-		Description: "AppSignal integration",
-		Actions:     []Action{{Name: "get_error", Description: "Get error details"}},
-	}, &echoExecutor{})
-	_ = registry.Register(PluginCapability{
-		Name:        "jira",
-		Description: "Jira integration",
-		Actions:     []Action{{Name: "create_issue", Description: "Create issue"}},
-	}, &echoExecutor{})
-
-	memory := state.NewMemoryStore("")
-	sessions := state.NewSessionStore("")
-	sessions.Create(state.SessionParams{ID: "test-session"})
-
-	// The planner LLM is used for planning; the agent LLM is used for the normal agent loop.
-	// We use the planner LLM since it's the same LLM interface for both.
-	orch := NewWithRules(plannerLLM, &fakeParser{parseFn: func(response string) []ToolCall { return nil }}, registry, memory, sessions, OrchestratorOpts{
-		PipelineEnabled: true,
-	})
-
-	return orch, "test-session"
-}
-
-func TestPipelineDisabledNormalFlow(t *testing.T) {
-	// Pipeline disabled → normal agent loop, no planner call
-	llm := &fakeLLM{responses: []string{"Hello!"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-
-	registry := NewToolRegistry()
-	memory := state.NewMemoryStore("")
-	sessions := state.NewSessionStore("")
-	sessions.Create(state.SessionParams{ID: "s1"})
-
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		PipelineEnabled: false,
-	})
-
-	result, err := orch.Run(context.Background(), "s1", "Hi")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Response != "Hello!" {
-		t.Errorf("Response = %q, want Hello!", result.Response)
-	}
-}
-
-func TestPlannerReturnsDirect_FallsThrough(t *testing.T) {
-	// Planner returns "direct" → falls through to normal agent loop.
-	// retry_tool_calls feature is off by default, so no retries.
-	llm := &fakeLLM{responses: []string{
-		`{"type": "direct"}`,       // planner response
-		"I'll help you with that!", // agent response
-	}}
-
-	orch, sessID := setupPipelineOrchestrator(llm, llm)
-	result, err := orch.Run(context.Background(), sessID, "simple question")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Response != "I'll help you with that!" {
-		t.Errorf("Response = %q", result.Response)
-	}
-}
-
-func TestPlannerReturnsPipeline_StoresPending(t *testing.T) {
-	planJSON := `{"type": "pipeline", "steps": [
-		{"id": "1", "name": "Get error", "plugin": "appsignal", "action": "get_error", "args": {"error_id": "123"}},
-		{"id": "2", "name": "Create issue", "plugin": "jira", "action": "create_issue", "args": {"title": "Fix it"}, "depends_on": ["1"]}
-	]}`
-	llm := &fakeLLM{responses: []string{planJSON}}
-
-	orch, sessID := setupPipelineOrchestrator(llm, llm)
-	result, err := orch.Run(context.Background(), sessID, "investigate error 123 and create a ticket")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Should return confirmation text
-	if !strings.Contains(result.Response, "Get error") {
-		t.Errorf("Response should contain step names: %q", result.Response)
-	}
-	if !strings.Contains(result.Response, "(y)es") {
-		t.Errorf("Response should ask for confirmation: %q", result.Response)
-	}
-	// Should have pending pipeline
-	if orch.pendingPipelines[sessID].plan == nil {
-		t.Error("expected pending pipeline to be stored")
-	}
-}
-
-func TestPipelineConfirmation_Yes(t *testing.T) {
-	planJSON := `{"type": "pipeline", "steps": [
-		{"id": "1", "name": "Get error", "plugin": "appsignal", "action": "get_error"},
-		{"id": "2", "name": "Create issue", "plugin": "jira", "action": "create_issue", "depends_on": ["1"]}
-	]}`
-	llm := &fakeLLM{responses: []string{planJSON}}
-
-	orch, sessID := setupPipelineOrchestrator(llm, llm)
-	// First call: planner returns pipeline, stores pending
-	_, err := orch.Run(context.Background(), sessID, "do stuff")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Second call: user confirms via the deterministic frontend button signal.
-	ctx := actor.WithConfirmationDecision(context.Background(), "approve")
-	result, err := orch.Run(ctx, sessID, "yes")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(result.Response, "successfully") {
-		t.Errorf("expected success summary, got: %q", result.Response)
-	}
-	if len(result.ToolCalls) != 2 {
-		t.Errorf("expected 2 tool calls, got %d", len(result.ToolCalls))
-	}
-	// Pending pipeline should be cleared
-	if orch.pendingPipelines[sessID].plan != nil {
-		t.Error("expected pending pipeline to be cleared after execution")
-	}
-}
-
 // TestClassifyConfirmationReply_ButtonDecisionNormalizesCase pins the deterministic
 // button bypass to be insensitive to case and surrounding whitespace, mirroring the
-// classifier-side normalization. With the classifier nil, a case-sensitive switch
+// classifier-side normalization. With the classifier off, a case-sensitive switch
 // would let a mixed-case button approve fall through to the reject fallback — a
 // legitimate approval silently stops working. This guards against that regression.
 func TestClassifyConfirmationReply_ButtonDecisionNormalizesCase(t *testing.T) {
-	o := &Orchestrator{} // classifier nil: the button bypass must resolve before the nil-guard
+	o := &Orchestrator{} // classifier off: the button bypass must resolve before the classifier check
 	cases := []struct {
 		in   string
 		want string
 	}{
-		{"approve", pipeline.DecisionApprove},
-		{" Approve ", pipeline.DecisionApprove},
-		{"APPROVE", pipeline.DecisionApprove},
-		{"reject", pipeline.DecisionReject},
-		{"\tReject\n", pipeline.DecisionReject},
+		{"approve", decisionApprove},
+		{" Approve ", decisionApprove},
+		{"APPROVE", decisionApprove},
+		{"reject", decisionReject},
+		{"\tReject\n", decisionReject},
 	}
 	for _, tc := range cases {
 		ctx := actor.WithConfirmationDecision(context.Background(), tc.in)
@@ -1064,52 +937,6 @@ func TestClassifyConfirmationReply_ButtonDecisionNormalizesCase(t *testing.T) {
 		if resolvedBy != resolvedByFrontendButton {
 			t.Errorf("resolvedBy for %q = %q, want %q (button bypass, not fallback)", tc.in, resolvedBy, resolvedByFrontendButton)
 		}
-	}
-}
-
-func TestPipelineConfirmation_No(t *testing.T) {
-	planJSON := `{"type": "pipeline", "steps": [
-		{"id": "1", "name": "Get error", "plugin": "appsignal", "action": "get_error"},
-		{"id": "2", "name": "Create issue", "plugin": "jira", "action": "create_issue"}
-	]}`
-	llm := &fakeLLM{responses: []string{planJSON, "ok, cancelled."}}
-
-	orch, sessID := setupPipelineOrchestrator(llm, llm)
-	_, _ = orch.Run(context.Background(), sessID, "do stuff")
-
-	result, err := orch.Run(context.Background(), sessID, "no")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(result.Response, "cancelled") {
-		t.Errorf("Response = %q, want cancellation message", result.Response)
-	}
-	if orch.pendingPipelines[sessID].plan != nil {
-		t.Error("expected pending pipeline to be cleared after rejection")
-	}
-}
-
-func TestPipelineConfirmation_Unrelated(t *testing.T) {
-	// Anything other than y/yes defaults to rejection
-	planJSON := `{"type": "pipeline", "steps": [
-		{"id": "1", "name": "Get error", "plugin": "appsignal", "action": "get_error"},
-		{"id": "2", "name": "Create issue", "plugin": "jira", "action": "create_issue"}
-	]}`
-	llm := &fakeLLM{responses: []string{planJSON}}
-
-	orch, sessID := setupPipelineOrchestrator(llm, llm)
-	_, _ = orch.Run(context.Background(), sessID, "do stuff")
-
-	// Unrelated message → defaults to rejection (not y/yes)
-	result, err := orch.Run(context.Background(), sessID, "what is the weather today")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(result.Response, "cancelled") {
-		t.Errorf("Response = %q, want cancellation message", result.Response)
-	}
-	if orch.pendingPipelines[sessID].plan != nil {
-		t.Error("expected pending pipeline to be cleared")
 	}
 }
 
@@ -1514,7 +1341,7 @@ func TestDeclaredArgsAcceptedForLLMCall(t *testing.T) {
 	}
 }
 
-// Internal callers (pipelines, content preparers, permission checks) don't
+// Internal callers (content preparers, permission checks) don't
 // carry declared schemas through — they construct ToolCalls programmatically.
 // Unknown-args validation must not fire for FromLLM=false calls.
 func TestUnknownArgsNotRejectedForInternalCall(t *testing.T) {
@@ -1545,8 +1372,8 @@ func TestUnknownArgsNotRejectedForInternalCall(t *testing.T) {
 	}
 }
 
-// Permission plugin must NOT block internal calls (preparers, formatters,
-// pipelines) — only LLM-originated calls should be checked.
+// Permission plugin must NOT block internal calls (preparers, formatters) —
+// only LLM-originated calls should be checked.
 func TestPermissionCheckerSkippedForInternalCalls(t *testing.T) {
 	// A permission checker that always denies.
 	deny := &denyAllPermissionChecker{}
@@ -1633,29 +1460,6 @@ func TestRejectUnknownArgsErrorFormat(t *testing.T) {
 	err = rejectUnknownArgs(ToolCall{Plugin: "p", Action: "do", Args: map[string]string{"x": "1"}}, &Action{Name: "do"})
 	if err == nil || !strings.Contains(err.Error(), "(none)") {
 		t.Errorf("expected '(none)' allowed list, got %v", err)
-	}
-}
-
-func TestCapabilitiesToPlannerInfoSkipsUserOnly(t *testing.T) {
-	caps := []PluginCapability{
-		{
-			Name:        "tools",
-			Description: "Mixed tools",
-			Actions: []Action{
-				{Name: "normal", Description: "Normal action"},
-				{Name: "privileged", Description: "Privileged action", UserOnly: true},
-			},
-		},
-	}
-	info := capabilitiesToPlannerInfo(caps)
-	if len(info) != 1 {
-		t.Fatalf("expected 1 capability, got %d", len(info))
-	}
-	if len(info[0].Actions) != 1 {
-		t.Fatalf("expected 1 action (user_only filtered), got %d", len(info[0].Actions))
-	}
-	if info[0].Actions[0].Name != "normal" {
-		t.Errorf("expected normal action, got %q", info[0].Actions[0].Name)
 	}
 }
 
@@ -3204,246 +3008,6 @@ func TestStreamingFallbackToComplete(t *testing.T) {
 	// Callback should NOT be called when falling back to Complete.
 	if callbackCalled {
 		t.Error("callback should not be called when LLM doesn't support streaming")
-	}
-}
-
-func TestBuildToolCallNudgeWithConcreteStep(t *testing.T) {
-	steps := []*pipeline.Step{
-		{
-			ID:   "1",
-			Name: "List person types",
-			Command: &pipeline.PluginCommand{
-				Plugin: "inventory",
-				Action: "inventory__list-person-types",
-				Args:   map[string]any{},
-			},
-		},
-	}
-	nudge := buildToolCallNudge(steps, false)
-	if !strings.Contains(nudge, `"tool": "inventory__inventory__list-person-types"`) {
-		t.Errorf("nudge should contain concrete tool name, got: %s", nudge)
-	}
-	if !strings.Contains(nudge, "[tool_call]") {
-		t.Errorf("nudge should contain [tool_call] example, got: %s", nudge)
-	}
-}
-
-func TestBuildToolCallNudgeSentinel(t *testing.T) {
-	// Sentinel step from "direct" planner result — no command.
-	steps := []*pipeline.Step{{ID: "direct"}}
-	nudge := buildToolCallNudge(steps, false)
-	if !strings.Contains(nudge, "Execute the tool call NOW") {
-		t.Errorf("sentinel nudge should use generic fallback, got: %s", nudge)
-	}
-}
-
-func TestBuildToolCallNudgeWithArgs(t *testing.T) {
-	steps := []*pipeline.Step{
-		{
-			ID:   "1",
-			Name: "List items",
-			Command: &pipeline.PluginCommand{
-				Plugin: "inventory",
-				Action: "inventory__list-items",
-				Args:   map[string]any{"query": "status:active", "per_page": "1"},
-			},
-		},
-	}
-	nudge := buildToolCallNudge(steps, false)
-	if !strings.Contains(nudge, `"inventory__inventory__list-items"`) {
-		t.Errorf("nudge should contain tool name, got: %s", nudge)
-	}
-	if !strings.Contains(nudge, `"query"`) {
-		t.Errorf("nudge should contain args, got: %s", nudge)
-	}
-}
-
-func TestPlannerStepsToInvoke(t *testing.T) {
-	steps := []*pipeline.Step{
-		{
-			ID:   "1",
-			Name: "List person types",
-			Command: &pipeline.PluginCommand{
-				Plugin: "inventory",
-				Action: "inventory__list-person-types",
-				Args:   map[string]any{"per_page": "1"},
-			},
-		},
-	}
-	invoke := plannerStepsToInvoke(steps)
-	if len(invoke) != 1 {
-		t.Fatalf("expected 1 invoke step, got %d", len(invoke))
-	}
-	if invoke[0].Plugin != "inventory" || invoke[0].Action != "inventory__list-person-types" {
-		t.Errorf("unexpected step: %+v", invoke[0])
-	}
-	if invoke[0].Args["per_page"] != "1" {
-		t.Errorf("args not copied: %+v", invoke[0].Args)
-	}
-}
-
-func TestPlannerStepsToInvokeSkipsSentinel(t *testing.T) {
-	steps := []*pipeline.Step{{ID: "direct"}}
-	invoke := plannerStepsToInvoke(steps)
-	if len(invoke) != 0 {
-		t.Errorf("sentinel step should be skipped, got %d steps", len(invoke))
-	}
-}
-
-// failOnceLLM errors on the first Complete call, then delegates to the inner fakeLLM.
-// This simulates a planner timeout while the agent loop still works.
-type failOnceLLM struct {
-	err   error
-	inner *fakeLLM
-	once  sync.Once
-}
-
-func (f *failOnceLLM) Complete(ctx context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
-	var shouldFail bool
-	f.once.Do(func() { shouldFail = true })
-	if shouldFail {
-		return nil, f.err
-	}
-	return f.inner.Complete(ctx, req)
-}
-
-// fakeLLMWithFeatures wraps fakeLLM but also implements SupportsFeature
-// so that retryToolCallsEnabled() returns true.
-type fakeLLMWithFeatures struct {
-	*fakeLLM
-	features map[provider.Feature]bool
-}
-
-func (f *fakeLLMWithFeatures) SupportsFeature(feat provider.Feature) bool {
-	return f.features[feat]
-}
-
-// failOnceLLMWithFeatures combines failOnceLLM with SupportsFeature.
-type failOnceLLMWithFeatures struct {
-	failOnceLLM
-	features map[provider.Feature]bool
-}
-
-func (f *failOnceLLMWithFeatures) Complete(ctx context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
-	return f.failOnceLLM.Complete(ctx, req)
-}
-
-func (f *failOnceLLMWithFeatures) SupportsFeature(feat provider.Feature) bool {
-	return f.features[feat]
-}
-
-func TestServerSideFallbackOnRetryExhaustion(t *testing.T) {
-	// Single-step pipeline: the planner identifies the tool call and the
-	// orchestrator executes it server-side immediately (no LLM retry needed).
-	// LLM responses:
-	//   [0] planner: returns a single-step pipeline → tool executed server-side
-	//   [1] round 1: LLM sees real tool results → summarises
-	planJSON := `{"type": "pipeline", "steps": [{"id": "1", "name": "List person types", "plugin": "inventory", "action": "inventory__list-person-types", "args": {}, "depends_on": []}]}`
-	llm := &fakeLLMWithFeatures{
-		fakeLLM: &fakeLLM{responses: []string{
-			planJSON, // [0] planner
-			"Based on the data, you have 3 person types.", // [1] summarises real data
-		}},
-		features: map[provider.Feature]bool{
-			provider.FeatureRetryToolCalls: true,
-		},
-	}
-
-	registry := NewToolRegistry()
-	_ = registry.Register(PluginCapability{
-		Name:        "inventory",
-		Description: "Inventory MCP",
-		Actions:     []Action{{Name: "inventory__list-person-types", Description: "List person types"}},
-	}, &fixedResultExecutor{content: `{"person_types": [{"id":1},{"id":2},{"id":3}], "pagination": {"total": 3}}`})
-
-	memory := state.NewMemoryStore("")
-	sessions := state.NewSessionStore("")
-	sessions.Create(state.SessionParams{ID: "test-session"})
-
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry, memory, sessions, OrchestratorOpts{
-		PipelineEnabled: true,
-	})
-
-	result, err := orch.Run(context.Background(), "test-session", "how many person types do i have?")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	// The final response should be from the LLM summarisation with real data.
-	if !strings.Contains(result.Response, "3 person types") {
-		t.Errorf("expected summarised response with real data, got: %s", result.Response)
-	}
-}
-
-func TestPlannerError_FallsThroughWithoutPanic(t *testing.T) {
-	// When the planner LLM call fails (e.g. timeout), planResult is nil.
-	// The orchestrator must not dereference nil and should fall through
-	// to the normal agent loop.
-	llm := &failOnceLLM{
-		err:   fmt.Errorf("http request: context deadline exceeded"),
-		inner: &fakeLLM{responses: []string{"I can help with that!"}},
-	}
-
-	registry := NewToolRegistry()
-	_ = registry.Register(PluginCapability{
-		Name:        "inventory",
-		Description: "Inventory",
-		Actions:     []Action{{Name: "create-item", Description: "Create item"}},
-	}, &echoExecutor{})
-
-	memory := state.NewMemoryStore("")
-	sessions := state.NewSessionStore("")
-	sessions.Create(state.SessionParams{ID: "s1"})
-
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry, memory, sessions, OrchestratorOpts{
-		PipelineEnabled: true,
-	})
-
-	result, err := orch.Run(context.Background(), "s1", "Can you create an item?")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.Response != "I can help with that!" {
-		t.Errorf("Response = %q, want agent fallback", result.Response)
-	}
-}
-
-func TestPlannerError_RetryEnabledWithoutPanic(t *testing.T) {
-	// Same as above but with retryToolCallsEnabled == true.
-	// This is the exact code path that panicked before the fix:
-	// retryEnabled was true, planResult was nil, and planResult.Type
-	// was dereferenced in the debug log.
-	inner := &fakeLLM{responses: []string{"I can help with that!"}}
-	llm := &failOnceLLMWithFeatures{
-		failOnceLLM: failOnceLLM{
-			err:   fmt.Errorf("http request: context deadline exceeded"),
-			inner: inner,
-		},
-		features: map[provider.Feature]bool{
-			provider.FeatureRetryToolCalls: true,
-		},
-	}
-
-	registry := NewToolRegistry()
-	_ = registry.Register(PluginCapability{
-		Name:        "inventory",
-		Description: "Inventory",
-		Actions:     []Action{{Name: "create-item", Description: "Create item"}},
-	}, &echoExecutor{})
-
-	memory := state.NewMemoryStore("")
-	sessions := state.NewSessionStore("")
-	sessions.Create(state.SessionParams{ID: "s1"})
-
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry, memory, sessions, OrchestratorOpts{
-		PipelineEnabled: true,
-	})
-
-	result, err := orch.Run(context.Background(), "s1", "Can you create an item?")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result.Response != "I can help with that!" {
-		t.Errorf("Response = %q, want agent fallback", result.Response)
 	}
 }
 

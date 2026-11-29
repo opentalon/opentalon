@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
+  "prompt_hash": "1b604bcf827cbe8807e458b7cc5afadb1bbcd8264c498c8990ec815668e57e31",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T14:12:03.019444Z",
+  "recorded_at": "2026-11-29T08:51:52.604864Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChVTmjurPRkuRtX89r3wL",
+        "id": "msg_011ChWwAaz85CizkGxDSH1tq",
         "model": "claude-haiku-4-5-20251001",
-        "content": "I'll help you analyze the code in myrepo and create a Jira issue. Let me load the necessary tools first.",
+        "content": "I'll help you analyze code in myrepo and create a Jira issue. Let me start by loading the necessary tools.",
         "tool_calls": [
           {
-            "id": "toolu_016HrrPUMPUi5FCfiVd7GZqs",
+            "id": "toolu_01XnLMua9mczJwdhLJ7TffrB",
             "name": "_meta__load_tools",
             "arguments": {
               "names": "gitlab__analyze_code,jira__create_issue"
@@ -70,10 +70,10 @@
           },
           {
             "role": "assistant",
-            "content": "I'll help you analyze the code in myrepo and create a Jira issue. Let me load the necessary tools first.",
+            "content": "I'll help you analyze code in myrepo and create a Jira issue. Let me start by loading the necessary tools.",
             "tool_calls": [
               {
-                "id": "toolu_016HrrPUMPUi5FCfiVd7GZqs",
+                "id": "toolu_01XnLMua9mczJwdhLJ7TffrB",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code,jira__create_issue"
@@ -84,7 +84,7 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\",\"jira__create_issue\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "toolu_016HrrPUMPUi5FCfiVd7GZqs"
+            "tool_call_id": "toolu_01XnLMua9mczJwdhLJ7TffrB"
           }
         ],
         "tools": [
@@ -136,19 +136,19 @@
         ]
       },
       "response": {
-        "id": "msg_011ChVTmpfMc5kz9KKZ1qUwy",
+        "id": "msg_011ChWwAfhdeMxfuLUWvEtPh",
         "model": "claude-haiku-4-5-20251001",
-        "content": "Now I'll analyze the code and create the Jira issue:",
+        "content": "Now I'll analyze the code and create the issue:",
         "tool_calls": [
           {
-            "id": "toolu_01LGr9aN6Jk6KtFouBWDF8Qa",
+            "id": "toolu_01Q9uFrzd3SmXqKbQi9pfdXt",
             "name": "gitlab__analyze_code",
             "arguments": {
               "repo": "myrepo"
             }
           },
           {
-            "id": "toolu_01JE28v1gjZDoR3HKbEcMKjr",
+            "id": "toolu_0116WpPpyPNJQbbYFh9BqN1T",
             "name": "jira__create_issue",
             "arguments": {
               "title": "Code review"
@@ -157,7 +157,7 @@
         ],
         "usage": {
           "input_tokens": 2425,
-          "output_tokens": 112
+          "output_tokens": 109
         }
       }
     },
@@ -175,10 +175,10 @@
           },
           {
             "role": "assistant",
-            "content": "I'll help you analyze the code in myrepo and create a Jira issue. Let me load the necessary tools first.",
+            "content": "I'll help you analyze code in myrepo and create a Jira issue. Let me start by loading the necessary tools.",
             "tool_calls": [
               {
-                "id": "toolu_016HrrPUMPUi5FCfiVd7GZqs",
+                "id": "toolu_01XnLMua9mczJwdhLJ7TffrB",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code,jira__create_issue"
@@ -189,14 +189,14 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\",\"jira__create_issue\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "toolu_016HrrPUMPUi5FCfiVd7GZqs"
+            "tool_call_id": "toolu_01XnLMua9mczJwdhLJ7TffrB"
           },
           {
             "role": "assistant",
-            "content": "Now I'll analyze the code and create the Jira issue:",
+            "content": "Now I'll analyze the code and create the issue:",
             "tool_calls": [
               {
-                "id": "toolu_01LGr9aN6Jk6KtFouBWDF8Qa",
+                "id": "toolu_01Q9uFrzd3SmXqKbQi9pfdXt",
                 "name": "gitlab__analyze_code",
                 "arguments": {
                   "repo": "myrepo"
@@ -207,14 +207,14 @@
           {
             "role": "tool",
             "content": "executed gitlab.analyze_code",
-            "tool_call_id": "toolu_01LGr9aN6Jk6KtFouBWDF8Qa"
+            "tool_call_id": "toolu_01Q9uFrzd3SmXqKbQi9pfdXt"
           },
           {
             "role": "assistant",
             "content": "",
             "tool_calls": [
               {
-                "id": "toolu_01JE28v1gjZDoR3HKbEcMKjr",
+                "id": "toolu_0116WpPpyPNJQbbYFh9BqN1T",
                 "name": "jira__create_issue",
                 "arguments": {
                   "title": "Code review"
@@ -225,7 +225,7 @@
           {
             "role": "tool",
             "content": "executed jira.create_issue",
-            "tool_call_id": "toolu_01JE28v1gjZDoR3HKbEcMKjr"
+            "tool_call_id": "toolu_0116WpPpyPNJQbbYFh9BqN1T"
           }
         ],
         "tools": [
@@ -277,12 +277,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChVTmv33zNv7E5YNLLkVX",
+        "id": "msg_011ChWwAm5pvxi1XJAmsyeLK",
         "model": "claude-haiku-4-5-20251001",
-        "content": "Done! I've completed both tasks:\n1. Analyzed the code in myrepo\n2. Created a Jira issue with the title \"Code review\"",
+        "content": "Done! I've analyzed the code in myrepo and created a Jira issue titled \"Code review\". Both actions have been completed successfully.",
         "usage": {
-          "input_tokens": 2591,
-          "output_tokens": 38
+          "input_tokens": 2588,
+          "output_tokens": 33
         }
       }
     }

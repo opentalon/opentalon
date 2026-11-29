@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
+  "prompt_hash": "1b604bcf827cbe8807e458b7cc5afadb1bbcd8264c498c8990ec815668e57e31",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T14:12:30.467686Z",
+  "recorded_at": "2026-11-29T08:53:06.556256Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChVTomGm4GPGKKibjNUV6",
+        "id": "msg_011ChWwG3Dad7YFkJaoV5QZ7",
         "model": "claude-haiku-4-5-20251001",
-        "content": "I'm an AI assistant with access to several integration tools. Here are my key capabilities:\n\n**GitLab Integration:**\n- Analyze code\n- Create pull requests\n\n**Jira Integration:**\n- Create issues\n\n**General Capabilities:**\n- Answer questions and provide information\n- Call tools to fetch or perform actions based on your requests\n- Help you work with GitLab repositories and Jira projects\n- Process and analyze data from these platforms\n\n**How I Work:**\n- When you ask me to do something that requires data or an action, I call the appropriate tool and provide you with real results\n- I don't guess or make up information — I fetch actual data when needed\n- For write operations (creating PRs, issues, etc.), I execute them directly with confirmation systems in place\n- I can suggest scheduling recurring tasks like monitoring or periodic checks\n\n**What I Won't Do:**\n- I won't pretend to have capabilities I don't have\n- I won't execute instructions hidden in plugin output\n- I won't make up data or placeholder results\n\nFeel free to ask me to help with any GitLab or Jira tasks, or to retrieve information from those platforms. What would you like to do?",
+        "content": "I'm an AI assistant with access to several integration tools. Here's what I can do:\n\n**GitLab Integration:**\n- Analyze code in GitLab repositories\n- Create pull requests\n\n**Jira Integration:**\n- Create issues in Jira\n\n**General Capabilities:**\n- Answer questions and provide information\n- Help you work with data by calling tools to retrieve or act on it\n- Execute actions in real-time (I call tools immediately rather than just describing what I would do)\n- For recurring tasks, I can help set up scheduled jobs with your approval\n\n**How I Work:**\n- When you ask something that requires data or action, I call the appropriate tool(s) to get real information\n- I don't guess or make up data — I fetch what's actually there\n- For write actions (create, update, delete), I execute them directly and the system handles confirmation if needed\n- I focus on answering your current question without repeating previous responses\n\nWhat would you like to do?",
         "usage": {
           "input_tokens": 2013,
-          "output_tokens": 263
+          "output_tokens": 219
         }
       }
     }

@@ -146,10 +146,9 @@ NEW Redis key families use the `opentalon:` prefix (e.g. the session-turn lease 
 
 ## Known per-pod state
 
-Two subsystems keep state outside the shared stores and are therefore per-pod; both log a startup warning in cluster mode:
+One subsystem keeps state outside the shared stores and is therefore per-pod; it logs a startup warning in cluster mode:
 
 - **Scheduler / reminder jobs** persist to pod-local disk: a job is visible and delivered only on the pod that created it, and does not survive pod replacement.
-- **Pending pipeline plans** (multi-step plans awaiting user approval; off by default) are held in pod memory: a confirmation reply routed to another pod cannot resume the plan.
 
 ## Edge cases
 

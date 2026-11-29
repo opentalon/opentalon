@@ -17,11 +17,8 @@ import (
 //     once per turn; the Mode field discriminates Phase-2 instrumentation
 //     from Phase-3+ dedup behaviour.
 //
-// EmitToolRetrieval used to live in planner.go but moves here because
-// tool retrieval is preparer-phase scope, not planner scope. Callers
-// keep the same function signature on this side of the move; the helper
-// gains search_text_source / min_score / latency_ms args to match the
-// dimensions the new knowledge / glossary retrievals carry.
+// EmitToolRetrieval carries search_text_source / min_score / latency_ms
+// args to match the dimensions the knowledge / glossary retrievals carry.
 
 // KnowledgeRetrievalArgs carries the result of a knowledge-base RAG
 // search. Hits stay in returned-rank order so consumers can compute
@@ -116,9 +113,8 @@ type ToolRetrievalArgs struct {
 
 // EmitToolRetrieval writes one tool_retrieval event.
 //
-// The type exists since migration 009 but was never emitted before; per
-// the RFC #249 Phase 2 rollout the helper formally lives here from now
-// on (the trivial reachable-only-via-planner.go version is gone).
+// The type exists since migration 009; per the RFC #249 Phase 2 rollout
+// the helper lives here.
 func EmitToolRetrieval(ctx context.Context, sink Sink, args ToolRetrievalArgs) string {
 	return send(ctx, sink, events.TypeToolRetrieval, events.ToolRetrievalPayload{
 		Header:           events.Header{V: events.ToolRetrievalVersion},

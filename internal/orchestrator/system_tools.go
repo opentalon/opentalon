@@ -346,7 +346,7 @@ func (o *Orchestrator) registerLoadToolsTool() {
 			// Pure bookkeeping: the stored call loads the named tools until
 			// the next compaction (loadedTools); it returns a status string. No
 			// user-visible state changes, so skipping the confirmation
-			// gate removes a noise prompt + planner-narration LLM call
+			// gate removes a noise prompt + narration LLM call
 			// every time the LLM loads catalog tools.
 			ReadOnly: true,
 			Parameters: []Parameter{{

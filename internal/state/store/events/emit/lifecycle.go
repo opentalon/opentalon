@@ -162,7 +162,7 @@ func EmitConfirmationClassificationInvoked(ctx context.Context, sink Sink) strin
 }
 
 // RetryArgs describes one retry attempt inside a phase (LLM call,
-// planner call, tool dispatch, …). LastError is sanitized free text.
+// tool dispatch, …). LastError is sanitized free text.
 type RetryArgs struct {
 	Phase     string
 	Attempt   int
