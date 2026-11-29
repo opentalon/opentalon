@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
+  "prompt_hash": "1b604bcf827cbe8807e458b7cc5afadb1bbcd8264c498c8990ec815668e57e31",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T14:11:51.457386Z",
+  "recorded_at": "2026-11-29T08:51:12.476165Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChVTkubjS8ZQm3jYJ5SGC",
+        "id": "msg_011ChWw7dtQHSeNXgdSp1c6N",
         "model": "claude-haiku-4-5-20251001",
-        "content": "Hello! I'm an AI assistant here to help you. I can assist with various tasks including:\n\n- **GitLab integration** — analyze code, create pull requests, and more\n- **Jira integration** — create and manage issues\n\nWhat would you like help with today?",
+        "content": "Hello! 👋 I'm an AI assistant here to help you with various tasks. I have access to tools for working with GitLab and Jira, as well as other capabilities.\n\nWhat would you like help with today?",
         "usage": {
           "input_tokens": 1969,
-          "output_tokens": 63
+          "output_tokens": 53
         }
       }
     }

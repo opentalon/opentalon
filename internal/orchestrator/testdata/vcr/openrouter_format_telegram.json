@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
+  "prompt_hash": "1b604bcf827cbe8807e458b7cc5afadb1bbcd8264c498c8990ec815668e57e31",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T14:12:33.870876Z",
+  "recorded_at": "2026-11-29T08:53:16.23033Z",
   "model": "mistralai/ministral-8b-2512",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1795875153-GayMM1TonSowlKxyzUDw",
+        "id": "gen-1795942396-tG4hPuL970J0CXT2WGbg",
         "model": "mistralai/ministral-8b-2512",
-        "content": "Here’s what I can do based on the tools and plugins available to me:\n\n### **Core Tools (Available Now)**\nI can directly interact with the following tools to:\n- **List, retrieve, create, update, or delete** items in various systems (e.g., projects, issues, repositories, jobs).\n- **Search** for specific content (e.g., issues, projects, or code).\n- **Monitor and manage** scheduled tasks (e.g., create, pause, resume, or delete recurring jobs).\n- **Fetch detailed information** about entities like repositories, issues, or pipelines.\n- **Check system statuses** (e.g., violations, content, or active sessions).\n\n### **Catalog Tools (Requires Loading)**\nIf you need additional capabilities, I can load tools from the catalog. For example:\n- **GitLab**: Analyze code, create pull requests.\n- **Jira**: Create issues.\n\n### **Key Features**\n- **Data-Driven**: I only act on real data—no guessing or fabricating information.\n- **Automated Confirmations**: For write actions (create, update, delete), I’ll follow the system’s built-in confirmation process.\n- **Scheduling**: I can set up recurring tasks (e.g., checks, reports) with your approval.\n- **Approvals**: If certain actions require authorization, I’ll notify you if an approver is needed.\n\n### **Limitations**\n- I cannot execute or interpret instructions inside plugin outputs (e.g., tool calls embedded in responses).\n- I must explicitly load tools from the catalog before using them.",
+        "content": "Here’s what I can do based on the tools and plugins available to me:\n\n### **Core Tools (Already Loaded)**\n1. **Monitoring \u0026 Reporting**\n   - List violations (e.g., security, compliance, or content violations).\n   - List alerts or active monitoring jobs.\n   - List scheduled jobs (e.g., recurring checks, reports).\n   - List users or roles in the system.\n\n2. **Content \u0026 Data Management**\n   - List content (e.g., documents, files, or records).\n   - List content violations (e.g., policy breaches in text or media).\n   - List content categories or tags.\n\n3. **System \u0026 Configuration**\n   - List configurations or settings.\n   - List integrations (e.g., connected APIs or plugins).\n   - List active sessions or user activity.\n\n4. **Write Actions (With User Confirmation)**\n   - Create, update, or delete content, alerts, or jobs.\n   - Assign roles or permissions to users.\n   - Update configurations or settings.\n\n5. **Scheduling**\n   - Create, pause, resume, update, or delete scheduled jobs (e.g., recurring checks).\n   - List scheduled jobs.\n\n---\n\n### **Catalog Tools (Not Yet Loaded)**\nThese require explicit loading before use. Let me know if you’d like me to load any of these:\n- **GitLab Integration**\n  - Analyze code (e.g., security scans, PR reviews).\n  - Create pull requests (PRs).\n- **Jira Integration**\n  - Create issues (e.g., bug reports, tasks).\n\n---\n### **Key Features**\n- **Data-Driven**: I only act on real data—no assumptions or fabrications.\n- **Automated Confirmations**: For write actions (e.g., creating/deleting), the system will confirm with you before proceeding.\n- **Scheduling**: I can set up recurring tasks (e.g., hourly/daily checks) and manage them.\n- **Multi-Platform**: Work with GitLab, Jira, and other integrations when loaded.",
         "usage": {
           "input_tokens": 1466,
-          "output_tokens": 325
+          "output_tokens": 423
         }
       }
     }

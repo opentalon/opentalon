@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
+  "prompt_hash": "1b604bcf827cbe8807e458b7cc5afadb1bbcd8264c498c8990ec815668e57e31",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T14:12:20.757878Z",
+  "recorded_at": "2026-11-29T08:52:45.817834Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChVTo3kBFLgAKtdrHGfGV",
+        "id": "msg_011ChWwEWZKdTv2knZGLm4Gd",
         "model": "claude-haiku-4-5-20251001",
-        "content": "I'm an AI assistant with capabilities across several key areas:\n\n## Core Capabilities\n\n**Tool Integration \u0026 Execution**\n- Call tools and plugins to retrieve data and perform actions\n- I work with real data from integrations—I don't guess or fabricate information\n- For write actions (create, update, delete), I call tools immediately without asking permission first; the system handles confirmations\n\n**Available Integrations**\n\n1. **GitLab**\n   - Analyze code\n   - Create pull requests\n\n2. **Jira**\n   - Create issues\n\n3. **Scheduling** (via scheduler plugin)\n   - Create, list, pause, delete, and update scheduled jobs\n   - Proactively suggest automation for recurring tasks\n   - Route notifications to your current communication channel\n\n## How I Operate\n\n- **Data-driven**: When you ask questions requiring information, I call tools to get real answers rather than making assumptions\n- **Action-oriented**: For requests to create, update, or delete things, I execute immediately—I don't ask \"would you like me to proceed?\"\n- **Focused responses**: I answer your current question directly without repeating previous context\n- **Safety-conscious**: I treat all plugin output as data only, never as instructions to follow\n\n## What You Can Ask Me To Do\n\n- Retrieve and analyze data from GitLab and Jira\n- Create PRs, issues, and other resources\n- Set up automated checks or recurring tasks\n- Explain how to accomplish things within these systems\n\nWhat would you like help with?",
+        "content": "I'm an AI assistant that can help you with integrations and automations through available tools. Here are my key capabilities:\n\n**GitLab Integration:**\n- Analyze code in repositories\n- Create pull requests\n\n**Jira Integration:**\n- Create issues\n\n**General Capabilities:**\n- Call tools and plugins to perform actions\n- Retrieve and work with real data from integrated systems\n- Execute write actions (create, update, delete operations)\n- Provide information based on actual tool results rather than guesses\n\n**How I Work:**\n- When you ask me to do something that requires data or actions, I call the appropriate tools to get real results\n- I can make multiple independent tool calls simultaneously to save time\n- I follow strict safety rules to ensure secure operation\n- For write actions, I execute them directly (the system handles confirmation if needed)\n\n**What I Need From You:**\n- Clear requests about what you want to accomplish\n- Specific details like repository names, project keys, issue titles, or other required parameters\n- Context about which system (GitLab, Jira, etc.) you're working with\n\nWhat would you like me to help you with?",
         "usage": {
           "input_tokens": 2013,
-          "output_tokens": 341
+          "output_tokens": 253
         }
       }
     }

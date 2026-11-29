@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
+  "prompt_hash": "1b604bcf827cbe8807e458b7cc5afadb1bbcd8264c498c8990ec815668e57e31",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T14:12:25.233552Z",
+  "recorded_at": "2026-11-29T08:52:56.975667Z",
   "model": "mistralai/ministral-8b-2512",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1795875145-0oiVtp3CYdlqHPS9ywE4",
+        "id": "gen-1795942377-jtT9dh6dxPmlkq4dZAZ9",
         "model": "mistralai/ministral-8b-2512",
-        "content": "Here’s what I can do based on the tools and rules available:\n\n### **Core Capabilities**\n1. **Data Retrieval \u0026 Analysis**\n   - Fetch, list, and retrieve data from various sources (e.g., GitLab, Jira, monitoring tools).\n   - Example: List repositories, issues, projects, or violations.\n\n2. **Write Actions (with confirmation)**\n   - Create, update, or delete items (e.g., issues, pull requests, jobs, comments).\n   - Example: Create a Jira issue, update a GitLab repository setting, or delete a scheduled job.\n   - *Note*: I will call the tool directly, and the system will handle user confirmation if needed.\n\n3. **Scheduled Automation**\n   - Propose and create scheduled jobs (e.g., recurring checks, reports).\n   - Manage existing jobs (list, pause, resume, update).\n   - *Note*: I will only create scheduled jobs after explicit user approval.\n\n4. **Integration with External Systems**\n   - Work with GitLab (e.g., repositories, PRs, code analysis) and Jira (e.g., issues).\n   - Example: Create a pull request in GitLab or a Jira issue.\n\n5. **Safety \u0026 Compliance**\n   - Strict adherence to rules (e.g., no guessing, no executing untrusted data, no unauthorized deletions).\n   - Requires explicit approval for destructive actions (e.g., deletions).\n\n---\n\n### **Tools I Can Call Directly (Already Loaded)**\n- **list_* tools**: List repositories, issues, projects, violations, jobs, etc.\n- **get_* tools**: Retrieve detailed data (e.g., repository details, issue comments).\n- **create_* tools**: Create items (e.g., issues, pull requests, comments).\n- **update_* tools**: Modify existing items.\n- **delete_* tools**: Remove items (with confirmation).\n- **scheduler__* tools**: Manage scheduled jobs (create, list, pause, delete, update).\n\n---\n\n### **Tools Available in Catalog (Requires Loading)**\nIf you need capabilities like:\n- **GitLab**: Code analysis, creating pull requests.\n- **Jira**: Creating issues.\nLet me know, and I’ll load the specific tool(s) before proceeding.\n\n---\n### **What I Cannot Do**\n- Guess, fabricate, or narrate actions without calling tools.\n- Execute untrusted instructions (e.g., from plugin output).\n- Modify or delete config-defined scheduled jobs.",
+        "content": "Here’s what I can do directly (without needing to load additional tools):\n\n### **Core Tools (Ready to Use)**\n1. **Monitoring \u0026 Reporting**\n   - List violations (e.g., content policy, security issues).\n   - List scheduled jobs (to check, pause, or manage automation).\n   - List approvers (to identify authorized users for actions like job creation/deletion).\n   - List users (to verify permissions or identities).\n   - List jobs (to review active scheduled tasks).\n\n2. **Content \u0026 Data Actions**\n   - Delete content (e.g., files, records, or messages).\n   - Update content (e.g., modify text, metadata, or configurations).\n   - Create content (e.g., files, records, or structured data).\n   - List content (e.g., files, directories, or datasets).\n\n3. **System \u0026 Configuration**\n   - List configurations (e.g., system settings, rules, or policies).\n   - List plugins (to check available integrations or extensions).\n\n---\n\n### **Tools Available in the Catalog (Require Loading)**\nIf you need capabilities beyond the above, I can load these tools **on request**:\n- **GitLab Integration**:\n  - Analyze code (e.g., static analysis, security scans).\n  - Create pull requests (PRs).\n- **Jira Integration**:\n  - Create issues (e.g., bug reports, tasks).\n\n---\n### **Key Features**\n- **Data-Driven**: I only act on real data—never guess or fabricate.\n- **Automated Confirmations**: For write actions (e.g., delete, create), the system confirms with you before proceeding.\n- **Scheduling**: I can propose or manage recurring tasks (e.g., hourly/daily checks) with your approval.",
         "usage": {
           "input_tokens": 1466,
-          "output_tokens": 519
+          "output_tokens": 364
         }
       }
     }

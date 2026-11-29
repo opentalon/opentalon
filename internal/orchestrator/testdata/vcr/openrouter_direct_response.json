@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
+  "prompt_hash": "1b604bcf827cbe8807e458b7cc5afadb1bbcd8264c498c8990ec815668e57e31",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T14:11:52.735379Z",
+  "recorded_at": "2026-11-29T08:51:21.073264Z",
   "model": "mistralai/ministral-8b-2512",
   "interactions": [
     {
@@ -38,7 +38,7 @@
         ]
       },
       "response": {
-        "id": "gen-1795875112-b3Uzetj1C5m5kblNYzmK",
+        "id": "gen-1795942281-nt1hK0o9XztVNhz5Oku1",
         "model": "mistralai/ministral-8b-2512",
         "content": "Hi! How can I assist you today?",
         "usage": {

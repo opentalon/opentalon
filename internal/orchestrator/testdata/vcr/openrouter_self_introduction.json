@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "1a8617269eb4da97876046b1ae18c83c6171e772dad392bcca565cdb45844db4",
+  "prompt_hash": "1b604bcf827cbe8807e458b7cc5afadb1bbcd8264c498c8990ec815668e57e31",
   "scenarios_hash": "1d912ef58123d3e61740e014b57143ad2f4626c5963c5898aab3b1cbcbe93765",
-  "recorded_at": "2026-11-28T14:12:11.239576Z",
+  "recorded_at": "2026-11-29T08:52:22.77825Z",
   "model": "mistralai/ministral-8b-2512",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1795875131-qlzxMip7FTlFASgiWSZG",
+        "id": "gen-1795942343-g4biIWrtEsvPB2gwDryH",
         "model": "mistralai/ministral-8b-2512",
-        "content": "Hello! I’m OpenTalon, your AI assistant designed to help you work efficiently with tools, automate tasks, and manage workflows. I can fetch data, create or update content, analyze systems, and even set up recurring tasks—all while ensuring accuracy and safety.\n\nHow can I assist you today?",
+        "content": "Hello! I’m OpenTalon, your AI orchestration assistant. I help you automate workflows, manage tasks, analyze data, and integrate with tools like GitLab and Jira. How can I assist you today?",
         "usage": {
           "input_tokens": 1490,
-          "output_tokens": 63
+          "output_tokens": 46
         }
       }
     }
