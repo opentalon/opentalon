@@ -40,16 +40,20 @@ A prompt that carries a value holds a `{{name}}` placeholder, and the caller
 fills it with `strings.ReplaceAll`, never with a `fmt` verb: an override may be
 empty or contain `%`. `confirmation_subagent_task.txt` holds `{{task}}`, which
 `narrateConfirmation` replaces with the sub-agent's task;
-`orchestrator_compaction.txt` holds `{{words}}` and
-`orchestrator_compaction_tools.txt` holds `{{tools}}`.
+`orchestrator_compaction.txt` holds `{{words}}`,
+`orchestrator_compaction_tools.txt` holds `{{tools}}`,
+`orchestrator_output_format.txt` holds `{{format}}`,
+`orchestrator_tool_catalog.txt` holds `{{load_tools}}`,
+`confirmation_hint.txt` holds `{{hint}}`, `tool_call_repair_request.txt` holds
+`{{tool}}`, `{{args}}` and `{{error}}`, and `tool_call_repair_approved.txt`
+holds `{{prompt}}`.
 
 ## A prompt edit is a behaviour change
 
 `Hash()` is the sha256 of every embedded `.txt`, sorted by filename, including
 the filename and its content. Every cassette stores that digest, so any prompt
-edit makes every cassette stale, also an edit to a prompt no replay sends: replays
-run native tool calling, so `orchestrator_preamble.txt` is never sent. Re-record
-them all in the same PR; `docs/vcr-cassettes.md` has the commands.
+edit makes every cassette stale, also an edit to a prompt no replay sends.
+Re-record them all in the same PR; `docs/vcr-cassettes.md` has the commands.
 
 > **Gotcha**: fixing a typo in `orchestrator_preamble.txt` and leaving the VCR
 > jobs failing, or re-recording on a different branch so the cassette carries a

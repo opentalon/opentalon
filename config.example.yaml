@@ -164,14 +164,21 @@ orchestrator:
   # internal/prompts/ without the extension); omit a key to keep its embedded
   # default; set an empty value to blank that block entirely. Plugin/MCP server
   # instructions are still appended to the system prompt regardless.
-  # Valid keys: orchestrator_preamble, orchestrator_preamble_native,
-  # orchestrator_subprocess, subprocess_preamble, confirmation_classify,
-  # tool_call_repair, orchestrator_compaction, orchestrator_compaction_tools,
+  # Valid keys: orchestrator_preamble, orchestrator_output_format,
+  # orchestrator_answer_latest, orchestrator_empty_reply,
+  # orchestrator_wrong_tool_name, orchestrator_repeated_call,
+  # orchestrator_phantom_completion, orchestrator_tool_catalog,
+  # load_tools_continue, orchestrator_subprocess, subprocess_preamble,
+  # confirmation_classify, confirmation_narrate, confirmation_hint,
+  # tool_call_repair, tool_call_repair_request, tool_call_repair_approved,
+  # orchestrator_compaction, orchestrator_compaction_tools,
   # orchestrator_session_title, rules_default, rules_scheduling,
   # format_slack, format_markdown, format_html, format_telegram, format_teams,
   # format_whatsapp, format_discord, format_text
+  # Any other key is logged at start ("ignoring unknown prompt override keys",
+  # with the valid names) and ignored.
   # prompt_overrides:
-  #   orchestrator_preamble_native: |
+  #   orchestrator_preamble: |
   #     You are a focused assistant for ACME. Call tools to act; never guess.
   #   rules_scheduling: ""   # remove the scheduler rules where no scheduler plugin is loaded
   # permission_plugin: permission   # optional; core calls this plugin with action "check"(actor, plugin) before running a tool
@@ -259,8 +266,6 @@ orchestrator:
   # sub-task; `_subprocess.parallel` runs several INDEPENDENT tasks concurrently
   # (e.g. "check these N items at once") and returns their answers together, in
   # task order. Bounded by depth/iteration/timeout per child plus a concurrency cap.
-  # Sub-agents need native tool calling (a model with `features: [tools]`);
-  # without it a `_subprocess` call gets an error result and sends no request.
   # The `_subprocess` call itself asks the user nothing: each call a sub-agent
   # makes asks for approval as a main-loop call does. In the chat, such a call
   # pauses the sub-agent until the user answers, one question per turn for the
@@ -495,7 +500,7 @@ state:
   #   retention_days: 30         # days to keep ai_debug_events rows (default 30)
   #   retention_disabled: false  # set true to keep rows forever; overrides retention_days
   # Structured session_events log: always-on per-turn analytics trail
-  # (turn_start, llm_response, tool_call_extracted, parse failures, ...).
+  # (turn_start, llm_response, tool_call_extracted, tool_call_result, ...).
   # See internal/state/store/events for the full payload schema.
   #
   # Current producer coverage: the OpenAI-compatible provider emits

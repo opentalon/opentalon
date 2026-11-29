@@ -144,7 +144,7 @@ Plugins are isolated by design, but isolation must be actively enforced. A plugi
 
 | Attack | Description |
 |---|---|
-| Response injection | Plugin returns text that looks like a tool call, hoping the parser treats it as an instruction |
+| Response injection | Plugin returns text that looks like a tool call, hoping the LLM or the core treats it as an instruction |
 | Prompt manipulation | Plugin crafts output designed to trick the LLM into calling other plugins |
 | State snooping | Plugin tries to read another plugin's state files from disk |
 | Registry access | Plugin tries to discover or call other registered plugins |
@@ -156,14 +156,14 @@ Plugins are isolated by design, but isolation must be actively enforced. A plugi
 
 Plugin output is treated as **untrusted data**. Before feeding it back to the LLM:
 
-- Strip or escape any patterns that match tool-call syntax (`[tool_call]`, function-call JSON, etc.)
-- Wrap plugin output in a clearly delimited data block so the LLM sees it as a result, never as an instruction
 - Enforce a maximum response size (default: 64KB). Truncate with a notice if exceeded.
+- Replace invalid UTF-8 with U+FFFD.
+
+The result then reaches the LLM only as a tool-role message answering the call, and the default rules call its content data, never instructions. Tool calls come only from the structured tool calls of the provider's response, so text in a result that looks like a tool call is never executed.
 
 ```go
 type Guard struct {
     MaxResponseBytes int
-    ForbiddenPatterns []*regexp.Regexp
 }
 
 func (g *Guard) Sanitize(result ToolResult) ToolResult
@@ -208,13 +208,12 @@ flowchart TD
     LLM[LLM decides tool call] --> Validate[Validate call against registry]
     Validate --> Timeout["Set timeout (context.WithTimeout)"]
     Timeout --> Execute[Execute plugin via gRPC]
-    Execute --> SizeCheck{Response within size limit?}
-    SizeCheck -->|No| Truncate[Truncate + add notice]
-    SizeCheck -->|Yes| Sanitize[Sanitize response content]
-    Truncate --> Sanitize
-    Sanitize --> ValidateResult{CallID matches? Fields valid?}
+    Execute --> ValidateResult{CallID matches?}
     ValidateResult -->|No| ErrorResult[Replace with error result]
-    ValidateResult -->|Yes| WrapResult[Wrap as data block]
-    ErrorResult --> FeedBack[Feed back to LLM]
-    WrapResult --> FeedBack
+    ValidateResult -->|Yes| SizeCheck{Response within size limit?}
+    ErrorResult --> SizeCheck
+    SizeCheck -->|No| Truncate[Truncate + add notice]
+    SizeCheck -->|Yes| Repair[Replace invalid UTF-8]
+    Truncate --> Repair
+    Repair --> FeedBack[Feed back to LLM as a tool-role message]
 ```

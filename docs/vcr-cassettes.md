@@ -2,10 +2,10 @@
 
 Integration tests replay pre-recorded LLM interactions stored as JSON cassettes in `internal/orchestrator/testdata/vcr/`. The CI `test-vcr` job runs these on every PR and push to `master` — no API keys required for replay.
 
-Replay and recording run the orchestrator on native tool calling, the path production takes: the player reports native tool support, and recording builds providers whose models declare it. The player checks each request against the recorded one, the tools it offers and whether its system prompt holds the native preamble, and fails a request off the recorded path:
+The player checks each request against the recorded one, the tools it offers and whether its system prompt holds the preamble (`orchestrator_preamble.txt`), and fails a request off the recorded path:
 
 ```
-vcr: cassette … interaction 1: request differs from the recorded one: tools [], recorded ["_meta__load_tools"]; native preamble false, recorded true
+vcr: cassette … interaction 1: request differs from the recorded one: tools [], recorded ["_meta__load_tools"]; preamble false, recorded true
 ```
 
 Each cassette embeds a `prompt_hash` computed from `internal/prompts/`. If you edit any prompt file, the hash changes and the CI job fails with:

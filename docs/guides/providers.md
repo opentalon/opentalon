@@ -130,8 +130,8 @@ User-facing behaviour: [Inline tools](../configuration.md#inline-tools).
   on-demand tool, loaded or not, and is no part of `Join()`.
 - `Message.LoadedTools` sits on a tool result: the on-demand tools the call
   it answers loaded, each on the first result that loaded it. The chat loop
-  derives it on every native-tools request from the request's conversation,
-  whatever the model; nothing of it is stored.
+  derives it on every request from the request's conversation, whatever the
+  model; nothing of it is stored.
 - The Anthropic provider reads `LoadableTools`, `InlineCatalog` and
   `LoadedTools` only on a chat-loop request (`Segments != nil`) for a model
   with `FeatureInlineTools`. Every other request, and every OpenAI-compatible

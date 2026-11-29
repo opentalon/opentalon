@@ -50,7 +50,7 @@ Integration tests that exercise the full orchestrator loop use pre-recorded cass
 Each cassette stores:
 - `prompt_hash` — `prompts.Hash()` at record time; Player fails immediately if this doesn't match
 - `scenarios_hash` — `scenarios.Hash()` at record time; Player fails immediately if this doesn't match
-- `interactions` — each recorded request with its response; Player returns the responses in order and fails a request whose tools or native preamble differ from the recorded one. Replay and recording run native tool calling, so a wrapper around Player or Recorder must forward `SupportsFeature`.
+- `interactions` — each recorded request with its response; Player returns the responses in order and fails a request that differs from the recorded one in its tools or in whether its system prompt holds the preamble.
 
 **Never edit cassette JSON by hand** except for hand-crafted fixtures. Real cassettes must be recorded with `make vcr-record-all`.
 

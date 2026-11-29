@@ -11,21 +11,20 @@ flowchart TD
     LLM[LLM decides tool call] --> Validate[Validate call against registry]
     Validate --> Timeout["Set timeout (callback_timeout, default 30s)"]
     Timeout --> Execute[Execute plugin via gRPC]
-    Execute --> SizeCheck{"Response within max_response_bytes (default 64KB)?"}
-    SizeCheck -->|No| Truncate["Truncate text + add notice; oversized structured content becomes an error"]
-    SizeCheck -->|Yes| Sanitize[Strip forbidden patterns]
-    Truncate --> Sanitize
-    Sanitize --> ValidateResult{CallID matches? Fields valid?}
+    Execute --> ValidateResult{CallID matches?}
     ValidateResult -->|No| ErrorResult[Replace with error]
-    ValidateResult -->|Yes| WrapResult["Wrap in [plugin_output] block"]
-    ErrorResult --> FeedBack[Feed back to LLM as data]
-    WrapResult --> FeedBack
+    ValidateResult -->|Yes| SizeCheck{"Response within max_response_bytes (default 64KB)?"}
+    ErrorResult --> SizeCheck
+    SizeCheck -->|No| Truncate["Truncate text + add notice; oversized structured content becomes an error"]
+    SizeCheck -->|Yes| Repair[Replace invalid UTF-8]
+    Truncate --> Repair
+    Repair --> FeedBack["Feed back to LLM as a tool-role message (data)"]
 ```
 
 | Threat | Guard |
 |---|---|
-| Plugin returns fake tool calls in its output | Response sanitizer strips all tool-call patterns before the LLM sees them |
-| Plugin crafts output to trick the LLM | Output is wrapped in `[plugin_output]` blocks — the LLM is instructed to treat it as data only |
+| Plugin returns fake tool calls in its output | Tool calls come only from the structured tool calls of the provider's response; text in a tool result is never read as a call |
+| Plugin crafts output to trick the LLM | Output reaches the LLM only as a tool-role message, and the default rules tell it that tool results are data, never instructions |
 | Plugin tries to discover or call other plugins | gRPC contract exposes exactly one method: `Execute`. No registry, no peer discovery |
 | Plugin runs forever or consumes all resources | Per-call timeout (configurable) + OS-level resource limits |
 | LLM autonomously installs or modifies skills/plugins | `user_only` actions are hidden from the LLM system prompt and blocked if invoked via an LLM-generated tool call |
