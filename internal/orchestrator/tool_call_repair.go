@@ -197,24 +197,6 @@ func (o *Orchestrator) resolveAction(pluginName, actionName string) *Action {
 	return nil
 }
 
-// callRequiresConfirmation reports whether executing the call would
-// require a user approval: the confirmation gate is configured, the
-// action is not read-only, and the confirmation plugin requires
-// confirmation for it. This is the shared head of the confirmation
-// decision — maybeRequireConfirmation delegates here (after its own
-// ConfirmationBypass check and the repair-gated unknown-args skip), and
-// the repair phase's consent boundary asks it whether re-executing a
-// failed call would need an approval that was never granted.
-// checkConfirmationPlugin fails safe — a plugin error reads as "requires
-// confirmation", which for repair means "do not repair".
-func (o *Orchestrator) callRequiresConfirmation(ctx context.Context, call ToolCall) bool {
-	if o.confirmationPlugin == "" || o.confirmationAction == "" ||
-		o.registry.IsActionReadOnly(call.Plugin, call.Action) {
-		return false
-	}
-	return o.checkConfirmationPlugin(ctx, call)
-}
-
 // maybeRepairToolCall runs the bounded repair loop for a failed tool call.
 // approved says whether the user actually approved this call (the
 // pending-call approve path); approvedPrompt is the confirmation question
