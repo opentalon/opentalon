@@ -33,8 +33,7 @@ func EmitLLMRequest(ctx context.Context, sink Sink, args LLMRequestArgs) string 
 }
 
 // LLMResponseArgs captures everything observable at the provider edge
-// BEFORE the orchestrator parses native tool calls or text-based tool
-// syntax.
+// BEFORE the orchestrator reads the response's tool calls.
 //
 // RawContent is the exact provider-emitted body; the helper sanitizes
 // UTF-8, computes the full-content SHA256, and stores the 4 KB excerpt

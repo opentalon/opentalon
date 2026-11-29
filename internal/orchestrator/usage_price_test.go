@@ -30,10 +30,11 @@ func TestRunRecordsTheSumOfTheCallPrices(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			llm := &scriptedUsageLLM{responses: []provider.CompletionResponse{
-				{Content: "call", Model: "m", Usage: provider.Usage{InputTokens: 1000, OutputTokens: 20, Price: tc.first}},
+				{ToolCalls: usageTestCall(), Model: "m", Usage: provider.Usage{InputTokens: 1000, OutputTokens: 20, Price: tc.first}},
 				{Content: "done", Model: "m", Usage: provider.Usage{InputTokens: 1100, OutputTokens: 30, Price: tc.last}},
 			}}
-			orch, sessID := setupOrchestrator(llm, callOn("call"))
+			orch, sessID := setupOrchestrator(llm)
+			alwaysIncludePlugins(t, orch, "gitlab")
 			usage := &usageSpy{}
 			orch.usageRecorder = usage
 
@@ -80,7 +81,7 @@ func TestDecideRowCarriesTheDecidersPrice(t *testing.T) {
 		Probabilities: map[string]float64{"match": 1, "mismatch": 0},
 		Usage:         decideprovider.Usage{InputTokens: 2_000_000, OutputTokens: 500_000}}}
 	usage := &usageSpy{}
-	orch := NewWithRules(&fakeLLM{}, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
+	orch := NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
 		OrchestratorOpts{UsageRecorder: usage, Deciders: decideprovider.NewRegistry(d)})
 	ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "ent1", Tariffs: map[string]profile.Tariff{
 		"snap": {Input: 0.5, Output: 2},
@@ -121,7 +122,7 @@ func TestDecideRowIsPricedByTheModelItsDeciderServes(t *testing.T) {
 				t.Fatal(err)
 			}
 			usage := &usageSpy{}
-			orch := NewWithRules(&fakeLLM{}, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
+			orch := NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
 				OrchestratorOpts{UsageRecorder: usage, Deciders: deciders})
 			ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "ent1", Tariffs: map[string]profile.Tariff{
 				"snap":      {Input: 9, Output: 9},

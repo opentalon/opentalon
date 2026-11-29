@@ -197,12 +197,12 @@ local function format_telegram(s)
   return format_html(s)
 end
 
--- Format [tool_call] and [tool_result] debug blocks that appear when
+-- Format the [call] and [result] debug lines that appear when
 -- orchestrator.show_tool_calls is enabled. Returns (formatted_debug, rest)
 -- where rest is the response body after the "---" separator.
 -- If no debug blocks are found, returns (nil, text).
 local function split_tool_debug(text)
-  -- The orchestrator prepends: tool_call/result lines + "\n\n---\n\n" + response
+  -- The orchestrator prepends: [call]/[result] lines + "\n\n---\n\n" + response
   local sep = text:find("\n\n%-%-%-%s*\n\n")
   if not sep then return nil, text end
 
@@ -210,8 +210,8 @@ local function split_tool_debug(text)
   local rest = text:sub(text:find("\n", sep + 3) or sep + 5)
   rest = rest:gsub("^%s+", "")
 
-  -- Only treat as debug if it actually contains [tool_call] lines
-  if not debug_part:find("%[tool_call%]") then
+  -- Only treat as debug if it actually contains [call] lines
+  if not debug_part:find("%[call%]") then
     return nil, text
   end
   return debug_part, rest
@@ -220,17 +220,17 @@ end
 local function format_tool_debug_slack(debug_part)
   local lines = {}
   for line in debug_part:gmatch("[^\n]+") do
-    -- [tool_call] plugin.action(args) -> blockquote with code
-    local tool = line:match("^%[tool_call%]%s*(.+)$")
+    -- [call] plugin__action(args) -> blockquote with code
+    local tool = line:match("^%[call%]%s*(.+)$")
     if tool then
       table.insert(lines, "> :wrench:  `" .. tool .. "`")
     else
-      -- [tool_result] content or [tool_result] error: msg
-      local err = line:match("^%[tool_result%] error:%s*(.+)$")
+      -- [result] content or [result] error: msg
+      local err = line:match("^%[result%] error:%s*(.+)$")
       if err then
         table.insert(lines, "> :x:  " .. err)
       else
-        local result = line:match("^%[tool_result%]%s*(.+)$")
+        local result = line:match("^%[result%]%s*(.+)$")
         if result then
           -- Truncate long results for readability
           if #result > 200 then
@@ -249,15 +249,15 @@ end
 local function format_tool_debug_html(debug_part)
   local lines = {}
   for line in debug_part:gmatch("[^\n]+") do
-    local tool = line:match("^%[tool_call%]%s*(.+)$")
+    local tool = line:match("^%[call%]%s*(.+)$")
     if tool then
       table.insert(lines, "<b>Tool:</b> <code>" .. tool .. "</code>")
     else
-      local err = line:match("^%[tool_result%] error:%s*(.+)$")
+      local err = line:match("^%[result%] error:%s*(.+)$")
       if err then
         table.insert(lines, "<b>Error:</b> " .. err)
       else
-        local result = line:match("^%[tool_result%]%s*(.+)$")
+        local result = line:match("^%[result%]%s*(.+)$")
         if result then
           if #result > 200 then
             result = result:sub(1, 200) .. "..."
@@ -275,15 +275,15 @@ end
 local function format_tool_debug_text(debug_part)
   local lines = {}
   for line in debug_part:gmatch("[^\n]+") do
-    local tool = line:match("^%[tool_call%]%s*(.+)$")
+    local tool = line:match("^%[call%]%s*(.+)$")
     if tool then
       table.insert(lines, "  Tool: " .. tool)
     else
-      local err = line:match("^%[tool_result%] error:%s*(.+)$")
+      local err = line:match("^%[result%] error:%s*(.+)$")
       if err then
         table.insert(lines, "  Error: " .. err)
       else
-        local result = line:match("^%[tool_result%]%s*(.+)$")
+        local result = line:match("^%[result%]%s*(.+)$")
         if result then
           if #result > 200 then
             result = result:sub(1, 200) .. "..."
@@ -301,15 +301,15 @@ end
 local function format_tool_debug_markdown(debug_part)
   local lines = {}
   for line in debug_part:gmatch("[^\n]+") do
-    local tool = line:match("^%[tool_call%]%s*(.+)$")
+    local tool = line:match("^%[call%]%s*(.+)$")
     if tool then
       table.insert(lines, "> **Tool:** `" .. tool .. "`")
     else
-      local err = line:match("^%[tool_result%] error:%s*(.+)$")
+      local err = line:match("^%[result%] error:%s*(.+)$")
       if err then
         table.insert(lines, "> **Error:** " .. err)
       else
-        local result = line:match("^%[tool_result%]%s*(.+)$")
+        local result = line:match("^%[result%]%s*(.+)$")
         if result then
           if #result > 200 then
             result = result:sub(1, 200) .. "..."
@@ -332,7 +332,7 @@ function format(text, response_format)
     return text
   end
 
-  -- Split off debug tool_call blocks (from show_tool_calls) before formatting.
+  -- Split off the debug lines (from show_tool_calls) before formatting.
   local debug_part, rest = split_tool_debug(text)
 
   local formatted

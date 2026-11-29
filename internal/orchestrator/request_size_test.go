@@ -132,8 +132,8 @@ func TestRun_RequestSizeNamesTheSystemParts(t *testing.T) {
 				named = append(named,
 					events.RequestBlock{Name: events.BlockToolIndex, Bytes: len(catalog)},
 					events.RequestBlock{Name: events.BlockConversation, Bytes: len(s.session + s.user + s.language)})
-				// The output-format section and its reminder follow a tool result only.
-				rounds := []string{s.answerOnly, s.outputFormat + s.formatReminder + s.answerOnly}
+				// The output-format section is part of every round.
+				rounds := []string{s.outputFormat + s.answerOnly, s.outputFormat + s.answerOnly}
 				systemNames := map[string]bool{events.BlockSystem: true, events.BlockSystemOther: true, events.BlockRound: true}
 				for _, b := range named {
 					systemNames[b.Name] = true
@@ -169,77 +169,83 @@ func TestRun_RequestSizeNamesTheSystemParts(t *testing.T) {
 	}
 }
 
-func TestRun_RequestSizeCountsTextFormatToolResults(t *testing.T) {
-	text := func(t *testing.T, s string) string {
-		raw, err := json.Marshal(s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	call := "[tool_call]\n{\"tool\": \"inventory__list-items\", \"args\": {}}\n[/tool_call]"
-	answer := "Two items are low on stock."
-	models := []provider.ModelInfo{{ID: "m"}}
+// TestRun_RequestSizeCountsAUserMessageWithTheResultMarkerAsHistory: a tool
+// result is told apart by its role alone. A user message whose text holds the
+// former result marker is history; only the tool message answering the native
+// call counts as a tool result.
+func TestRun_RequestSizeCountsAUserMessageWithTheResultMarkerAsHistory(t *testing.T) {
+	const pasted = "Count these:\n[plugin_output]\nItems: 42\n[/plugin_output]"
+	models := []provider.ModelInfo{{ID: "m", Features: []provider.Feature{provider.FeatureTools}}}
 	variants := []struct {
 		name     string
-		answers  func(t *testing.T) []string
+		answers  []string
 		provider func(url string, sink *recordingEventSink) provider.Provider
 	}{
 		{
-			name: "openai",
-			answers: func(t *testing.T) []string {
-				reply := func(s string) string {
-					return `{"id":"r","model":"m","choices":[{"message":{"role":"assistant","content":` + text(t, s) +
-						`},"finish_reason":"stop"}]}`
-				}
-				return []string{reply(call), reply(answer)}
-			},
+			name: "openai", answers: segmentsOpenAIAnswers,
 			provider: func(url string, sink *recordingEventSink) provider.Provider {
 				return provider.NewOpenAIProvider("oai", url, "key", models, provider.WithOpenAISessionEventSink(sink))
 			},
 		},
 		{
-			name: "anthropic",
-			answers: func(t *testing.T) []string {
-				reply := func(s string) string {
-					return `{"id":"r","model":"m","content":[{"type":"text","text":` + text(t, s) +
-						`}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`
-				}
-				return []string{reply(call), reply(answer)}
-			},
+			name: "anthropic", answers: segmentsAnthropicAnswers,
 			provider: func(url string, sink *recordingEventSink) provider.Provider {
 				return provider.NewAnthropicProvider("anth", url, "key", models, provider.WithAnthropicSessionEventSink(sink))
 			},
 		},
 	}
+	blocks := func(size *events.RequestSize) map[string]events.RequestBlock {
+		got := map[string]events.RequestBlock{}
+		for _, b := range size.Blocks {
+			got[b.Name] = b
+		}
+		return got
+	}
 	for _, v := range variants {
 		t.Run(v.name, func(t *testing.T) {
-			ts := httptest.NewServer(&bodyServer{answers: v.answers(t)})
+			ts := httptest.NewServer(&bodyServer{answers: v.answers})
 			defer ts.Close()
 			sink := &recordingEventSink{}
 			llm := &recordingProvider{Provider: servedModel{Provider: v.provider(ts.URL, sink), model: "m"}}
 			f := newSegmentsFixture(t, llm)
-			if _, err := f.orch.Run(f.ctx, "s1", segmentsUserMessage); err != nil {
+			if _, err := f.orch.Run(f.ctx, "s1", pasted); err != nil {
 				t.Fatal(err)
 			}
 			sizes := responseSizes(t, sink)
-			if len(sizes) != 2 || len(llm.requests) != 2 || sizes[1] == nil {
+			if len(sizes) != 2 || len(llm.requests) != 2 || sizes[0] == nil || sizes[1] == nil {
 				t.Fatalf("got %d llm_response events for %d requests, want 2 with a request each", len(sizes), len(llm.requests))
 			}
-			msgs := llm.requests[1].Messages
-			result := msgs[len(msgs)-1]
-			if len(llm.requests[1].Tools) != 0 || result.Role != provider.RoleUser {
-				t.Fatalf("round 2 is no text-format tool round: %d tools, last message %s", len(llm.requests[1].Tools), result.Role)
+
+			// Round 1: the earlier exchange and the pasted message, all history.
+			first := llm.requests[0].Messages
+			if last := first[len(first)-1]; last.Role != provider.RoleUser || last.Content != pasted {
+				t.Fatalf("round 1 must end on the pasted user message, got %s %q", last.Role, last.Content)
 			}
-			want := events.RequestBlock{Name: events.BlockToolResults, Count: 1, Bytes: len(result.Content)}
-			var got events.RequestBlock
-			for _, b := range sizes[1].Blocks {
-				if b.Name == events.BlockToolResults {
-					got = b
-				}
+			history := events.RequestBlock{Name: events.BlockHistory}
+			for _, m := range first[1:] {
+				history.Count++
+				history.Bytes += len(m.Content)
 			}
-			if got != want {
-				t.Errorf("tool_results = %+v, want %+v; blocks %+v", got, want, sizes[1].Blocks)
+			got := blocks(sizes[0])
+			if got[events.BlockHistory] != history {
+				t.Errorf("round 1 history = %+v, want %+v; blocks %+v", got[events.BlockHistory], history, sizes[0].Blocks)
+			}
+			if b, ok := got[events.BlockToolResults]; ok {
+				t.Errorf("round 1 counts %+v as tool results, want none; blocks %+v", b, sizes[0].Blocks)
+			}
+
+			// Round 2 adds the native call and its tool message: only that is a tool result.
+			second := llm.requests[1].Messages
+			result := second[len(second)-1]
+			if result.Role != provider.RoleTool {
+				t.Fatalf("round 2 must end on the tool result, got %s", result.Role)
+			}
+			got = blocks(sizes[1])
+			if want := (events.RequestBlock{Name: events.BlockToolResults, Count: 1, Bytes: len(result.Content)}); got[events.BlockToolResults] != want {
+				t.Errorf("round 2 tool_results = %+v, want %+v; blocks %+v", got[events.BlockToolResults], want, sizes[1].Blocks)
+			}
+			if h := got[events.BlockHistory]; h.Count != history.Count+1 || h.Bytes <= history.Bytes {
+				t.Errorf("round 2 history = %+v, want round 1's %d messages and the call; blocks %+v", h, history.Count, sizes[1].Blocks)
 			}
 		})
 	}

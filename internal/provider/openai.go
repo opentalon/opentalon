@@ -980,8 +980,7 @@ func (p *OpenAIProvider) toOAIRequest(req *CompletionRequest) (oaiRequest, error
 			oai.ReasoningEffort = "medium" // default effort
 		}
 	}
-	// Native tool calling: pass tool definitions so the LLM returns
-	// structured tool_calls instead of text-based [tool_call] blocks.
+	// Pass the tool definitions so the LLM returns structured tool_calls.
 	for _, t := range req.Tools {
 		oai.Tools = append(oai.Tools, oaiTool{
 			Type:     "function",

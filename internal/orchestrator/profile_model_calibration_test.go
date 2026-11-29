@@ -37,7 +37,7 @@ func TestCalibrationObservesTheAnsweringModel(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sessions := state.NewSessionStore("")
 			sessions.Create(state.SessionParams{ID: "s1"})
-			o := NewWithRules(answeringLLM{ref: tc.answeredBy}, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{})
+			o := NewWithRules(answeringLLM{ref: tc.answeredBy}, NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 			ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "e1", Model: "anthropic/claude-x"})
 			if _, err := o.Run(ctx, "s1", "Hi"); err != nil {
 				t.Fatal(err)
@@ -59,7 +59,7 @@ func TestCalibrationObservesTheAnsweringModel(t *testing.T) {
 func TestCalibrationLearnsTheRatioOfTheRawEstimate(t *testing.T) {
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	o := NewWithRules(answeringLLM{ref: "default/default-model", ratio: 1.6}, DefaultParser, NewToolRegistry(),
+	o := NewWithRules(answeringLLM{ref: "default/default-model", ratio: 1.6}, NewToolRegistry(),
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 	o.calibrators.observe("anthropic/claude-x", 100, 200)
 	ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "e1", Model: "anthropic/claude-x"})

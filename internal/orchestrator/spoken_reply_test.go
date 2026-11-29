@@ -49,8 +49,6 @@ func (r *metadataRecorder) last(role provider.Role) recordedMessage {
 }
 
 func TestSplitSpoken(t *testing.T) {
-	const call = `[tool_call]{"tool":"p__a","args":{}}[/tool_call]`
-	const argWithMarkers = `[tool_call]{"tool":"p__a","args":{"text":"<spoken>x</spoken>"}}[/tool_call]`
 	cases := []struct{ reply, spoken, rest, shown string }{
 		{"<spoken>Zwei gefunden.</spoken>\nHier die Liste:\n- A", "Zwei gefunden.", "Hier die Liste:\n- A", "Hier die Liste:\n- A"},
 		{"  <spoken> Fertig. </spoken>  Angelegt.", "Fertig.", "Angelegt.", "Angelegt."},
@@ -62,21 +60,6 @@ func TestSplitSpoken(t *testing.T) {
 		{"<spoken>Erstens.</spoken><spoken>Zweitens.</spoken>Antwort.</spoken>", "Erstens.", "Antwort.", "Antwort."},
 		{"<spoken>A<spoken>B</spoken>C</spoken>D", "ABC", "D", "D"},
 		{"<spoken>A<spoken>B</spoken>C", "", "", "ABC"},
-		{"<spoken>Ich sehe nach. " + call + "</spoken>Antwort.", "Ich sehe nach.", "Antwort.", "Antwort."},
-		{"<spoken>A<spoken>B</spoken>" + call + "</spoken>Antwort.", "AB", "Antwort.", "Antwort."},
-		{"<spoken>A[tool_call]{\"t\":\"</spoken>\"}[/tool_call]" + call + "</spoken>Antwort.", "A", "Antwort.", "Antwort."},
-		{"<spoken>" + call, "", "", ""},
-		{"<spoken>Erledigt. <invoke name=\"p__a\"><parameter name=\"id\">7</parameter></invoke></spoken>", "Erledigt.", "", "Erledigt."},
-		{"[plugin_output]<spoken>geheim</spoken>[/plugin_output]Erledigt.", "",
-			"[plugin_output]<spoken>geheim</spoken>[/plugin_output]Erledigt.", "[plugin_output]<spoken>geheim</spoken>[/plugin_output]Erledigt."},
-		{argWithMarkers, "", argWithMarkers, argWithMarkers},
-		{"<invoke name=\"q__a\"/><spoken>A</spoken>B", "A", "<invoke name=\"q__a\"/> B", "<invoke name=\"q__a\"/> B"},
-		{"<invoke name=\"q__a\"/><spoken>A</spoken><invoke name=\"q__b\"></invoke>B", "A",
-			"<invoke name=\"q__a\"/> <invoke name=\"q__b\"></invoke>B", "<invoke name=\"q__a\"/> <invoke name=\"q__b\"></invoke>B"},
-		{"Hallo. <invoke name=\"q__a\"><spoken>A</spoken>", "", "Hallo. <invoke name=\"q__a\">", "Hallo. <invoke name=\"q__a\">"},
-		{"<spoken>A <invoke name=\"q__a\"/>B</spoken>", "A B", "", "A B"},
-		{"Hallo. [plugin_output]x <spoken>geheim</spoken>Danke.", "", "Hallo. [plugin_output]x Danke.", "Hallo. [plugin_output]x Danke."},
-		{"Hallo. [plugin_output]x<spoken>geheim</spoken>Danke.", "", "Hallo. [plugin_output]xDanke.", "Hallo. [plugin_output]xDanke."},
 		{"Erledigt.<spoken>Gespeichert.</spoken>Die Liste.", "Gespeichert.", "Erledigt. Die Liste.", "Erledigt. Die Liste."},
 		{"Erledigt.</spoken>Die Liste.", "", "Erledigt. Die Liste.", "Erledigt. Die Liste."},
 		{"Erledigt.<spoken>Ich habe gespeichert", "", "Erledigt.", "Erledigt. Ich habe gespeichert"},
@@ -87,28 +70,11 @@ func TestSplitSpoken(t *testing.T) {
 			t.Errorf("splitSpoken(%q) = %q, %q, %q; want %q, %q, %q", c.reply, spoken, rest, shown, c.spoken, c.rest, c.shown)
 		}
 	}
-	const bare = `{"tool":"p__a","args":{"text":"Vorher <spoken>bleibt</spoken> nachher <spoken>offen"}}`
-	for _, reply := range []string{
-		" " + bare + " ",
-		"<spoken>Ich speichere.</spoken>\n" + bare,
-		"<spoken>Ich speichere.</spoken>" + bare + "<spoken>Ich speichere.</spoken>",
-		bare + " <spoken>Ich speichere.</spoken>\n",
-	} {
-		if _, rest, shown := splitSpoken(reply); rest != bare || shown != bare {
-			t.Errorf("a bare JSON call in %q changed: %q, %q", reply, rest, shown)
-		}
-	}
-	if spoken, _, _ := splitSpoken(bare); spoken != "" {
-		t.Errorf("an argument of a bare JSON call is read: %q", spoken)
-	}
-	if spoken, _, _ := splitSpoken("<spoken>Ich speichere.</spoken>" + bare); spoken != "Ich speichere." {
-		t.Errorf("the spoken version before a bare JSON call is %q", spoken)
-	}
 }
 
 func TestALongSpokenOnlyReplyStaysWholeAndIsNotRead(t *testing.T) {
 	long := strings.TrimSpace(strings.Repeat("Das ist ein langer Satz. ", 30))
-	orch, sessionID := setupOrchestrator(&fakeLLM{responses: []string{"<spoken>" + long + "</spoken>"}}, DefaultParser)
+	orch, sessionID := setupOrchestrator(&fakeLLM{responses: []string{"<spoken>" + long + "</spoken>"}})
 	result, err := orch.Run(actor.WithSpokenReply(context.Background()), sessionID, "Erzähl")
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +107,7 @@ func TestEveryWayASpokenTurnEndsSaysWhatToRead(t *testing.T) {
 }
 
 func TestASpokenTurnsErrorIsNotRead(t *testing.T) {
-	orch, sessionID := setupOrchestrator(&fakeLLM{}, DefaultParser)
+	orch, sessionID := setupOrchestrator(&fakeLLM{})
 	result, err := orch.Run(actor.WithSpokenReply(context.Background()), sessionID, "")
 	if err != nil {
 		t.Fatal(err)
@@ -155,11 +121,8 @@ func TestASpokenTurnsErrorIsNotRead(t *testing.T) {
 
 func TestAGivenUpSpokenTurnIsStoredWithWhatIsRead(t *testing.T) {
 	t.Parallel() // the empty-response retries back off for 15 seconds
-	responses := make([]string, 6)
-	for i := range responses {
-		responses[i] = unparseableToolBlock
-	}
-	orch, sessionID := setupOrchestrator(&fakeLLM{responses: responses}, &fakeParser{parseFn: func(string) []ToolCall { return nil }})
+	// Six replies with neither text nor a call: the first and its five retries.
+	orch, sessionID := setupOrchestrator(&fakeLLM{responses: make([]string, 6)})
 	rec := &metadataRecorder{SessionStoreInterface: orch.sessions}
 	orch.sessions = rec
 
@@ -174,24 +137,9 @@ func TestAGivenUpSpokenTurnIsStoredWithWhatIsRead(t *testing.T) {
 	}
 }
 
-func TestAProtocolBlockIsNoMoreReadThanShown(t *testing.T) {
-	llm := &fakeLLM{responses: []string{"<spoken>Erledigt. [plugin_output]geheim[/plugin_output]</spoken>Erledigt."}}
-	orch, sessionID := setupOrchestrator(llm, DefaultParser)
-	result, err := orch.Run(actor.WithSpokenReply(context.Background()), sessionID, "Leg an")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := result.Metadata[SpokenMetadataKey]; got != "Erledigt." {
-		t.Errorf("spoken = %q, want it without the protocol block", got)
-	}
-	if meta := spokenMetadata(actor.WithSpokenReply(context.Background()), "[tool_call]x[/tool_call]"); meta[SpokenMissingMetadataKey] != "true" {
-		t.Errorf("a spoken version that is only a protocol block: %v; want spoken_missing", meta)
-	}
-}
-
 func TestSpokenTurnSendsAndStoresTheSpokenVersionApart(t *testing.T) {
 	llm := &fakeLLM{responses: []string{"<spoken>Ich habe zwei Akkuschrauber gefunden, die Liste steht im Chat.</spoken>\nHier die Liste:\n- A\n- B"}}
-	orch, sessionID := setupOrchestrator(llm, DefaultParser)
+	orch, sessionID := setupOrchestrator(llm)
 	rec := &metadataRecorder{SessionStoreInterface: orch.sessions}
 	orch.sessions = rec
 
@@ -239,7 +187,6 @@ func TestSpokenClaimedTurnStoresItsInputUnderItsClaim(t *testing.T) {
 				t.Fatalf("ReserveNote = %v, %v", result, err)
 			}
 			orch := NewWithRules(&fakeLLM{responses: []string{"<spoken>Notiert.</spoken>\nNotiert."}},
-				&fakeParser{parseFn: func(string) []ToolCall { return nil }},
 				NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 			rec := &metadataRecorder{SessionStoreInterface: orch.sessions}
 			orch.sessions = rec
@@ -271,7 +218,7 @@ func TestSpokenClaimedTurnStoresItsInputUnderItsClaim(t *testing.T) {
 }
 
 func TestASpokenVersionAloneIsAlsoTheShownReply(t *testing.T) {
-	orch, sessionID := setupOrchestrator(&fakeLLM{responses: []string{"<spoken>Erledigt, der Akkuschrauber ist angelegt.</spoken>"}}, DefaultParser)
+	orch, sessionID := setupOrchestrator(&fakeLLM{responses: []string{"<spoken>Erledigt, der Akkuschrauber ist angelegt.</spoken>"}})
 	result, err := orch.Run(actor.WithSpokenReply(context.Background()), sessionID, "Leg ihn an")
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +229,7 @@ func TestASpokenVersionAloneIsAlsoTheShownReply(t *testing.T) {
 }
 
 func TestSpokenTurnWithoutASpokenVersionIsMarkedAndStaysSilent(t *testing.T) {
-	orch, sessionID := setupOrchestrator(&fakeLLM{responses: []string{"Hier die Liste:\n- A"}}, DefaultParser)
+	orch, sessionID := setupOrchestrator(&fakeLLM{responses: []string{"Hier die Liste:\n- A"}})
 	rec := &metadataRecorder{SessionStoreInterface: orch.sessions}
 	orch.sessions = rec
 
@@ -299,7 +246,7 @@ func TestSpokenTurnWithoutASpokenVersionIsMarkedAndStaysSilent(t *testing.T) {
 }
 
 func TestTypedTurnIsLeftAsItWas(t *testing.T) {
-	orch, sessionID := setupOrchestrator(&fakeLLM{responses: []string{"Angelegt."}}, DefaultParser)
+	orch, sessionID := setupOrchestrator(&fakeLLM{responses: []string{"Angelegt."}})
 	rec := &metadataRecorder{SessionStoreInterface: orch.sessions}
 	orch.sessions = rec
 
@@ -330,12 +277,12 @@ func (r *recordingLLM) Complete(ctx context.Context, req *provider.CompletionReq
 
 func TestTheSpokenInstructionReachesTheModelInTheFirstRoundBehindTheCachedPrefix(t *testing.T) {
 	typedLLM := &recordingLLM{fakeLLM: fakeLLM{responses: []string{"Hallo."}}}
-	typed, typedSession := setupOrchestrator(typedLLM, DefaultParser)
+	typed, typedSession := setupOrchestrator(typedLLM)
 	if _, err := typed.Run(context.Background(), typedSession, "Hallo"); err != nil {
 		t.Fatal(err)
 	}
 	spokenLLM := &recordingLLM{fakeLLM: fakeLLM{responses: []string{"<spoken>Hallo.</spoken>Hallo."}}}
-	spoken, spokenSession := setupOrchestrator(spokenLLM, DefaultParser)
+	spoken, spokenSession := setupOrchestrator(spokenLLM)
 	if _, err := spoken.Run(actor.WithSpokenReply(context.Background()), spokenSession, "Hallo"); err != nil {
 		t.Fatal(err)
 	}
@@ -352,32 +299,33 @@ func TestTheSpokenInstructionReachesTheModelInTheFirstRoundBehindTheCachedPrefix
 }
 
 func TestAToolCallingResponseHandsNoSpokenVersionOn(t *testing.T) {
-	var parsed []string
-	parser := &fakeParser{parseFn: func(response string) []ToolCall {
-		parsed = append(parsed, response)
-		if len(parsed) == 1 {
-			return []ToolCall{{ID: "1", Plugin: "gitlab", Action: "analyze_code", Args: map[string]string{"repo": "myrepo"}, FromLLM: true}}
-		}
-		return nil
+	call := callOf("1", "p__lookup", nil)
+	call.Content = "<spoken>Ich sehe nach.</spoken>"
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
+		call,
+		{Content: "<spoken>Keine Fehler gefunden.</spoken>Keine Fehler in myrepo."},
 	}}
-	llm := &fakeLLM{responses: []string{
-		"<spoken>Ich sehe nach.</spoken>[tool_call] gitlab__analyze_code",
-		"<spoken>Keine Fehler gefunden.</spoken>Keine Fehler in myrepo.",
-	}}
-	orch, sessionID := setupOrchestrator(llm, parser)
+	executor := &countingExecutor{}
+	orch, sessionID := lookupOrchestrator(t, llm, executor)
 
 	result, err := orch.Run(actor.WithSpokenReply(context.Background()), sessionID, "Prüf myrepo")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, response := range parsed {
-		if strings.Contains(response, spokenOpen) {
-			t.Errorf("the parser saw a spoken version: %q", response)
+	if executor.count != 1 || len(llm.requests) != 2 {
+		t.Fatalf("calls run %d, model requests %d; want the call run and one more round", executor.count, len(llm.requests))
+	}
+	carriesSpoken := func(m provider.Message) bool {
+		return strings.Contains(m.Content, spokenOpen) || strings.Contains(m.Content, "Ich sehe nach.")
+	}
+	for _, m := range llm.requests[1].Messages {
+		if m.Role != provider.RoleSystem && carriesSpoken(m) {
+			t.Errorf("the next round hands the model a spoken version back in a %s message: %q", m.Role, m.Content)
 		}
 	}
 	sess, _ := orch.sessions.Get(sessionID)
 	for _, m := range sess.Messages {
-		if strings.Contains(m.Content, spokenOpen) || strings.Contains(m.Content, "Ich sehe nach.") {
+		if carriesSpoken(m) {
 			t.Errorf("stored %s message carries a spoken version: %q", m.Role, m.Content)
 		}
 	}
@@ -387,7 +335,7 @@ func TestAToolCallingResponseHandsNoSpokenVersionOn(t *testing.T) {
 }
 
 func TestAnEmptySpokenVersionIsAnEmptyResponse(t *testing.T) {
-	orch, sessionID := setupOrchestrator(&fakeLLM{responses: []string{"<spoken></spoken>", "Angelegt."}}, DefaultParser)
+	orch, sessionID := setupOrchestrator(&fakeLLM{responses: []string{"<spoken></spoken>", "Angelegt."}})
 
 	result, err := orch.Run(actor.WithSpokenReply(context.Background()), sessionID, "Leg an")
 	if err != nil {
@@ -398,120 +346,114 @@ func TestAnEmptySpokenVersionIsAnEmptyResponse(t *testing.T) {
 	}
 }
 
-// lookupOrchestrator answers with llm in a session where p__lookup runs on executor.
-func lookupOrchestrator(t *testing.T, llm LLMClient, parser ToolCallParser, executor *countingExecutor) (*Orchestrator, string) {
+// lookupOrchestrator answers with llm in a session where p__lookup runs on
+// executor. p__lookup is in every request's tools, so a call to it runs.
+func lookupOrchestrator(t *testing.T, llm LLMClient, executor *countingExecutor) (*Orchestrator, string) {
 	t.Helper()
 	registry := NewToolRegistry()
-	if err := registry.Register(PluginCapability{Name: "p", Actions: []Action{{Name: "lookup", Description: "Looks up."}}}, executor); err != nil {
+	if err := registry.Register(PluginCapability{Name: "p", Actions: []Action{native(Action{Name: "lookup", Description: "Looks up."})}}, executor); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	return NewWithRules(llm, parser, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{}), "s1"
+	return NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{}), "s1"
 }
 
-func TestWhatASpokenBlockHoldsIsNeverRunAsACall(t *testing.T) {
-	const call = `[tool_call]{"tool":"p__lookup","args":{}}[/tool_call]`
+// A reply with text and no call is the answer as the model wrote it, in a
+// written turn and in a spoken one, whatever the text looks like: text in the
+// form of a call runs no tool, loses nothing and is not asked for again.
+func TestAReplyWithoutACallIsTheAnswerAsWritten(t *testing.T) {
+	const tagged = `[tool_call] {"tool":"p__lookup","args":{}} [/tool_call]`
+	const bare = `{"tool":"p__lookup","args":{}}`
+	written, spoken := context.Background(), actor.WithSpokenReply(context.Background())
 	for _, c := range []struct {
-		name      string
-		responses []string
-		shown     string
+		name               string
+		ctx                context.Context
+		reply, shown, read string
 	}{
-		{"closed", []string{"<spoken>" + call + "</spoken>", "Fertig."}, "Fertig."},
-		{"unclosed", []string{"<spoken>" + call, "Fertig."}, "Fertig."},
-		{"nested", []string{"<spoken>A<spoken>B</spoken>" + call + "</spoken>Fertig.", "Fertig."}, "Fertig."},
-		{"bare invoke", []string{`<spoken>Fertig. <invoke name="p__lookup"><parameter name="id">geheim</parameter></invoke></spoken>`, "Fertig."}, "Fertig."},
-		{"bare JSON", []string{`<spoken>{"tool":"p__lookup","args":{}}</spoken>`, "Fertig."}, ""},
-		{"unclosed bare JSON", []string{`<spoken>{"tool":"p__lookup","args":{}}`, "Fertig."}, ""},
-		{"after a self-closing invoke", []string{`<invoke name="q__noop"/><spoken>` + call + "</spoken>", "Fertig."}, "Fertig."},
-		{"between a self-closing and a closed invoke", []string{`<invoke name="q__noop"/><spoken>` + call + `</spoken><invoke name="q__noop"></invoke>`, "Fertig."}, "Fertig."},
-		{"an invoke in a spoken block after a self-closing one", []string{`<invoke name="q__noop"/><spoken><invoke name="p__lookup"></invoke></spoken>`, "Fertig."}, "Fertig."},
-		{"behind a marker in a call", []string{`<spoken>[tool_call]{"tool":"q__noop","args":{"t":"</spoken>"}}[/tool_call]` + call + "</spoken>Fertig.", "Fertig."}, "Fertig."},
+		{"written", written, "Angelegt.", "Angelegt.", ""},
+		{"written, a tagged call", written, tagged, tagged, ""},
+		{"written, a bare call", written, bare, bare, ""},
+		{"spoken", spoken, "<spoken>Angelegt.</spoken>Der Akkuschrauber ist angelegt.", "Der Akkuschrauber ist angelegt.", "Angelegt."},
+		{"spoken, a tagged call", spoken, "<spoken>Ich sehe nach.</spoken>" + tagged, tagged, "Ich sehe nach."},
+		{"spoken, a bare call", spoken, "<spoken>Ich sehe nach.</spoken>\n" + bare, bare, "Ich sehe nach."},
+		{"spoken, a placeholder for a result", spoken, "<spoken>Es gibt {{result.items.count}} Objekte.</spoken>Hier die Treffer.",
+			"Hier die Treffer.", "Es gibt {{result.items.count}} Objekte."},
 	} {
-		// A trailing answer lets a regression that runs the call end its turn.
-		executor := &countingExecutor{}
-		orch, sessionID := lookupOrchestrator(t, &fakeLLM{responses: c.responses}, DefaultParser, executor)
-		result, err := orch.Run(actor.WithSpokenReply(context.Background()), sessionID, "Schau nach")
-		if err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		if executor.count != 0 || (c.shown != "" && result.Response != c.shown) || strings.Contains(result.Metadata[SpokenMetadataKey], "geheim") {
-			t.Errorf("%s: calls run %d, reply %q, metadata %v; want no call", c.name, executor.count, result.Response, result.Metadata)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			llm := &scriptedLLM{rounds: []provider.CompletionResponse{{Content: c.reply}}}
+			executor := &countingExecutor{}
+			orch, sessionID := lookupOrchestrator(t, llm, executor)
+
+			result, err := orch.Run(c.ctx, sessionID, "Schau nach")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if llm.calls != 1 || executor.count != 0 {
+				t.Errorf("model asked %d time(s), calls run %d; want the model asked once and no call", llm.calls, executor.count)
+			}
+			if result.Response != c.shown {
+				t.Errorf("shown %q, want %q", result.Response, c.shown)
+			}
+			sess, _ := orch.sessions.Get(sessionID)
+			if last := sess.Messages[len(sess.Messages)-1]; last.Role != provider.RoleAssistant || last.Content != c.shown {
+				t.Errorf("stored reply = %s %q, want the assistant's %q", last.Role, last.Content, c.shown)
+			}
+			read, ok := result.Metadata[SpokenMetadataKey]
+			if c.read == "" && ok {
+				t.Errorf("a written turn's reply is read: %v", result.Metadata)
+			}
+			if c.read != "" && read != c.read {
+				t.Errorf("read %q, want %q", read, c.read)
+			}
+		})
 	}
 }
 
-func TestTextAfterASelfClosingInvokeInASpokenBlockIsKept(t *testing.T) {
-	for _, c := range []struct{ response, kept string }{
-		{`<spoken>The export finished. <invoke name="p__lookup"/>The backup failed.</spoken>`, "The backup failed."},
-		{`<spoken><invoke name="p__lookup"/>The next appointment is Monday.</spoken>`, "The next appointment is Monday."},
-	} {
-		executor := &countingExecutor{}
-		orch, sessionID := lookupOrchestrator(t, &fakeLLM{responses: []string{c.response, "Fertig."}}, DefaultParser, executor)
-		rec := &metadataRecorder{SessionStoreInterface: orch.sessions}
-		orch.sessions = rec
-		result, err := orch.Run(actor.WithSpokenReply(context.Background()), sessionID, "Wie steht es?")
-		if err != nil {
-			t.Fatalf("%q: %v", c.response, err)
-		}
-		reply := rec.last(provider.RoleAssistant)
-		for what, got := range map[string]string{
-			"shown":         result.Response,
-			"stored":        reply.msg.Content,
-			"spoken":        result.Metadata[SpokenMetadataKey],
-			"stored spoken": reply.meta[SpokenMetadataKey],
-		} {
-			if !strings.Contains(got, c.kept) || strings.Contains(got, "<invoke") {
-				t.Errorf("%q: %s = %q; want it to keep %q, without the invoke", c.response, what, got, c.kept)
-			}
-		}
-		if executor.count != 0 {
-			t.Errorf("%q: calls run %d; want none", c.response, executor.count)
-		}
-	}
-}
-
-// Extraction (splitSpoken) and filtering (withoutProtocol) cut a text at the
-// same protocol blocks. The parts of each text alternate between text outside
-// any protocol block and a protocol block.
-func TestExtractionAndFilteringCutAtTheSameProtocolBlocks(t *testing.T) {
+// A reply with neither text nor a call is asked for again with the hint, which
+// is not stored, and the next reply is the answer.
+func TestAnEmptyReplyIsAskedForAgainWithTheHint(t *testing.T) {
 	for _, c := range []struct {
-		name  string
-		parts []string
+		name                string
+		ctx                 context.Context
+		answer, shown, read string
 	}{
-		{"closing tag", []string{"Vorher. ", `[tool_call]{"tool":"p__a","args":{}}[/tool_call]`, " Danach."}},
-		{"self-closing", []string{"Vorher. ", `<invoke name="p__a"/>`, " Danach."}},
-		{"unclosed", []string{"Vorher. ", `[plugin_output]{"n":1} Danach.`}},
-		{"unclosed invoke", []string{"Vorher. ", `<invoke name="p__a"><parameter name="id">7</parameter> Danach.`}},
-		{"nested", []string{"Vorher. ", `<function_calls><invoke name="p__a"><parameter name="id">7</parameter></invoke></function_calls>`, " Danach."}},
-		{"a self-closing one inside a closed one", []string{"Vorher. ", `[plugin_output]<invoke name="p__a"/>x[/plugin_output]`, " Danach."}},
-		{"an unclosed one inside a closed one", []string{"Vorher. ", `<invoke name="p__a">[tool_call]x</invoke>`, " Mitte [/tool_call] Danach."}},
-		{"a self-closing one followed by a later closing tag", []string{"Vorher. ", `<invoke name="p__a"/>`, " Mitte. ", `<invoke name="p__b"></invoke>`, " Danach."}},
+		{"written", context.Background(), "Angelegt.", "Angelegt.", ""},
+		{"spoken", actor.WithSpokenReply(context.Background()),
+			"<spoken>Angelegt.</spoken>Der Akkuschrauber ist angelegt.", "Der Akkuschrauber ist angelegt.", "Angelegt."},
 	} {
-		var text, outside, blocks, probed strings.Builder
-		for i, part := range c.parts {
-			text.WriteString(part)
-			if i%2 == 0 {
-				outside.WriteString(part)
-				probed.WriteString(spokenOpen + part + spokenClose)
-			} else {
-				if touching(blocks.String(), part) {
-					blocks.WriteByte(' ')
-				}
-				blocks.WriteString(part)
-				probed.WriteString(part)
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel() // the retry backs off for a second
+			llm := &scriptedLLM{rounds: []provider.CompletionResponse{{}, {Content: c.answer}}}
+			executor := &countingExecutor{}
+			orch, sessionID := lookupOrchestrator(t, llm, executor)
+
+			result, err := orch.Run(c.ctx, sessionID, "Leg an")
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		if got := withoutProtocol(text.String(), false); got != outside.String() {
-			t.Errorf("%s: filtering keeps %q, want %q", c.name, got, outside.String())
-		}
-		// Every text outside the blocks, put in a spoken block: extraction takes
-		// each one out and keeps exactly the blocks for the parser, two that would
-		// touch separated by a space.
-		spoken, rest, _ := splitSpoken(probed.String())
-		if want := strings.TrimSpace(blocks.String()); spoken != strings.TrimSpace(c.parts[0]) || rest != want {
-			t.Errorf("%s: extraction = %q, %q; want %q, %q", c.name, spoken, rest, strings.TrimSpace(c.parts[0]), want)
-		}
+			if llm.calls != 2 || executor.count != 0 {
+				t.Fatalf("model asked %d time(s), calls run %d; want the model asked twice and no call", llm.calls, executor.count)
+			}
+			retry := llm.requests[1].Messages
+			if last := retry[len(retry)-1]; last.Role != provider.RoleUser || last.Content != emptyReplyHint {
+				t.Errorf("the second request ends on %s %q, want the empty-reply hint", last.Role, last.Content)
+			}
+			if result.Response != c.shown {
+				t.Errorf("shown %q, want %q", result.Response, c.shown)
+			}
+			read, ok := result.Metadata[SpokenMetadataKey]
+			if c.read == "" && ok {
+				t.Errorf("a written turn's reply is read: %v", result.Metadata)
+			}
+			if c.read != "" && read != c.read {
+				t.Errorf("read %q, want %q", read, c.read)
+			}
+			sess, _ := orch.sessions.Get(sessionID)
+			if countContent(sess.Messages, emptyReplyHint) != 0 {
+				t.Errorf("the hint was stored: %+v", sess.Messages)
+			}
+		})
 	}
 }
 
@@ -523,21 +465,26 @@ func (e *argsExecutor) Execute(_ context.Context, call ToolCall) ToolResult {
 	return ToolResult{CallID: call.ID, Content: "ok"}
 }
 
-func TestABareJSONCallKeepsItsArgumentsInASpokenTurn(t *testing.T) {
+func TestACallKeepsItsArgumentsInASpokenTurn(t *testing.T) {
 	registry := NewToolRegistry()
 	executor := &argsExecutor{}
-	if err := registry.Register(PluginCapability{Name: "p", Actions: []Action{{Name: "save", Parameters: []Parameter{{Name: "text"}}}}}, executor); err != nil {
+	if err := registry.Register(PluginCapability{Name: "p", Actions: []Action{native(Action{Name: "save", Parameters: []Parameter{{Name: "text"}}})}}, executor); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	const call = `{"tool":"p__save","args":{"text":"Vorher <spoken>bleibt</spoken> nachher"}}`
-	llm := &fakeLLM{responses: []string{
-		call, "Gespeichert.",
-		"<spoken>Ich speichere.</spoken>" + call, "Gespeichert.",
-		"<spoken>Ich speichere.</spoken>" + call + "<spoken>Ich speichere.</spoken>", "Gespeichert.",
+	const text = "Vorher <spoken>bleibt</spoken> nachher"
+	save := func(id, beside string) provider.CompletionResponse {
+		r := callOf(id, "p__save", map[string]string{"text": text})
+		r.Content = beside
+		return r
+	}
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
+		save("c1", ""), {Content: "Gespeichert."},
+		save("c2", "<spoken>Ich speichere.</spoken>"), {Content: "Gespeichert."},
+		save("c3", "<spoken>Ich speichere.</spoken><spoken>Ich speichere.</spoken>"), {Content: "Gespeichert."},
 	}}
-	orch := NewWithRules(llm, DefaultParser, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{})
+	orch := NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 	for range 3 {
 		if _, err := orch.Run(actor.WithSpokenReply(context.Background()), "s1", "Speicher das"); err != nil {
 			t.Fatal(err)
@@ -547,97 +494,22 @@ func TestABareJSONCallKeepsItsArgumentsInASpokenTurn(t *testing.T) {
 		t.Fatalf("calls %v; want three", executor.args)
 	}
 	for i, args := range executor.args {
-		if args["text"] != "Vorher <spoken>bleibt</spoken> nachher" {
+		if args["text"] != text {
 			t.Errorf("call %d text = %q, want it as the model wrote it", i+1, args["text"])
 		}
 	}
 }
 
-// Many bare calls in a row before a spoken block: the check that only speech
-// follows the first call stops at the second, so the response is split in one
-// pass, not once more for every call after the first.
-func TestManyCallsBeforeASpokenBlockAreSplitInOnePass(t *testing.T) {
-	calls := strings.Repeat(`{"tool":"p__noop"}`, 2000)
-	response := "<spoken>Erledigt.</spoken>" + calls + "<spoken>Erledigt.</spoken>"
-	if _, rest, shown := splitSpoken(response); rest != calls || shown != calls {
-		t.Fatalf("rest and shown differ from the calls as written (%d, %d bytes of %d)", len(rest), len(shown), len(calls))
-	}
-	if allocs := testing.AllocsPerRun(3, func() { splitSpoken(response) }); allocs > 100 {
-		t.Errorf("splitting took %v allocations, want a bound that does not grow with the number of calls", allocs)
-	}
-}
-
-// A response of many short blocks is split, and its protocol blocks are left
-// out of what is read, in a time that grows with its length: each marker and
-// tag is searched for across the text once, not again from every block.
+// A response of many short blocks, or of many closing markers without an
+// opening one, is split in a time that grows with its length: each marker is
+// searched for across the text once, not again from every block.
 func TestManyBlocksAreSplitInLinearTime(t *testing.T) {
-	for _, unit := range []string{"<spoken>a</spoken>", "[plugin_output]x[/plugin_output]"} {
+	for _, unit := range []string{"<spoken>a</spoken>", "a</spoken>"} {
 		response := "<spoken>Hallo.</spoken>" + strings.Repeat(unit, 30000)
 		start := time.Now()
 		splitSpoken(response)
-		withoutProtocol(response, false)
 		if took := time.Since(start); took > 2*time.Second {
 			t.Errorf("%q 30000 times took %v", unit, took)
-		}
-	}
-}
-
-func TestAnInventedResultInWhatIsShownOrReadIsRetried(t *testing.T) {
-	for _, first := range []string{
-		"<spoken>Es gibt {{result.items.count}} Objekte.</spoken>",
-		"<spoken>Es gibt {{result.items.count}} Objekte.",
-		"<spoken>{{result.items.count}} Treffer.</spoken>Hier die Treffer.",
-	} {
-		llm := &capturingLLM{responses: []string{first, "<spoken>Es gibt drei Objekte.</spoken>Drei Objekte."}}
-		orch, sessionID := setupOrchestrator(llm, DefaultParser)
-		result, err := orch.Run(actor.WithSpokenReply(context.Background()), sessionID, "Wie viele?")
-		if err != nil {
-			t.Fatalf("%q: %v", first, err)
-		}
-		if llm.callCount != 2 || result.Response != "Drei Objekte." || result.Metadata[SpokenMetadataKey] != "Es gibt drei Objekte." {
-			t.Errorf("%q: %d calls, reply %q, spoken %q; want the invented result retried", first, llm.callCount, result.Response, result.Metadata[SpokenMetadataKey])
-		}
-		shownBack := false
-		for _, m := range llm.requests[len(llm.requests)-1].Messages {
-			shownBack = shownBack || (m.Role == provider.RoleAssistant && strings.Contains(m.Content, "{ {result.items.count}}"))
-		}
-		if !shownBack {
-			t.Errorf("%q: the retry does not show the model the placeholder it wrote", first)
-		}
-	}
-}
-
-func TestASpokenBlockInsideAProtocolBlockIsNotRead(t *testing.T) {
-	llm := &fakeLLM{responses: []string{"[plugin_output]<spoken>geheim</spoken>[/plugin_output]Erledigt."}}
-	orch, sessionID := setupOrchestrator(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }})
-	result, err := orch.Run(actor.WithSpokenReply(context.Background()), sessionID, "Leg an")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Response != "Erledigt." || result.Metadata[SpokenMissingMetadataKey] != "true" || strings.Contains(result.Metadata[SpokenMetadataKey], "geheim") {
-		t.Errorf("reply %q, metadata %v; want the block neither shown nor read", result.Response, result.Metadata)
-	}
-}
-
-// A bare <invoke> the parser runs no call from (its tool name is not valid) is
-// shown as little as any other protocol block, in a typed turn and in a spoken
-// one, a spoken block in it included, and nothing of it is read.
-func TestABareInvokeThatRunsNoCallIsNeitherShownNorRead(t *testing.T) {
-	for name, ctx := range map[string]context.Context{
-		"typed":  context.Background(),
-		"spoken": actor.WithSpokenReply(context.Background()),
-	} {
-		llm := &fakeLLM{responses: []string{`<invoke name="bogus"><spoken>geheim</spoken></invoke>Erledigt.`}}
-		orch, sessionID := setupOrchestrator(llm, DefaultParser)
-		result, err := orch.Run(ctx, sessionID, "Leg an")
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if result.Response != "Erledigt." {
-			t.Errorf("%s: shown %q; want only the text outside the invoke", name, result.Response)
-		}
-		if strings.Contains(result.Metadata[SpokenMetadataKey], "geheim") {
-			t.Errorf("%s: spoken = %q; want nothing of the invoke read", name, result.Metadata[SpokenMetadataKey])
 		}
 	}
 }
@@ -714,11 +586,11 @@ func raiseConfirmation(t *testing.T, ctx context.Context, narration string) (*Ru
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	llm := &capturingLLM{responses: []string{narration}}
-	orch := NewWithRules(llm, &fakeParser{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 	call := ToolCall{ID: "c1", Plugin: "p", Action: "create_category", Args: map[string]string{"name": "Werkzeuge"}, FromLLM: true}
-	d, err := orch.maybeRequireConfirmation(ctx, sessions, "s1", call, "Lege Werkzeuge an", nil, false, nil)
+	d, err := orch.maybeRequireConfirmation(ctx, sessions, "s1", call, "Lege Werkzeuge an", nil, nil)
 	if err != nil {
 		t.Fatalf("gate: %v", err)
 	}

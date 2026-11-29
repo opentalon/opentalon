@@ -28,7 +28,7 @@ func newOrchForMetaTests(t *testing.T) *Orchestrator {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	return NewWithRules(&fakeLLM{}, &fakeParser{}, registry, memory, sessions, OrchestratorOpts{})
+	return NewWithRules(&fakeLLM{}, registry, memory, sessions, OrchestratorOpts{})
 }
 
 // decodeLoadResult unmarshals the load_tools status JSON for assertions.
@@ -178,13 +178,13 @@ func TestLoadTools_DeduplicatesRepeatedNamesInOneBatch(t *testing.T) {
 	}
 }
 
-// TestLoadTools_ResolvesBridgedMCPBareName pins the fix for the
-// double-prefix tool name an mcp bridge produces: a server "depot" surfaces
-// as alias "depot" whose actions keep the "depot__" prefix, so the canonical
-// FQN is "depot__depot__delete-item". The execute path forgives the dropped
-// prefix; load_tools must too, or an LLM that addresses the tool as
-// "depot__delete-item" gets a phantom failure and never loads it.
-func TestLoadTools_ResolvesBridgedMCPBareName(t *testing.T) {
+// TestLoadTools_BridgedMCPNameLoadsOnlyWhenExact pins the exact-name lookup
+// for the double-prefix tool name an mcp bridge produces: a server "depot"
+// surfaces as alias "depot" whose actions keep the "depot__" prefix, so the
+// canonical FQN is "depot__depot__delete-item". That name (or its dotted
+// form) loads the tool; a name that drops the server prefix names no action
+// and lands in failed, as the execute path refuses it.
+func TestLoadTools_BridgedMCPNameLoadsOnlyWhenExact(t *testing.T) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name: "mcp", Description: "MCP bridge",
@@ -200,20 +200,30 @@ func TestLoadTools_ResolvesBridgedMCPBareName(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, memory, sessions, OrchestratorOpts{})
+	orch := NewWithRules(&fakeLLM{}, registry, memory, sessions, OrchestratorOpts{})
 	exec, _ := orch.registry.GetExecutor(metaPluginName)
 	ctx := actor.WithSessionID(context.Background(), "s1")
 
-	for _, name := range []string{
-		"depot__depot__delete-item", // canonical (split on first "__")
-		"depot__delete-item",        // LLM dropped the redundant server prefix
-		"depot.depot__delete-item",  // legacy dotted form still accepted
-		"depot.delete-item",         // legacy dotted, dropped prefix
+	for _, tc := range []struct {
+		name  string
+		loads bool
+	}{
+		{"depot__depot__delete-item", true}, // canonical (split on first "__")
+		{"depot.depot__delete-item", true},  // legacy dotted form of the same name
+		{"depot__delete-item", false},       // server prefix dropped: no such action
+		{"depot.delete-item", false},        // legacy dotted, prefix dropped
 	} {
-		res := exec.Execute(ctx, ToolCall{ID: "c1", Args: map[string]string{"names": name}})
+		res := exec.Execute(ctx, ToolCall{ID: "c1", Args: map[string]string{"names": tc.name}})
 		got := decodeLoadResult(t, res)
-		if len(got.Loaded) != 1 || got.Loaded[0] != "depot__depot__delete-item" {
-			t.Errorf("name %q: loaded = %v, want canonical [depot__depot__delete-item]", name, got.Loaded)
+		if tc.loads {
+			if !reflect.DeepEqual(got.Loaded, []string{"depot__depot__delete-item"}) || len(got.Failed) != 0 {
+				t.Errorf("name %q: loaded = %v, failed = %v, want canonical [depot__depot__delete-item]", tc.name, got.Loaded, got.Failed)
+			}
+			continue
+		}
+		if len(got.Loaded) != 0 || !reflect.DeepEqual(got.Failed, []string{tc.name}) || got.Ready {
+			t.Errorf("name %q: loaded = %v, failed = %v, ready = %t, want it failed and nothing loaded",
+				tc.name, got.Loaded, got.Failed, got.Ready)
 		}
 	}
 }
@@ -256,7 +266,7 @@ func TestLoadTools_FilteredByUserOnlyActionFails(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, memory, sessions, OrchestratorOpts{})
+	orch := NewWithRules(&fakeLLM{}, registry, memory, sessions, OrchestratorOpts{})
 	exec, _ := orch.registry.GetExecutor(metaPluginName)
 	ctx := actor.WithSessionID(context.Background(), "s1")
 
@@ -285,7 +295,7 @@ func TestLoadTools_FilteredByPreparerActionFails(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(&fakeLLM{}, registry, memory, sessions, OrchestratorOpts{
 		ContentPreparers: []ContentPreparerEntry{{Plugin: "rag", Action: "prepare"}},
 	})
 	exec, _ := orch.registry.GetExecutor(metaPluginName)
@@ -328,7 +338,7 @@ func TestAllowedToolsSet_ConsistentWithFQNs(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	preparers := []ContentPreparerEntry{{Plugin: "rag", Action: "prepare"}}
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(&fakeLLM{}, registry, memory, sessions, OrchestratorOpts{
 		ContentPreparers: preparers,
 	})
 

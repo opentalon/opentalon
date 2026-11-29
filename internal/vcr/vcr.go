@@ -76,8 +76,6 @@ func NewPlayer(cassettePath string) (*Player, error) {
 	return &Player{cassette: &c, path: cassettePath}, nil
 }
 
-func (p *Player) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureTools }
-
 // Complete returns the next recorded response. Fails if the cassette is exhausted.
 func (p *Player) Complete(_ context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
 	if p.pos >= len(p.cassette.Interactions) {
@@ -96,8 +94,8 @@ func requestDiff(recorded, sent *provider.CompletionRequest) string {
 	if r, s := toolNames(recorded), toolNames(sent); !slices.Equal(r, s) {
 		diffs = append(diffs, fmt.Sprintf("tools %q, recorded %q", s, r))
 	}
-	if r, s := hasNativePreamble(recorded), hasNativePreamble(sent); r != s {
-		diffs = append(diffs, fmt.Sprintf("native preamble %t, recorded %t", s, r))
+	if r, s := hasPreamble(recorded), hasPreamble(sent); r != s {
+		diffs = append(diffs, fmt.Sprintf("preamble %t, recorded %t", s, r))
 	}
 	return strings.Join(diffs, "; ")
 }
@@ -113,9 +111,9 @@ func toolNames(req *provider.CompletionRequest) []string {
 	return names
 }
 
-func hasNativePreamble(req *provider.CompletionRequest) bool {
+func hasPreamble(req *provider.CompletionRequest) bool {
 	return req != nil && slices.ContainsFunc(req.Messages, func(m provider.Message) bool {
-		return m.Role == provider.RoleSystem && strings.Contains(m.Content, prompts.OrchestratorPreambleNative)
+		return m.Role == provider.RoleSystem && strings.Contains(m.Content, prompts.OrchestratorPreamble)
 	})
 }
 

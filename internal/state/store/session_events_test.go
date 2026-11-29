@@ -100,7 +100,7 @@ func TestSessionEventStore_ParentIDAndDurationRoundTrip(t *testing.T) {
 		SessionID: "sess-link",
 		EventType: events.TypeToolCallExtracted,
 		Payload: payloadJSON(t, events.ToolCallExtractedPayload{
-			Header: events.Header{V: 1}, CallID: "call_1", Plugin: "p", Action: "a", Mode: "native",
+			Header: events.Header{V: events.ToolCallExtractedVersion}, CallID: "call_1", Plugin: "p", Action: "a",
 		}),
 	}
 	if err := store.Insert(ctx, parent); err != nil {

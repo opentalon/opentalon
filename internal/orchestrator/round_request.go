@@ -18,7 +18,6 @@ type roundRequests struct {
 	sessions    SessionStoreInterface
 	sessionID   string
 	sysPrompt   provider.SystemSegments
-	nativeMode  bool
 	ref         provider.ModelRef
 	chain       []provider.ModelInfo
 	pairingSeen pairingReported
@@ -36,21 +35,18 @@ type toolSurface struct {
 func (o *Orchestrator) newRoundRequests(ctx context.Context, sessions SessionStoreInterface, sessionID string,
 	sysPrompt provider.SystemSegments, ref provider.ModelRef) (*roundRequests, error) {
 	r := &roundRequests{
-		o:          o,
-		sessions:   sessions,
-		sessionID:  sessionID,
-		sysPrompt:  sysPrompt,
-		nativeMode: o.supportsNativeTools(),
-		ref:        ref,
-		chain:      o.modelChain(ref),
+		o:         o,
+		sessions:  sessions,
+		sessionID: sessionID,
+		sysPrompt: sysPrompt,
+		ref:       ref,
+		chain:     o.modelChain(ref),
 	}
-	if r.nativeMode {
-		sess, err := r.stored()
-		if err != nil {
-			return nil, err
-		}
-		r.tools.update(ctx, o, requestConversation(sess.Messages))
+	sess, err := r.stored()
+	if err != nil {
+		return nil, err
 	}
+	r.tools.update(ctx, o, requestConversation(sess.Messages))
 	return r, nil
 }
 
@@ -92,22 +88,17 @@ func (r *roundRequests) build(ctx context.Context, transient []provider.Message)
 	if fresh := r.pairingSeen.fresh(pairing); !fresh.empty() {
 		r.o.reportToolPairing(ctx, r.sessionID, fresh)
 	}
-	if r.nativeMode {
-		r.tools.update(ctx, r.o, conv)
-	}
+	r.tools.update(ctx, r.o, conv)
 	system := roundSystem(ctx, sess.Messages, withToolCatalog(r.sysPrompt, r.tools.catalog, r.tools.inline))
 	messages := make([]provider.Message, 0, len(conv)+1)
 	messages = append(messages, provider.Message{Role: provider.RoleSystem, Content: system.Join()})
 	messages = append(messages, conv...)
 
-	req := &provider.CompletionRequest{Messages: messages, Segments: &system, ModelRef: r.ref, Model: r.ref.Model()}
-	if r.nativeMode {
-		// Built from the loaded set, which changes only with a load or a
-		// compaction, so the prefix stays byte-identical between rounds and
-		// the provider-side caches keep hitting.
-		req.Tools = r.tools.callable
-		req.LoadableTools = r.tools.loadable
-	}
+	// The tools are built from the loaded set, which changes only with a load
+	// or a compaction, so the prefix stays byte-identical between rounds and
+	// the provider-side caches keep hitting.
+	req := &provider.CompletionRequest{Messages: messages, Segments: &system, ModelRef: r.ref, Model: r.ref.Model(),
+		Tools: r.tools.callable, LoadableTools: r.tools.loadable}
 	// A per-turn override (channel metadata) wins over the model default,
 	// which the provider serving the request would otherwise fill.
 	if eff := actor.ReasoningEffort(ctx); eff != "" {
@@ -122,26 +113,15 @@ func (r *roundRequests) build(ctx context.Context, transient []provider.Message)
 		}
 	}
 	logger.FromContext(ctx).Debug("LLM request", "messages", len(req.Messages), "tools", len(req.Tools),
-		"native", r.nativeMode, "reasoning", req.Reasoning, "reasoning_effort", req.ReasoningEffort)
+		"reasoning", req.Reasoning, "reasoning_effort", req.ReasoningEffort)
 	return req, nil, nil
 }
 
 // This round's parts follow the stored history, not the request's
 // conversation, so a compaction leaves the system text as it would be without it.
 func roundSystem(ctx context.Context, stored []provider.Message, system provider.SystemSegments) provider.SystemSegments {
-	// The per-round segment as built is the output-format section. Hold it
-	// back until a tool result exists: on the first round the HTML format hint
-	// stops weak models from emitting [tool_call] blocks.
-	toolResults := hasToolResults(stored)
-	if !toolResults {
-		system.Round = ""
-	}
-	// For weaker / OSS models, repeat the channel format hint — but only after a
-	// tool result exists, so it doesn't compete with the tool-calling
-	// instruction on the first round.
-	if hint := channelFormatHint(ctx); hint != "" && toolResults {
-		system.Round += "\n\n[IMPORTANT — output format reminder] " + hint
-	}
+	// The per-round segment as built is the output-format reminder
+	// (buildSystemPrompt), carried in every round.
 	// Don't-repeat reminder, only with actual prior conversation.
 	if len(stored) > 2 {
 		system.Round += "\n\n[IMPORTANT] Answer ONLY the user's most recent message. Do NOT repeat or summarize any earlier answers from this conversation. Be concise."
@@ -155,7 +135,7 @@ func roundSystem(ctx context.Context, stored []provider.Message, system provider
 }
 
 func requestConversation(stored []provider.Message) []provider.Message {
-	return appendStrippingHistoricalKC(nil, sanitizeHistory(stripApprovedConfirmationExchanges(compactedConversation(stored))))
+	return appendStrippingHistoricalKC(nil, stripApprovedConfirmationExchanges(compactedConversation(stored)))
 }
 
 func (r *roundRequests) send(ctx context.Context, req *provider.CompletionRequest, raw int,

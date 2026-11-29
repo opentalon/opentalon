@@ -6,16 +6,8 @@ import (
 	"github.com/opentalon/opentalon/internal/state/store/events"
 )
 
-// ToolCallMode discriminates how the orchestrator obtained a tool call.
-type ToolCallMode string
-
-const (
-	ToolCallModeNative ToolCallMode = "native"
-	ToolCallModeText   ToolCallMode = "text"
-)
-
 // ToolCallExtractedArgs is the orchestrator's decoded view of one tool
-// call — emitted after parsing but BEFORE plugin dispatch. CallID links
+// call — emitted after the response arrives but BEFORE plugin dispatch. CallID links
 // the corresponding tool_call_result via the session_events.parent_id
 // column (caller stamps WithParent for the dispatch span).
 type ToolCallExtractedArgs struct {
@@ -23,7 +15,6 @@ type ToolCallExtractedArgs struct {
 	Plugin    string
 	Action    string
 	Arguments map[string]string
-	Mode      ToolCallMode
 }
 
 // EmitToolCallExtracted writes one tool_call_extracted event. Returns the
@@ -36,7 +27,6 @@ func EmitToolCallExtracted(ctx context.Context, sink Sink, args ToolCallExtracte
 		Plugin:    args.Plugin,
 		Action:    args.Action,
 		Arguments: args.Arguments,
-		Mode:      string(args.Mode),
 	}, 0)
 }
 
@@ -76,31 +66,6 @@ func EmitToolCallResult(ctx context.Context, sink Sink, args ToolCallResultArgs)
 		StructuredTruncated: structTruncated,
 		LatencyMS:           args.LatencyMS,
 	}, args.LatencyMS)
-}
-
-// ToolCallParseFailedArgs captures text-based tool-call syntax that the
-// parser could not interpret. RawSnippet is the exact substring the
-// parser saw — sanitized only, not excerpted, because parse failures
-// are short by construction (the parser bails on the first bad token).
-//
-// If a snippet ever exceeds ExcerptCap we still excerpt it rather than
-// truncating arbitrarily; the truncated flag would surface that.
-type ToolCallParseFailedArgs struct {
-	RawSnippet string
-	ParserUsed string
-	ParseError string
-}
-
-// EmitToolCallParseFailed writes one tool_call_parse_failed event.
-func EmitToolCallParseFailed(ctx context.Context, sink Sink, args ToolCallParseFailedArgs) string {
-	sanitized := events.SanitizeUTF8(args.RawSnippet)
-	excerpt, _ := events.Excerpt(sanitized)
-	return send(ctx, sink, events.TypeToolCallParseFailed, events.ToolCallParseFailedPayload{
-		Header:     events.Header{V: events.ToolCallParseFailedVersion},
-		RawSnippet: excerpt,
-		ParserUsed: args.ParserUsed,
-		ParseError: args.ParseError,
-	}, 0)
 }
 
 // ToolCallArgsInvalidArgs is emitted when a tool call passed parsing but

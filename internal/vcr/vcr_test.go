@@ -142,24 +142,19 @@ func TestRecorderSaveAndReplay(t *testing.T) {
 	}
 }
 
-func TestPlayerAndRecorderReportNativeToolCalling(t *testing.T) {
+func TestRecorderForwardsTheInnerClientsFeatures(t *testing.T) {
 	path := writeCassette(t, Cassette{PromptHash: prompts.Hash(), ScenariosHash: scenarios.Hash()})
-	p, err := NewPlayer(path)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
 		name string
 		llm  LLMClient
 		want bool
 	}{
-		{"player", p, true},
-		{"recorder of a native client", NewRecorder(nativeStub{&stubLLM{}}, path, "m"), true},
-		{"recorder of a text client", NewRecorder(&stubLLM{}, path, "m"), false},
+		{"recorder of a reasoning client", NewRecorder(reasoningStub{&stubLLM{}}, path, "m"), true},
+		{"recorder of a plain client", NewRecorder(&stubLLM{}, path, "m"), false},
 	} {
 		fp, ok := tc.llm.(interface{ SupportsFeature(provider.Feature) bool })
-		if got := ok && fp.SupportsFeature(provider.FeatureTools); got != tc.want {
-			t.Errorf("%s: native tool calling = %t, want %t", tc.name, got, tc.want)
+		if got := ok && fp.SupportsFeature(provider.FeatureReasoning); got != tc.want {
+			t.Errorf("%s: reasoning = %t, want %t", tc.name, got, tc.want)
 		}
 	}
 }
@@ -174,16 +169,16 @@ func TestPlayerRefusesARequestOffTheRecordedPath(t *testing.T) {
 		}
 		return req
 	}
-	recorded := request(prompts.OrchestratorPreambleNative, "_meta__load_tools")
+	recorded := request(prompts.OrchestratorPreamble, "_meta__load_tools")
 	for _, tc := range []struct {
 		name string
 		sent *provider.CompletionRequest
 		want string
 	}{
-		{"the recorded path", request(prompts.OrchestratorPreambleNative, "_meta__load_tools"), ""},
-		{"the text path", request(prompts.OrchestratorPreamble),
-			`interaction 1: request differs from the recorded one: tools [], recorded ["_meta__load_tools"]; native preamble false, recorded true`},
-		{"other tools", request(prompts.OrchestratorPreambleNative, "gitlab__analyze_code"),
+		{"the recorded path", request(prompts.OrchestratorPreamble, "_meta__load_tools"), ""},
+		{"neither the tools nor the preamble", request(""),
+			`interaction 1: request differs from the recorded one: tools [], recorded ["_meta__load_tools"]; preamble false, recorded true`},
+		{"other tools", request(prompts.OrchestratorPreamble, "gitlab__analyze_code"),
 			`request differs from the recorded one: tools ["gitlab__analyze_code"], recorded ["_meta__load_tools"]`},
 	} {
 		path := writeCassette(t, Cassette{
@@ -204,9 +199,9 @@ func TestPlayerRefusesARequestOffTheRecordedPath(t *testing.T) {
 	}
 }
 
-type nativeStub struct{ *stubLLM }
+type reasoningStub struct{ *stubLLM }
 
-func (nativeStub) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureTools }
+func (reasoningStub) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureReasoning }
 
 type stubLLM struct {
 	responses []string

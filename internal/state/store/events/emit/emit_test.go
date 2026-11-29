@@ -412,7 +412,7 @@ func TestEmitToolCallExtractedThenResult_ParentLinkage(t *testing.T) {
 
 	EmitToolCallExtracted(ctx, sink, ToolCallExtractedArgs{
 		CallID: "c1", Plugin: "tickets", Action: "show",
-		Arguments: map[string]string{"id": "42"}, Mode: ToolCallModeNative,
+		Arguments: map[string]string{"id": "42"},
 	})
 
 	// The dispatcher would capture the extracted-event id and stamp it
@@ -606,10 +606,9 @@ func TestAllEmitHelpers_StampMatchingVersion(t *testing.T) {
 		{"ConfirmationClassificationInvoked", func(c context.Context, s Sink) { EmitConfirmationClassificationInvoked(c, s) }, events.TypeConfirmationClassificationInvoked, events.ConfirmationClassificationInvokedVersion},
 		{"Retry", func(c context.Context, s Sink) { EmitRetry(c, s, RetryArgs{Phase: "p"}) }, events.TypeRetry, events.RetryVersion},
 		{"ToolCallExtracted", func(c context.Context, s Sink) {
-			EmitToolCallExtracted(c, s, ToolCallExtractedArgs{CallID: "c", Mode: ToolCallModeNative})
+			EmitToolCallExtracted(c, s, ToolCallExtractedArgs{CallID: "c"})
 		}, events.TypeToolCallExtracted, events.ToolCallExtractedVersion},
 		{"ToolCallResult", func(c context.Context, s Sink) { EmitToolCallResult(c, s, ToolCallResultArgs{CallID: "c"}) }, events.TypeToolCallResult, events.ToolCallResultVersion},
-		{"ToolCallParseFailed", func(c context.Context, s Sink) { EmitToolCallParseFailed(c, s, ToolCallParseFailedArgs{}) }, events.TypeToolCallParseFailed, events.ToolCallParseFailedVersion},
 		{"ToolCallArgsInvalid", func(c context.Context, s Sink) { EmitToolCallArgsInvalid(c, s, ToolCallArgsInvalidArgs{}) }, events.TypeToolCallArgsInvalid, events.ToolCallArgsInvalidVersion},
 		{"ToolCallRepairInvoked", func(c context.Context, s Sink) {
 			EmitToolCallRepairInvoked(c, s, ToolCallRepairInvokedArgs{CallID: "c", Attempt: 1})
@@ -623,7 +622,7 @@ func TestAllEmitHelpers_StampMatchingVersion(t *testing.T) {
 	// All event types must be exercised — keep this in lockstep with
 	// the constants in event_types.go. If you add a new event type and
 	// this count drops below it, add a row above.
-	const wantCases = 27
+	const wantCases = 26
 	if len(cases) != wantCases {
 		t.Fatalf("len(cases) = %d, want %d — keep TestAllEmitHelpers in sync with event_types.go", len(cases), wantCases)
 	}
@@ -673,7 +672,7 @@ func TestMiniTurn_EmitsCanonicalSequence(t *testing.T) {
 	})
 	EmitToolCallExtracted(ctx, sink, ToolCallExtractedArgs{
 		CallID: "c1", Plugin: "tickets", Action: "show",
-		Arguments: map[string]string{"id": "42"}, Mode: ToolCallModeNative,
+		Arguments: map[string]string{"id": "42"},
 	})
 	dispatchCtx := WithParent(ctx, "evt-tool-extracted")
 	EmitToolCallResult(dispatchCtx, sink, ToolCallResultArgs{
@@ -817,19 +816,6 @@ func TestEmit_SanitizesAllFreeTextFields(t *testing.T) {
 					t.Fatalf("unmarshal: %v", err)
 				}
 				return v.StructuredExcerpt
-			},
-		},
-		{
-			"ToolCallParseFailed.RawSnippet",
-			func(c context.Context, s Sink) {
-				EmitToolCallParseFailed(c, s, ToolCallParseFailedArgs{RawSnippet: invalidUTF8Raw})
-			},
-			func(t *testing.T, p []byte) string {
-				var v events.ToolCallParseFailedPayload
-				if err := json.Unmarshal(p, &v); err != nil {
-					t.Fatalf("unmarshal: %v", err)
-				}
-				return v.RawSnippet
 			},
 		},
 		{
@@ -1021,20 +1007,6 @@ func TestEmit_ExcerptAndTruncatedFlag_AllHelpers(t *testing.T) {
 		})
 	}
 
-	// ToolCallParseFailed is special-cased — the helper discards the
-	// truncated flag because parse failures are short by construction.
-	// We still verify the excerpt is capped so an outlier giant snippet
-	// can't blow up the row size.
-	t.Run("ToolCallParseFailed.RawSnippet_capped_no_truncate_flag", func(t *testing.T) {
-		sink := &fakeSink{}
-		EmitToolCallParseFailed(context.Background(), sink, ToolCallParseFailedArgs{RawSnippet: long})
-		var p events.ToolCallParseFailedPayload
-		_ = json.Unmarshal(sink.snapshot()[0].Payload, &p)
-		if len(p.RawSnippet) != events.ExcerptCap {
-			t.Errorf("RawSnippet len = %d, want %d (cap must still apply even though the truncated flag is dropped)",
-				len(p.RawSnippet), events.ExcerptCap)
-		}
-	})
 }
 
 // ----- SHA256 invariant: digest over SANITIZED full content -----

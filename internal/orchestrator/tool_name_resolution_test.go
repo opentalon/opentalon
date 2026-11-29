@@ -5,21 +5,22 @@ import "testing"
 // A bridged MCP server registers its tools under the "<server>__<tool>" action
 // name (e.g. "depot__list-persons"), and the orchestrator prefixes the plugin,
 // so the canonical FQN offered to the model is "depot__depot__list-persons".
-// gpt-oss-class models routinely mangle that name two ways at once — dropping a
-// prefix and/or typing "_" where the canonical carries "-":
+// Tool names are looked up exactly as registered — by the read-only check
+// (IsActionReadOnly), by dispatch, resolveAction and resolveVisibleTool alike.
+// A spelling the model altered is not the tool it names:
 //
 //	depot__depot__list-persons  (canonical)
-//	depot__depot__list_persons  (underscore — the variant proven to trigger the bug)
+//	depot__depot__list_persons  (underscore for hyphen)
 //	depot__list-persons         (one prefix dropped)
 //	depot__list_persons
 //	list-persons                (both prefixes dropped)
 //	list_persons
 //
-// toolfqn.Split turns each into (plugin="depot", action=<remainder>). Every one
-// must resolve back to the registered "depot__list-persons". The regression:
-// the pre-fix candidate generator ran ReplaceAll(action, "_", "-") across the
-// whole string, corrupting the "__" separator ("depot__list_persons" ->
-// "depot--list-persons") so the read-only flag was missed.
+// toolfqn.Split turns each prefixed spelling into (plugin="depot",
+// action=<remainder>); a name with both prefixes dropped has no plugin part and
+// is answered with wrongNameFormError before any lookup. Only the canonical
+// action "depot__list-persons" is found; every other spelling is unknown and
+// fails closed: never read-only, so it can never skip the confirmation gate.
 
 const (
 	readServer  = "depot"
@@ -43,81 +44,32 @@ func toolNameRegistry(t *testing.T) *ToolRegistry {
 	return reg
 }
 
-// contains reports whether want is one of the generated candidates.
-func contains(candidates []string, want string) bool {
-	for _, c := range candidates {
-		if c == want {
-			return true
-		}
-	}
-	return false
-}
-
-// TestActionNameCandidates_SeparatorSafe pins the pure candidate generator:
-// every mangled spelling must yield the registered "depot__list-persons", and
-// the "__" separator must never be corrupted into "--".
-func TestActionNameCandidates_SeparatorSafe(t *testing.T) {
-	// (plugin, action) as toolfqn.Split would hand them over.
-	mangled := []string{
-		"depot__list-persons",
-		"depot__list_persons", // the proven bug trigger
-		"list-persons",
-		"list_persons",
-	}
-	for _, action := range mangled {
-		got := actionNameCandidates(readServer, action)
-		if !contains(got, readAction) {
-			t.Errorf("actionNameCandidates(%q, %q) = %v; missing canonical %q",
-				readServer, action, got, readAction)
-		}
-		if contains(got, "depot--list-persons") {
-			t.Errorf("actionNameCandidates(%q, %q) = %v; leaked separator-corrupted form",
-				readServer, action, got)
-		}
-		for _, c := range got {
-			if c == "" {
-				t.Errorf("actionNameCandidates(%q, %q) produced an empty candidate", readServer, action)
-			}
-		}
-	}
-}
-
-// TestActionNameCandidates_NoDuplicates keeps the candidate set tidy (the fix
-// dedups; a caller iterating them should not re-check the same name).
-func TestActionNameCandidates_NoDuplicates(t *testing.T) {
-	got := actionNameCandidates(readServer, "depot__list_persons")
-	seen := map[string]bool{}
-	for _, c := range got {
-		if seen[c] {
-			t.Errorf("duplicate candidate %q in %v", c, got)
-		}
-		seen[c] = true
-	}
-}
-
-// TestIsActionReadOnly_ResolvesMangledReadTool is the end-to-end regression for
-// the confirmation defect: a pure read must be recognised as read-only under
-// EVERY mangled spelling, so the confirmation gate short-circuits and never
-// raises a spurious Approve/Reject prompt.
-func TestIsActionReadOnly_ResolvesMangledReadTool(t *testing.T) {
+// TestIsActionReadOnly_MangledReadToolNotFound: the read tool is read-only
+// under its canonical name only; every altered spelling is not found and is
+// treated as a potential write (false).
+func TestIsActionReadOnly_MangledReadToolNotFound(t *testing.T) {
 	reg := toolNameRegistry(t)
+	if !reg.IsActionReadOnly(readServer, readAction) {
+		t.Errorf("IsActionReadOnly(%q, %q) = false; want true (canonical read tool)", readServer, readAction)
+	}
 	for _, action := range []string{
-		"depot__list-persons",
-		"depot__list_persons", // proven bug trigger — pre-fix returned false here
+		"depot__list_persons",
 		"list-persons",
 		"list_persons",
 	} {
-		if !reg.IsActionReadOnly(readServer, action) {
-			t.Errorf("IsActionReadOnly(%q, %q) = false; want true (read tool mis-flagged as write)",
+		if reg.HasAction(readServer, action) {
+			t.Errorf("HasAction(%q, %q) = true; want false (lookups are exact)", readServer, action)
+		}
+		if reg.IsActionReadOnly(readServer, action) {
+			t.Errorf("IsActionReadOnly(%q, %q) = true; want false (an unknown name fails closed)",
 				readServer, action)
 		}
 	}
 }
 
 // TestIsActionReadOnly_WriteToolNeverReadOnly is the safety property: no
-// mangling of a MUTATING tool may ever resolve to read-only, which would let a
-// write skip the confirmation gate. Toggling "_"<->"-" can only rewrite a name
-// into the SAME tool's other spelling, never into a different tool.
+// spelling of a MUTATING tool may ever resolve to read-only, which would let a
+// write skip the confirmation gate.
 func TestIsActionReadOnly_WriteToolNeverReadOnly(t *testing.T) {
 	reg := toolNameRegistry(t)
 	for _, action := range []string{

@@ -54,7 +54,7 @@ func notifyTestOrch(t *testing.T, opts OrchestratorOpts) (*Orchestrator, *notify
 	convPush := &convPushRecorder{}
 	opts.ChannelSender = sessionPush.push
 	opts.ConversationSender = convPush.push
-	orch := NewWithRules(&fakeLLM{}, DefaultParser, registry, memory, sessions, opts)
+	orch := NewWithRules(&fakeLLM{}, registry, memory, sessions, opts)
 	return orch, &notifyExecutor{orch: orch}, sessionPush, convPush
 }
 
@@ -232,7 +232,7 @@ func TestNotify_TransportFailureIsAnError(t *testing.T) {
 func TestNotify_NoSenderWiredIsRefusedNotCrashed(t *testing.T) {
 	registry := NewToolRegistry()
 	sessions := state.NewSessionStore("")
-	orch := NewWithRules(&fakeLLM{}, DefaultParser, registry, state.NewMemoryStore(""), sessions, enabledNotify())
+	orch := NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), sessions, enabledNotify())
 	exec := &notifyExecutor{orch: orch}
 
 	got := decodeNotifyStatus(t, exec.Execute(context.Background(), notifyCall(false, map[string]string{

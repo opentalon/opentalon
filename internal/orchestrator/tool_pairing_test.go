@@ -181,7 +181,9 @@ func TestPairToolMessages(t *testing.T) {
 			report: toolPairingReport{DroppedCallCount: 1},
 		},
 		{
-			name: "text-format results untouched",
+			// Sessions stored before tool calls became native-only still hold
+			// such rows; they carry no call or result and are left as they are.
+			name: "rows of the retired text format are plain messages, untouched",
 			in:   []provider.Message{sys, user("[plugin_output] x"), assistant("[tool_call] y"), user("u")},
 			want: []provider.Message{sys, user("[plugin_output] x"), assistant("[tool_call] y"), user("u")},
 		},
@@ -218,8 +220,6 @@ func (l *scriptedPairLLM) Complete(_ context.Context, req *provider.CompletionRe
 	return &provider.CompletionResponse{Content: "done"}, nil
 }
 
-func (l *scriptedPairLLM) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureTools }
-
 // #311: a session whose history lost one half of each of two tool pairs must
 // still produce requests the provider accepts, and the damage is reported once
 // per turn, not once per LLM round.
@@ -236,7 +236,7 @@ func TestRun_UnpairedHistoryIsRepairedBeforeSending(t *testing.T) {
 	_ = sessions.AddMessage("sess", toolResult("toolu_lost")) // its tool_use row was never written
 	_ = sessions.AddMessage("sess", toolUse("", "toolu_unanswered"))
 	_ = sessions.AddMessage("sess", assistant("Agent created."))
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{EventSink: sink})
+	orch := NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{EventSink: sink})
 
 	if _, err := orch.Run(context.Background(), "sess", "list my items"); err != nil {
 		t.Fatal(err)

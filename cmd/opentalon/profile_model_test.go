@@ -162,7 +162,7 @@ routing:
 					opts.OnStreamChunk = func(context.Context, string, bool) {}
 				}
 				orch := orchestrator.NewWithRules(&defaultModelClient{provider: prov, model: defaultModel},
-					orchestrator.DefaultParser, orchestrator.NewToolRegistry(), state.NewMemoryStore(""), sessions, opts)
+					orchestrator.NewToolRegistry(), state.NewMemoryStore(""), sessions, opts)
 				ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "e1", Model: tc.model})
 				if tc.effort != "" {
 					ctx = actor.WithReasoningEffort(ctx, tc.effort)
@@ -352,7 +352,7 @@ routing:
 			sessions := state.NewSessionStore("")
 			sessions.Create(state.SessionParams{ID: "s1"})
 			orch := orchestrator.NewWithRules(&defaultModelClient{provider: prov, model: defaultModel},
-				orchestrator.DefaultParser, orchestrator.NewToolRegistry(), state.NewMemoryStore(""), sessions,
+				orchestrator.NewToolRegistry(), state.NewMemoryStore(""), sessions,
 				orchestrator.OrchestratorOpts{EventSink: sink, SessionTitlesEnabled: true})
 			ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "e1", Model: tc.model})
 

@@ -67,7 +67,7 @@ func escTestOrch(t *testing.T, opts OrchestratorOpts) (*Orchestrator, *escalatio
 	llm := &fakeLLM{responses: []string{"Investigated: two items at risk — reorder recommended."}}
 	push := newEscPushRecorder()
 	opts.ChannelSender = push.push
-	orch := NewWithRules(llm, DefaultParser, registry, memory, sessions, opts)
+	orch := NewWithRules(llm, registry, memory, sessions, opts)
 	return orch, &escalationExecutor{orch: orch}, llm, push
 }
 

@@ -65,7 +65,7 @@ routing:
 	sessions.Create(state.SessionParams{ID: "s1"})
 	usage := &usageSpy{}
 	orch := orchestrator.NewWithRules(&defaultModelClient{provider: prov, model: defaultModel},
-		orchestrator.DefaultParser, registry, state.NewMemoryStore(""), sessions, orchestrator.OrchestratorOpts{UsageRecorder: usage})
+		registry, state.NewMemoryStore(""), sessions, orchestrator.OrchestratorOpts{UsageRecorder: usage})
 	ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "e1", Model: "anthropic/claude-x",
 		Tariffs: map[string]profile.Tariff{"claude-x": {Input: 3, Output: 15}, "default-model": {Input: 0.5, Output: 1}}})
 

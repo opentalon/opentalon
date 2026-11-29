@@ -83,7 +83,6 @@ const (
 	TypeToolCallRepaired      = "tool_call_repaired"
 
 	// Failure modes (always UI-visible — each its own type for clean analytics).
-	TypeToolCallParseFailed = "tool_call_parse_failed"
 	TypeToolCallArgsInvalid = "tool_call_args_invalid"
 	TypeToolCallNotFound    = "tool_call_not_found"
 	TypeLLMRefused          = "llm_refused"
@@ -134,7 +133,6 @@ var AllEventTypes = []string{
 	TypeToolCallResult,
 	TypeToolCallRepairInvoked,
 	TypeToolCallRepaired,
-	TypeToolCallParseFailed,
 	TypeToolCallArgsInvalid,
 	TypeToolCallNotFound,
 	TypeLLMRefused,
@@ -372,7 +370,7 @@ type LLMRequestPayload struct {
 const LLMRequestVersion = 2
 
 // LLMResponsePayload — captured at provider edge BEFORE the orchestrator
-// parses native tool calls or interprets text-based tool-call syntax.
+// reads the response's tool calls.
 // RawContentExcerpt is the exact bytes (subject to ExcerptCap), and
 // NativeToolCallsRaw is the provider's ToolCalls structure embedded as
 // raw JSON so consumers see exactly what the provider sent — even if the
@@ -740,18 +738,18 @@ type RetryPayload struct {
 const RetryVersion = 1
 
 // ToolCallExtractedPayload — the orchestrator's decoded view of one tool
-// call. Mode discriminates how the call was obtained: "native" for
-// provider-emitted function calls, "text" for free-text parser hits.
+// call the provider returned.
 type ToolCallExtractedPayload struct {
 	Header
 	CallID    string            `json:"call_id"`
 	Plugin    string            `json:"plugin"`
 	Action    string            `json:"action"`
 	Arguments map[string]string `json:"arguments,omitempty"`
-	Mode      string            `json:"mode"` // "native" | "text"
 }
 
-const ToolCallExtractedVersion = 1
+// ToolCallExtractedVersion bumped to 2 when the payload lost mode, which
+// version 1 rows carry as "native" or "text".
+const ToolCallExtractedVersion = 2
 
 // ToolCallResultPayload — emitted after the tool dispatch returns or
 // errors out. Status mirrors plugin convention ("ok" / "error"), or is
@@ -820,18 +818,6 @@ type ToolCallRepairedPayload struct {
 }
 
 const ToolCallRepairedVersion = 1
-
-// ToolCallParseFailedPayload — text-based tool-call syntax that the
-// orchestrator's parser could not interpret. Carries the exact substring
-// the parser saw so post-hoc analysis can diff against working examples.
-type ToolCallParseFailedPayload struct {
-	Header
-	RawSnippet string `json:"raw_snippet"`
-	ParserUsed string `json:"parser_used"`
-	ParseError string `json:"parse_error"`
-}
-
-const ToolCallParseFailedVersion = 1
 
 type ToolCallArgsInvalidPayload struct {
 	Header

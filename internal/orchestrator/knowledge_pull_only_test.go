@@ -33,7 +33,6 @@ func TestOrchestrator_PreparerPhase_EmitsPullOnly(t *testing.T) {
 	sessions.Create(state.SessionParams{ID: "s1"})
 	llm := &capturingLLM{responses: []string{"answer"}}
 	orch := NewWithRules(llm,
-		&fakeParser{parseFn: func(string) []ToolCall { return nil }},
 		registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 			EventSink:        sink,
 			ContentPreparers: []ContentPreparerEntry{{Plugin: "modern-rag", Action: "prepare"}},

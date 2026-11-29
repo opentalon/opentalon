@@ -3,7 +3,6 @@ package orchestrator
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,32 +13,23 @@ const (
 	DefaultTimeout          = 30 * time.Second
 )
 
-var defaultForbiddenPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`\[tool_call\]`),
-	regexp.MustCompile(`\[tool_use\]`),
-	regexp.MustCompile(`<tool_call>`),
-	regexp.MustCompile(`<function_call>`),
-	regexp.MustCompile(`"type"\s*:\s*"function"`),
-	regexp.MustCompile(`"tool_calls"\s*:\s*\[`),
-}
-
 type Guard struct {
-	MaxResponseBytes  int
-	Timeout           time.Duration
-	ForbiddenPatterns []*regexp.Regexp
+	MaxResponseBytes int
+	Timeout          time.Duration
 }
 
 func NewGuard() *Guard {
 	return &Guard{
-		MaxResponseBytes:  DefaultMaxResponseBytes,
-		Timeout:           DefaultTimeout,
-		ForbiddenPatterns: defaultForbiddenPatterns,
+		MaxResponseBytes: DefaultMaxResponseBytes,
+		Timeout:          DefaultTimeout,
 	}
 }
 
+// Sanitize bounds a tool result's size and repairs its encoding; the result
+// reaches the model as a tool message, which the rules call data.
 func (g *Guard) Sanitize(result ToolResult) ToolResult {
-	result.Content = g.sanitizeContent(result.Content)
-	result.Error = g.sanitizeContent(result.Error)
+	result.Content = g.truncate(result.Content)
+	result.Error = g.truncate(result.Error)
 	if g.MaxResponseBytes > 0 && len(result.StructuredContent) > g.MaxResponseBytes {
 		if result.Error == "" {
 			result.Error = fmt.Sprintf("structured content of %d bytes exceeds the %d byte limit set by orchestrator.max_response_bytes", len(result.StructuredContent), g.MaxResponseBytes)
@@ -61,19 +51,6 @@ func toValidUTF8(s string) string {
 		return s
 	}
 	return strings.ToValidUTF8(s, "\ufffd")
-}
-
-func (g *Guard) sanitizeContent(s string) string {
-	if s == "" {
-		return s
-	}
-	s = g.truncate(s)
-	for _, pat := range g.ForbiddenPatterns {
-		s = pat.ReplaceAllStringFunc(s, func(match string) string {
-			return strings.Repeat("*", len(match))
-		})
-	}
-	return s
 }
 
 func (g *Guard) truncate(s string) string {
@@ -98,28 +75,6 @@ func (g *Guard) ValidateResult(call ToolCall, result ToolResult) ToolResult {
 		}
 	}
 	return result
-}
-
-// WrapContent renders a tool result for inclusion in the LLM transcript.
-//
-// Layout: a single [plugin_output]…[/plugin_output] envelope per result.
-// When the underlying plugin produced a structured payload, it is nested
-// inside the envelope under a [structured]…[/structured] block. Keeping
-// the wrapping single-block preserves the "this belongs to one tool
-// call" signal even with parallel calls, and the existing
-// internalBlockTags stripper continues to remove the whole envelope as
-// one unit.
-func (g *Guard) WrapContent(result ToolResult) string {
-	if result.Error != "" {
-		return fmt.Sprintf("[plugin_output]\nerror: %s\n[/plugin_output]", result.Error)
-	}
-	if result.StructuredContent == "" {
-		return fmt.Sprintf("[plugin_output]\n%s\n[/plugin_output]", result.Content)
-	}
-	return fmt.Sprintf(
-		"[plugin_output]\n%s\n\n[structured]\n%s\n[/structured]\n[/plugin_output]",
-		result.Content, result.StructuredContent,
-	)
 }
 
 func (g *Guard) ExecuteWithTimeout(ctx context.Context, exec PluginExecutor, call ToolCall) ToolResult {

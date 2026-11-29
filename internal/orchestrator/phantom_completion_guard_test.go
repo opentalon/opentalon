@@ -18,14 +18,14 @@ import (
 // that. These tests pin the structural detection instead: write tool loaded
 // this turn + no write attempted + plain-text finish → exactly one nudge.
 
-// phantomOrch wires a registry with one read-only lookup and one write action,
-// a scripted text-mode LLM that records every request (so tests can see
-// exactly what the nudge round was sent), and a parser that understands two
-// markers:
+// phantomOrch wires a registry with one read-only lookup and one write action
+// and a scripted LLM that records every request (so tests can see exactly what
+// the nudge round was sent). Each script entry is one round's reply; two
+// markers stand for native tool calls:
 // "LOAD"  → a _meta__load_tools call for the write tool
 // "WRITE" → a direct call to the write tool
-// Any other response parses to nil, i.e. a final plain-text answer.
-func phantomOrch(t *testing.T, responses []string) (*Orchestrator, *capturingLLM, string) {
+// Any other entry is a plain-text reply ("" an empty one).
+func phantomOrch(t *testing.T, script []string) (*Orchestrator, *scriptedLLM, string) {
 	t.Helper()
 	registry := NewToolRegistry()
 	if err := registry.Register(PluginCapability{
@@ -39,26 +39,27 @@ func phantomOrch(t *testing.T, responses []string) (*Orchestrator, *capturingLLM
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	llm := &capturingLLM{responses: responses}
-	parser := &fakeParser{parseFn: func(response string) []ToolCall {
-		switch {
-		case strings.Contains(response, "LOAD"):
-			return []ToolCall{{ID: "c-load", Plugin: metaPluginName, Action: metaLoadTools,
-				Args: map[string]string{"names": "p__write"}}}
-		case strings.Contains(response, "WRITE"):
-			return []ToolCall{{ID: "c-write", Plugin: "p", Action: "write", Args: map[string]string{}}}
+	rounds := make([]provider.CompletionResponse, 0, len(script))
+	for _, s := range script {
+		switch s {
+		case "LOAD":
+			rounds = append(rounds, callOf("c-load", toolFQN(metaPluginName, metaLoadTools),
+				map[string]string{"names": "p__write"}))
+		case "WRITE":
+			rounds = append(rounds, callOf("c-write", "p__write", map[string]string{}))
 		default:
-			return nil
+			rounds = append(rounds, provider.CompletionResponse{Content: s})
 		}
-	}}
-	orch := NewWithRules(llm, parser, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{})
+	}
+	llm := &scriptedLLM{rounds: rounds}
+	orch := NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 	return orch, llm, "s1"
 }
 
 // assertNudgedAfter checks that LLM round `round` (1-based) was sent the
 // rejected plain-text answer followed by exactly the phantom-completion nudge
 // as its last two messages.
-func assertNudgedAfter(t *testing.T, llm *capturingLLM, round int, answer string) {
+func assertNudgedAfter(t *testing.T, llm *scriptedLLM, round int, answer string) {
 	t.Helper()
 	if len(llm.requests) < round {
 		t.Fatalf("expected at least %d LLM requests, got %d", round, len(llm.requests))
@@ -92,8 +93,8 @@ func TestPhantomGuard_NudgesWhenWriteLoadedButNeverCalled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if llm.callCount != 3 {
-		t.Errorf("expected 3 LLM rounds (load, phantom answer, corrected answer), got %d", llm.callCount)
+	if llm.calls != 3 {
+		t.Errorf("expected 3 LLM rounds (load, phantom answer, corrected answer), got %d", llm.calls)
 	}
 	assertNudgedAfter(t, llm, 3, "The item has been assigned to John Doe.")
 	if !strings.Contains(result.Response, "not executed") {
@@ -120,8 +121,8 @@ func TestPhantomGuard_NudgesAnnouncedAction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if llm.callCount != 4 {
-		t.Errorf("expected 4 LLM rounds (load, announcement, write, summary), got %d", llm.callCount)
+	if llm.calls != 4 {
+		t.Errorf("expected 4 LLM rounds (load, announcement, write, summary), got %d", llm.calls)
 	}
 	assertNudgedAfter(t, llm, 3, announcement)
 	if !strings.Contains(result.Response, "Done") {
@@ -152,8 +153,8 @@ func TestPhantomGuard_NudgeIsOneShot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if llm.callCount != 3 {
-		t.Errorf("expected exactly one nudge round, got %d LLM rounds", llm.callCount)
+	if llm.calls != 3 {
+		t.Errorf("expected exactly one nudge round, got %d LLM rounds", llm.calls)
 	}
 	if result.Response == "" {
 		t.Error("the repeated answer must still be delivered after the one-shot nudge")
@@ -162,7 +163,7 @@ func TestPhantomGuard_NudgeIsOneShot(t *testing.T) {
 
 // An actually-executed write disarms the guard: load, write, summarize — three
 // rounds, no nudge. A guard that failed to record the write attempt would burn
-// a fourth round here and trip fakeLLM's out-of-responses error.
+// a fourth round here.
 func TestPhantomGuard_QuietWhenWriteExecuted(t *testing.T) {
 	orch, llm, sessID := phantomOrch(t, []string{
 		"LOAD",
@@ -174,11 +175,18 @@ func TestPhantomGuard_QuietWhenWriteExecuted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if llm.callCount != 3 {
-		t.Errorf("expected 3 LLM rounds with no nudge, got %d", llm.callCount)
+	if llm.calls != 3 {
+		t.Errorf("expected 3 LLM rounds with no nudge, got %d", llm.calls)
 	}
 	if !strings.Contains(result.Response, "Done") {
 		t.Errorf("expected the summary answer, got %q", result.Response)
+	}
+	ran := false
+	for _, r := range result.Results {
+		ran = ran || (r.CallID == "c-write" && !r.NotRun && r.Error == "")
+	}
+	if !ran {
+		t.Errorf("the write call must have run, results %+v", result.Results)
 	}
 }
 
@@ -198,8 +206,8 @@ func TestPhantomGuard_EmptyResponseHandledBeforeNudge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if llm.callCount != 4 {
-		t.Errorf("expected 4 rounds (load, empty-retry, nudged answer, final), got %d", llm.callCount)
+	if llm.calls != 4 {
+		t.Errorf("expected 4 rounds (load, empty-retry, nudged answer, final), got %d", llm.calls)
 	}
 	if !strings.Contains(result.Response, "not executed") {
 		t.Errorf("final answer must be the post-nudge response, got %q", result.Response)
@@ -217,8 +225,8 @@ func TestPhantomGuard_QuietOnReadOnlyTurn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if llm.callCount != 1 {
-		t.Errorf("expected a single LLM round, got %d", llm.callCount)
+	if llm.calls != 1 {
+		t.Errorf("expected a single LLM round, got %d", llm.calls)
 	}
 	if !strings.Contains(result.Response, "16 items") {
 		t.Errorf("unexpected answer: %q", result.Response)

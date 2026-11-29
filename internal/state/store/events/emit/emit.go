@@ -1,7 +1,7 @@
 // Package emit is the producer side of the session_events log.
 //
-// Subsystems (provider wrapper, orchestrator, tool dispatcher, parser,
-// …) never marshal payloads or call the underlying writer
+// Subsystems (provider wrapper, orchestrator, tool dispatcher, …)
+// never marshal payloads or call the underlying writer
 // directly. Instead each event type has a typed helper here —
 // EmitLLMResponse, EmitToolCallExtracted, … — that takes a Sink and an
 // args struct, then encapsulates:

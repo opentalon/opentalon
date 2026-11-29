@@ -125,7 +125,7 @@ func newPauseHarness(t *testing.T, sessions SessionStoreInterface, task string) 
 		}
 	}
 	sessions.Create(state.SessionParams{ID: "s1"})
-	h.orch = NewWithRules(h.llm, DefaultParser, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+	h.orch = NewWithRules(h.llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 		EventSink:          h.sink,
 		PluginCallObserver: h.observer,
 		Confirmation:       ConfirmationConfig{Plugin: "conf", Action: "check"},

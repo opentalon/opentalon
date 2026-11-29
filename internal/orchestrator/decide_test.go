@@ -55,7 +55,7 @@ func (u *usageSpy) RecordUsage(_ context.Context, entityID, _, _, sessionID, mod
 func decideTestOrch(t *testing.T, d *fakeDecider, usage UsageRecorder) *Orchestrator {
 	t.Helper()
 	opts := OrchestratorOpts{UsageRecorder: usage, Deciders: decideprovider.NewRegistry(d)}
-	return NewWithRules(&fakeLLM{}, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""), opts)
+	return NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""), opts)
 }
 
 // A tln `decide` callback arrives as RunAction(<decider>, "decide", {state,
@@ -131,7 +131,7 @@ func TestDecideUsageIsPriced(t *testing.T) {
 			d := &fakeMultiDecider{fakeDecider: fakeDecider{name: "snap", dec: single}}
 			usage, plugin := &usageSpy{}, &pluginUsageSpy{}
 			reg := decideprovider.NewRegistry(d).WithCosts(map[string]decideprovider.Cost{"snap": tt.cost})
-			orch := NewWithRules(&fakeLLM{}, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
+			orch := NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
 				OrchestratorOpts{UsageRecorder: usage, PluginUsageObserver: plugin, Deciders: reg})
 
 			ctx := WithPluginCaller(context.Background(), "talooner", "evaluate_pr")
@@ -268,7 +268,7 @@ func TestDecideGatedByTokenLimit(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := &fakeDecider{name: "jev", dec: &decideprovider.Decision{Chosen: "a", Confidence: 1}}
-			orch := NewWithRules(&fakeLLM{}, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
+			orch := NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
 				OrchestratorOpts{Deciders: decideprovider.NewRegistry(d), EscalationLimitChecker: limitStub{used: tt.used}})
 			ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "ent1", Limit: 100, LimitWindow: time.Hour})
 			_, _, err := orch.RunActionResult(ctx, "jev", "decide", map[string]string{"state": "s", "choices": `["a"]`})
@@ -338,7 +338,7 @@ func TestDecideQuestionsCallback(t *testing.T) {
 	d := &fakeMultiDecider{fakeDecider: fakeDecider{name: "snap"}}
 	usage := &usageSpy{}
 	opts := OrchestratorOpts{UsageRecorder: usage, Deciders: decideprovider.NewRegistry(d)}
-	orch := NewWithRules(&fakeLLM{}, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""), opts)
+	orch := NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""), opts)
 
 	ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "ent1"})
 	_, structured, err := orch.RunActionResult(ctx, "snap", "decide", map[string]string{
@@ -376,7 +376,7 @@ func TestDecideQuestionsCallback(t *testing.T) {
 // so a caller can key calibration on it and notice when it changes.
 func TestDecideQuestionsCallbackReportsModel(t *testing.T) {
 	d := &fakeMultiDecider{fakeDecider: fakeDecider{name: "snap"}, model: "subq-snap-preview"}
-	orch := NewWithRules(&fakeLLM{}, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
+	orch := NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
 		OrchestratorOpts{Deciders: decideprovider.NewRegistry(d)})
 	ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "ent1"})
 	_, structured, err := orch.RunActionResult(ctx, "snap", "decide", map[string]string{
@@ -419,7 +419,7 @@ func TestDecideQuestionsFallBackPerQuestion(t *testing.T) {
 func TestDecideQuestionsErrors(t *testing.T) {
 	d := &fakeMultiDecider{fakeDecider: fakeDecider{name: "snap"}}
 	opts := OrchestratorOpts{Deciders: decideprovider.NewRegistry(d)}
-	orch := NewWithRules(&fakeLLM{}, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""), opts)
+	orch := NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""), opts)
 	cases := map[string]struct {
 		args map[string]string
 		want string

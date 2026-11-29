@@ -45,9 +45,11 @@ type modelAsked struct {
 }
 
 // helperScript answers each kind of model call of a confirmation turn and
-// records the model every call asked for.
+// records the model every call asked for. With call set, the first chat round
+// calls that tool natively.
 type helperScript struct {
 	mu    sync.Mutex
+	call  string
 	chats int
 	asked map[string][]modelAsked
 }
@@ -67,10 +69,10 @@ func (s *helperScript) Complete(_ context.Context, req *provider.CompletionReque
 	}[kind]
 	if kind == callChat {
 		s.chats++
-		answer = "Done."
-		if s.chats == 1 {
-			answer = "CALL"
+		if s.chats == 1 && s.call != "" {
+			return &provider.CompletionResponse{ToolCalls: []provider.ToolCall{{ID: "c1", Name: s.call}}, Model: req.Model}, nil
 		}
+		answer = "Done."
 	}
 	return &provider.CompletionResponse{Content: answer, Model: req.Model}, nil
 }
@@ -81,21 +83,18 @@ func (s *helperScript) seen(kind string) []modelAsked {
 	return append([]modelAsked(nil), s.asked[kind]...)
 }
 
+// confirmationTurnsCall is the tool the first chat round of a confirmation turn calls.
+const confirmationTurnsCall = "gitlab__analyze_code"
+
 func confirmationTurnsOrch(llm LLMClient, opts OrchestratorOpts) *Orchestrator {
 	registry := NewToolRegistry()
-	_ = registry.Register(PluginCapability{Name: "gitlab", Actions: []Action{{Name: "analyze_code"}}}, &echoExecutor{})
+	_ = registry.Register(PluginCapability{Name: "gitlab", Actions: []Action{native(Action{Name: "analyze_code"})}}, &echoExecutor{})
 	_ = registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	opts.Confirmation.ClassifierEnabled = true
 	opts.Confirmation.Plugin, opts.Confirmation.Action = "conf", "check"
-	parser := &fakeParser{parseFn: func(s string) []ToolCall {
-		if s == "CALL" {
-			return []ToolCall{{ID: "c1", Plugin: "gitlab", Action: "analyze_code"}}
-		}
-		return nil
-	}}
-	return NewWithRules(llm, parser, registry, state.NewMemoryStore(""), sessions, opts)
+	return NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, opts)
 }
 
 func runConfirmationTurns(t *testing.T, orch *Orchestrator, ctx context.Context) {
@@ -135,7 +134,7 @@ func TestATurnsHelperCallsAskForTheChatLoopsModel(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			script := &helperScript{}
+			script := &helperScript{call: confirmationTurnsCall}
 			orch := confirmationTurnsOrch(script, OrchestratorOpts{BudgetReader: tc.budget, DefaultModel: budgetDefault})
 			ctx := context.Background()
 			if tc.profile != nil {
@@ -171,7 +170,7 @@ func TestTitleAsksForTheTurnsModel(t *testing.T) {
 				script := &helperScript{}
 				sessions := state.NewSessionStore("")
 				sessions.Create(state.SessionParams{ID: "s1"})
-				orch := NewWithRules(script, noToolCalls(), NewToolRegistry(), state.NewMemoryStore(""), sessions, opts)
+				orch := NewWithRules(script, NewToolRegistry(), state.NewMemoryStore(""), sessions, opts)
 				ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "e1", Model: string(want)})
 
 				if _, err := orch.Run(ctx, "s1", "Hi"); err != nil {
@@ -201,15 +200,15 @@ func TestRepairAsksForItsOwnModelElseTheTurnsModel(t *testing.T) {
 		{"a corrector model", "corrector-model", modelAsked{"", "corrector-model"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			llm := &stepLLM{steps: []stepAnswer{
-				{content: "[tool_call] update the item"},
-				{content: `{"repaired_args": {"item_id": "42", "responsible_user_id": "131349"}}`},
-				{content: "Done."},
+			llm := &scriptedLLM{rounds: []provider.CompletionResponse{
+				callOf("tc-1", "inventory__update-item", map[string]string{"item_id": "42", "user_id": "131349"}),
+				{Content: `{"repaired_args": {"item_id": "42", "responsible_user_id": "131349"}}`},
+				{Content: "Done."},
 			}}
-			parser := misnamedArgParser(map[string]string{"item_id": "42", "user_id": "131349"})
-			orch, sessID := setupRepairOrchestrator(llm, parser, &recordingEventSink{}, &recordingExecutor{}, OrchestratorOpts{
+			orch, sessID := setupRepairOrchestrator(llm, &recordingEventSink{}, &recordingExecutor{}, OrchestratorOpts{
 				Repair: RepairConfig{Enabled: true, Model: tc.corrector},
 			})
+			alwaysIncludePlugins(t, orch, "inventory")
 			ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "e1", Model: budgetPremium})
 
 			if _, err := orch.Run(ctx, sessID, "set user 131349 on item 42"); err != nil {
@@ -218,6 +217,9 @@ func TestRepairAsksForItsOwnModelElseTheTurnsModel(t *testing.T) {
 
 			if len(llm.requests) != 3 {
 				t.Fatalf("model calls = %d, want the chat round, the corrector and the chat round", len(llm.requests))
+			}
+			if llm.requests[1].Segments != nil {
+				t.Fatalf("the second model call is a chat round, want the corrector")
 			}
 			if got := (modelAsked{llm.requests[1].ModelRef, llm.requests[1].Model}); got != tc.want {
 				t.Errorf("the corrector asked for %+v, want %+v", got, tc.want)
@@ -281,7 +283,7 @@ func TestConfirmationCallsAreServedLikeTheChatLoop(t *testing.T) {
 		{"the selected provider refuses the key", &provider.StatusError{StatusCode: http.StatusUnauthorized, Body: "invalid x-api-key"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			script := &helperScript{}
+			script := &helperScript{call: confirmationTurnsCall}
 			def := &scriptedProvider{id: "primary", model: "default-model", script: script}
 			sel := &scriptedProvider{id: "anthropic", model: "claude-x", script: script, err: tc.err}
 			llm := provider.NewSelectingProvider(context.Background(), def, "default-model",

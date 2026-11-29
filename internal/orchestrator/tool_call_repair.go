@@ -205,21 +205,16 @@ func isRepairableToolResult(r ToolResult) bool {
 	return r.ArgsInvalid && r.Error != ""
 }
 
-// resolveAction returns the declared Action for plugin/action, mirroring
-// executeCall's lookup: exact name first, then the LLM-mangling
-// normalizations from actionNameCandidates. nil when unresolvable.
+// resolveAction returns the declared Action for plugin/action, by its exact
+// name as executeCall looks it up. nil when unresolvable.
 func (o *Orchestrator) resolveAction(pluginName, actionName string) *Action {
 	cap, ok := o.registry.GetCapability(pluginName)
 	if !ok {
 		return nil
 	}
-	names := []string{actionName}
-	names = append(names, actionNameCandidates(pluginName, actionName)...)
-	for _, name := range names {
-		for i := range cap.Actions {
-			if cap.Actions[i].Name == name {
-				return &cap.Actions[i]
-			}
+	for i := range cap.Actions {
+		if cap.Actions[i].Name == actionName {
+			return &cap.Actions[i]
 		}
 	}
 	return nil

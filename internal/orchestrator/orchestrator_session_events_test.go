@@ -44,25 +44,16 @@ func (s *recordingEventSink) snapshot() []emit.Event {
 	return out
 }
 
-// nativeToolsLLM is a fake LLM that opts in to FeatureTools so the
-// orchestrator builds the cachedTools list at the start of each turn.
-// Embedding fakeLLM by pointer promotes its Complete method.
-type nativeToolsLLM struct{ *fakeLLM }
-
-func (nativeToolsLLM) SupportsFeature(f provider.Feature) bool {
-	return f == provider.FeatureTools
-}
-
-// native marks an Action as already in the model's native tools array
+// native marks an Action as already in the model's tools array
 // (AlwaysInclude=true) while preserving its other fields — the precondition for
-// the model to call it in native-tools mode. A native provider only emits calls
-// for tools in its array, and the tool-load gate enforces that: a call to a tool
-// absent from the sent array is refused. Native-mode behaviour tests (event
-// emission, confirmation, parent linkage) that drive a tool call register it via
-// native() so the call is admissible; the catalog / load_tools discovery tests
-// deliberately register plain (catalog-only) actions instead. It takes a full
-// Action (not just a name) so read-only or otherwise-flagged tools stay
-// expressible — a by-name helper would silently force ReadOnly=false.
+// the model's call to it to run. A provider only emits calls for tools in its
+// array, and the tool-load gate enforces that: a call to a tool absent from the
+// sent array does not run. Behaviour tests (event emission, confirmation,
+// parent linkage) that drive a tool call register it via native() so the call
+// is admissible; the catalog / load_tools discovery tests deliberately register
+// plain (catalog-only) actions instead. It takes a full Action (not just a
+// name) so read-only or otherwise-flagged tools stay expressible — a by-name
+// helper would silently force ReadOnly=false.
 func native(a Action) Action {
 	a.AlwaysInclude = true
 	return a
@@ -94,7 +85,7 @@ func (s *recordingSnapshotStore) snapshot() []promptSnapshotCall {
 	return out
 }
 
-func setupOrchestratorWithSink(llm LLMClient, parser ToolCallParser, sink emit.Sink) (*Orchestrator, string) {
+func setupOrchestratorWithSink(llm LLMClient, sink emit.Sink) (*Orchestrator, string) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name:                 "gitlab",
@@ -114,16 +105,17 @@ func setupOrchestratorWithSink(llm LLMClient, parser ToolCallParser, sink emit.S
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "test-session"})
 
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{EventSink: sink})
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{EventSink: sink})
 	return orch, "test-session"
 }
 
 // setupOrchestratorWithSinkNative mirrors setupOrchestratorWithSink but marks the
-// gitlab/jira tools native (present in the sent tools array), so a Run-based test
-// whose model actually CALLS one of them is admitted by the tool-load gate. The
-// plain setupOrchestratorWithSink keeps them catalog-only for the catalog /
-// load_tools discovery tests, which assert they are NOT in the native array.
-func setupOrchestratorWithSinkNative(llm LLMClient, parser ToolCallParser, sink emit.Sink) (*Orchestrator, string) {
+// gitlab/jira tools AlwaysInclude (present in the sent tools array), so a
+// Run-based test whose model actually CALLS one of them is admitted by the
+// tool-load gate. The plain setupOrchestratorWithSink keeps them catalog-only
+// for the catalog / load_tools discovery tests, which assert they are NOT in the
+// tools array.
+func setupOrchestratorWithSinkNative(llm LLMClient, sink emit.Sink) (*Orchestrator, string) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name:                 "gitlab",
@@ -141,11 +133,11 @@ func setupOrchestratorWithSinkNative(llm LLMClient, parser ToolCallParser, sink 
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "test-session"})
 
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{EventSink: sink})
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{EventSink: sink})
 	return orch, "test-session"
 }
 
-func setupOrchestratorWithSinkAndStore(llm LLMClient, parser ToolCallParser, sink emit.Sink, store PromptSnapshotUpserter) (*Orchestrator, string) {
+func setupOrchestratorWithSinkAndStore(llm LLMClient, sink emit.Sink, store PromptSnapshotUpserter) (*Orchestrator, string) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name:                 "gitlab",
@@ -165,7 +157,7 @@ func setupOrchestratorWithSinkAndStore(llm LLMClient, parser ToolCallParser, sin
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "test-session"})
 
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		EventSink:           sink,
 		PromptSnapshotStore: store,
 	})
@@ -175,8 +167,7 @@ func setupOrchestratorWithSinkAndStore(llm LLMClient, parser ToolCallParser, sin
 func TestOrchestrator_EmitsUserMessage(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"hello back"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 
 	if _, err := orch.Run(context.Background(), sessID, "Hello, world!"); err != nil {
 		t.Fatal(err)
@@ -215,8 +206,7 @@ func TestOrchestrator_EmitsUserMessage(t *testing.T) {
 func TestOrchestrator_EmitsTurnStart_HashesSystemPromptAndServerInstructions(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"done"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 
 	if _, err := orch.Run(context.Background(), sessID, "do the thing"); err != nil {
 		t.Fatal(err)
@@ -245,40 +235,20 @@ func TestOrchestrator_EmitsTurnStart_HashesSystemPromptAndServerInstructions(t *
 	}
 }
 
-func TestOrchestrator_TurnStart_AvailableToolsTextMode_Empty(t *testing.T) {
-	// Plain fakeLLM does not implement ReasoningProvider, so
-	// supportsNativeTools() returns false → cachedTools is never built →
-	// AvailableTools must be empty. Text-mode tool catalogues live inside
-	// the system prompt (already covered by system_prompt_sha256), so
-	// double-counting them in available_tools would be misleading.
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{"answer"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
-	if _, err := orch.Run(context.Background(), sessID, "hi"); err != nil {
-		t.Fatal(err)
-	}
-	p := findTurnStart(t, sink.snapshot())
-	if len(p.AvailableTools) != 0 {
-		t.Errorf("text mode: AvailableTools = %d entries, want 0", len(p.AvailableTools))
-	}
-}
-
-func TestOrchestrator_TurnStart_AvailableToolsNativeMode_Populated(t *testing.T) {
-	// Native mode builds a tools array, so AvailableTools is non-empty. With
+func TestOrchestrator_TurnStart_AvailableTools_Populated(t *testing.T) {
+	// Every turn builds a tools array, so AvailableTools is non-empty. With
 	// nothing loaded, the array carries only the always-include core
 	// (load_tools); the registry's gitlab/jira tools are catalog-only until
 	// the LLM loads them, so they must NOT appear here.
 	sink := &recordingEventSink{}
-	llm := nativeToolsLLM{fakeLLM: &fakeLLM{responses: []string{"answer"}}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	llm := &fakeLLM{responses: []string{"answer"}}
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 	if _, err := orch.Run(context.Background(), sessID, "hi"); err != nil {
 		t.Fatal(err)
 	}
 	p := findTurnStart(t, sink.snapshot())
 	if len(p.AvailableTools) == 0 {
-		t.Fatal("native mode: AvailableTools is empty")
+		t.Fatal("AvailableTools is empty")
 	}
 	got := make(map[string]string, len(p.AvailableTools))
 	for _, tr := range p.AvailableTools {
@@ -286,13 +256,13 @@ func TestOrchestrator_TurnStart_AvailableToolsNativeMode_Populated(t *testing.T)
 	}
 	loadFQN := toolFQN(metaPluginName, metaLoadTools)
 	if _, ok := got[loadFQN]; !ok {
-		t.Errorf("%s missing from AvailableTools (native mode must build the always-include core); got: %v", loadFQN, got)
+		t.Errorf("%s missing from AvailableTools (the tools array must carry the always-include core); got: %v", loadFQN, got)
 	}
 	if _, ok := got["gitlab__analyze_code"]; ok {
-		t.Errorf("catalog-only gitlab__analyze_code must NOT be in the native tools array until loaded; got: %v", got)
+		t.Errorf("catalog-only gitlab__analyze_code must NOT be in the tools array until loaded; got: %v", got)
 	}
 	if _, ok := got["jira__create_issue"]; ok {
-		t.Errorf("catalog-only jira__create_issue must NOT be in the native tools array until loaded; got: %v", got)
+		t.Errorf("catalog-only jira__create_issue must NOT be in the tools array until loaded; got: %v", got)
 	}
 }
 
@@ -301,26 +271,18 @@ func TestOrchestrator_TurnStartFiresOnce_AcrossMultiRoundAgentLoop(t *testing.T)
 	// entry, NOT per round; user_message fires once at Run entry. The
 	// surrounding model_id/system_prompt/tool catalogue don't change
 	// mid-turn, so re-emitting would be noise.
-	llm := &fakeLLM{responses: []string{
-		"[tool] gitlab__analyze_code",
-		"[tool] jira__create_issue",
-		"Done!",
-	}}
-	callNum := 0
-	parser := &fakeParser{parseFn: func(string) []ToolCall {
-		callNum++
-		switch callNum {
-		case 1:
-			return []ToolCall{{ID: "c1", Plugin: "gitlab", Action: "analyze_code"}}
-		case 2:
-			return []ToolCall{{ID: "c2", Plugin: "jira", Action: "create_issue"}}
-		}
-		return nil
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
+		callOf("c1", "gitlab__analyze_code", nil),
+		callOf("c2", "jira__create_issue", nil),
+		{Content: "Done!"},
 	}}
 	sink := &recordingEventSink{}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSinkNative(llm, sink)
 	if _, err := orch.Run(context.Background(), sessID, "go"); err != nil {
 		t.Fatal(err)
+	}
+	if llm.calls != 3 {
+		t.Fatalf("LLM rounds = %d, want 3", llm.calls)
 	}
 
 	var turns, users int
@@ -347,8 +309,7 @@ func TestOrchestrator_EmitsUserMessage_EmptyContent(t *testing.T) {
 	// intentionally out of scope here.
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"empty echo"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 	if _, err := orch.Run(context.Background(), sessID, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -382,8 +343,7 @@ func TestOrchestrator_TurnStart_ProfileModelOverridesModelID(t *testing.T) {
 	// substitute downstream (that lands in llm_response).
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"ok"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 
 	ctx := profile.WithProfile(context.Background(), &profile.Profile{Model: "openai/gpt-4o-mini"})
 	if _, err := orch.Run(ctx, sessID, "hi"); err != nil {
@@ -424,8 +384,7 @@ func TestOrchestrator_TurnStart_ServerInstructionsSortedByName(t *testing.T) {
 
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"ok"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{EventSink: sink})
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{EventSink: sink})
 
 	if _, err := orch.Run(context.Background(), "s1", "hi"); err != nil {
 		t.Fatal(err)
@@ -452,14 +411,13 @@ func TestOrchestrator_SessionNotFound_NoEventEmitted(t *testing.T) {
 	// would carry stale values into analytics.
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"unused"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
 
 	registry := NewToolRegistry()
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	// Deliberately NOT calling sessions.Create — the session must not exist.
 
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{EventSink: sink})
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{EventSink: sink})
 	if _, err := orch.Run(context.Background(), "missing-session", "hi"); err == nil {
 		t.Fatal("expected session-lookup error, got nil")
 	}
@@ -477,8 +435,7 @@ func TestOrchestrator_PendingToolCallRejected_EmitsUserMessageButNotTurnStart(t 
 	// but user_message must (the user did send "no").
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"unused"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 
 	// Seed a pending tool call so Run takes the confirmation branch.
 	savePendingToolCall(orch.sessions, sessID, &ToolCall{
@@ -521,8 +478,7 @@ func TestOrchestrator_PromptSnapshot_UpsertsSystemPromptAndServerInstructions(t 
 	sink := &recordingEventSink{}
 	store := &recordingSnapshotStore{}
 	llm := &fakeLLM{responses: []string{"done"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSinkAndStore(llm, parser, sink, store)
+	orch, sessID := setupOrchestratorWithSinkAndStore(llm, sink, store)
 	if _, err := orch.Run(context.Background(), sessID, "hi"); err != nil {
 		t.Fatal(err)
 	}
@@ -569,20 +525,19 @@ func TestOrchestrator_PromptSnapshot_UpsertsSystemPromptAndServerInstructions(t 
 	}
 }
 
-func TestOrchestrator_PromptSnapshot_UpsertsToolDescriptions_NativeMode(t *testing.T) {
-	// Native-tools turns carry available_tools[].desc_sha256 in turn_start.
+func TestOrchestrator_PromptSnapshot_UpsertsToolDescriptions(t *testing.T) {
+	// Turns carry available_tools[].desc_sha256 in turn_start.
 	// Each must resolve via prompt_snapshots (kind=tool_description).
 	sink := &recordingEventSink{}
 	store := &recordingSnapshotStore{}
-	llm := nativeToolsLLM{fakeLLM: &fakeLLM{responses: []string{"done"}}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSinkAndStore(llm, parser, sink, store)
+	llm := &fakeLLM{responses: []string{"done"}}
+	orch, sessID := setupOrchestratorWithSinkAndStore(llm, sink, store)
 	if _, err := orch.Run(context.Background(), sessID, "hi"); err != nil {
 		t.Fatal(err)
 	}
 	p := findTurnStart(t, sink.snapshot())
 	if len(p.AvailableTools) == 0 {
-		t.Fatal("native mode produced no AvailableTools — wiring regression")
+		t.Fatal("turn produced no AvailableTools — wiring regression")
 	}
 
 	byKey := make(map[string]promptSnapshotCall)
@@ -609,8 +564,7 @@ func TestOrchestrator_PromptSnapshot_NilStore_NoPanic(t *testing.T) {
 	// covers the always-on capture case where state DB isn't configured.
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"done"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 	if _, err := orch.Run(context.Background(), sessID, "hi"); err != nil {
 		t.Fatal(err)
 	}
@@ -626,8 +580,7 @@ func TestOrchestrator_PromptSnapshot_UpsertFailure_TurnContinues(t *testing.T) {
 	sink := &recordingEventSink{}
 	store := &recordingSnapshotStore{failErr: errSnapshotStoreFailure}
 	llm := &fakeLLM{responses: []string{"answer"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSinkAndStore(llm, parser, sink, store)
+	orch, sessID := setupOrchestratorWithSinkAndStore(llm, sink, store)
 	result, err := orch.Run(context.Background(), sessID, "hi")
 	if err != nil {
 		t.Fatalf("Run returned %v despite snapshot upsert failures; should swallow", err)
@@ -644,13 +597,12 @@ func TestOrchestrator_PromptSnapshot_UpsertFailure_TurnContinues(t *testing.T) {
 }
 
 func TestOrchestrator_NoEventSinkConfigured_DefaultsToNoOp(t *testing.T) {
-	// setupOrchestrator uses New() which doesn't set EventSink — the
+	// setupOrchestrator sets no EventSink — the
 	// constructor must fall back to emit.NoOpSink so Run doesn't panic
 	// on nil dereference. Run with no callers to the sink also exercises
 	// the happy path with the default.
 	llm := &fakeLLM{responses: []string{"hi"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestrator(llm, parser)
+	orch, sessID := setupOrchestrator(llm)
 	if _, err := orch.Run(context.Background(), sessID, "ping"); err != nil {
 		t.Fatal(err)
 	}
@@ -680,8 +632,7 @@ func findTurnStart(t *testing.T, evs []emit.Event) events.TurnStartPayload {
 
 // nativeToolCallingLLM returns native ToolCalls on its first Complete call,
 // then a plain text response on subsequent rounds so the agent loop
-// terminates. Implements FeatureTools so the orchestrator picks the native
-// path. Embedding by value so SupportsFeature is promoted on the value.
+// terminates.
 type nativeToolCallingLLM struct {
 	toolCalls []provider.ToolCall
 	textAfter string
@@ -694,10 +645,6 @@ func (l *nativeToolCallingLLM) Complete(_ context.Context, _ *provider.Completio
 		return &provider.CompletionResponse{ToolCalls: l.toolCalls}, nil
 	}
 	return &provider.CompletionResponse{Content: l.textAfter}, nil
-}
-
-func (l *nativeToolCallingLLM) SupportsFeature(f provider.Feature) bool {
-	return f == provider.FeatureTools
 }
 
 // errorExecutor returns a tool error result, exercising the
@@ -774,8 +721,7 @@ func TestOrchestrator_ExecuteCall_EmitsExtractedAndResult_NativeMode(t *testing.
 		}},
 		textAfter: "analysis complete",
 	}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSinkNative(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSinkNative(llm, sink)
 
 	if _, err := orch.Run(context.Background(), sessID, "analyze main.go"); err != nil {
 		t.Fatal(err)
@@ -788,9 +734,6 @@ func TestOrchestrator_ExecuteCall_EmitsExtractedAndResult_NativeMode(t *testing.
 	got := extracted[0]
 	if got.V != events.ToolCallExtractedVersion {
 		t.Errorf("Header.V = %d, want %d", got.V, events.ToolCallExtractedVersion)
-	}
-	if got.Mode != "native" {
-		t.Errorf("Mode = %q, want native", got.Mode)
 	}
 	if got.CallID != "call-1" {
 		t.Errorf("CallID = %q, want call-1", got.CallID)
@@ -814,47 +757,6 @@ func TestOrchestrator_ExecuteCall_EmitsExtractedAndResult_NativeMode(t *testing.
 	}
 }
 
-func TestOrchestrator_ExecuteCall_EmitsExtractedAndResult_TextMode(t *testing.T) {
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{"call the tool", "done"}}
-	parseCount := 0
-	parser := &fakeParser{parseFn: func(string) []ToolCall {
-		parseCount++
-		if parseCount == 1 {
-			return []ToolCall{{
-				ID:     "call-text-1",
-				Plugin: "gitlab",
-				Action: "analyze_code",
-				// gitlab__analyze_code declares no Parameters; args would
-				// trip rejectUnknownArgs. Happy-path assertion uses none.
-				Args: map[string]string{},
-			}}
-		}
-		return nil
-	}}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
-
-	if _, err := orch.Run(context.Background(), sessID, "do it"); err != nil {
-		t.Fatal(err)
-	}
-
-	extracted := findToolCallExtractedPayloads(t, sink.snapshot())
-	if len(extracted) != 1 {
-		t.Fatalf("tool_call_extracted count = %d, want 1", len(extracted))
-	}
-	if extracted[0].Mode != "text" {
-		t.Errorf("Mode = %q, want text (plain fakeLLM has no FeatureTools)", extracted[0].Mode)
-	}
-
-	results := findToolCallResultPayloads(t, sink.snapshot())
-	if len(results) != 1 {
-		t.Fatalf("tool_call_result count = %d, want 1", len(results))
-	}
-	if results[0].Status != "ok" {
-		t.Errorf("result.Status = %q, want ok", results[0].Status)
-	}
-}
-
 func TestOrchestrator_ExecuteCall_ResultStatus_ErrorOnDispatchError(t *testing.T) {
 	sink := &recordingEventSink{}
 	registry := NewToolRegistry()
@@ -866,7 +768,7 @@ func TestOrchestrator_ExecuteCall_ResultStatus_ErrorOnDispatchError(t *testing.T
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+	orch := NewWithRules(&fakeLLM{},
 		registry, memory, sessions, OrchestratorOpts{EventSink: sink})
 
 	call := ToolCall{ID: "c1", Plugin: "broken", Action: "do", FromLLM: true}
@@ -907,7 +809,7 @@ func TestOrchestrator_ExecuteCall_PassesStructuredContent(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+	orch := NewWithRules(&fakeLLM{},
 		registry, memory, sessions, OrchestratorOpts{EventSink: sink})
 
 	call := ToolCall{ID: "c1", Plugin: "structured", Action: "fetch", FromLLM: true}
@@ -956,7 +858,7 @@ func TestOrchestrator_ExecuteCall_ErrorClearsStructured(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+	orch := NewWithRules(&fakeLLM{},
 		registry, memory, sessions, OrchestratorOpts{EventSink: sink})
 
 	call := ToolCall{ID: "c1", Plugin: "structured", Action: "fetch", FromLLM: true}
@@ -982,7 +884,7 @@ func TestOrchestrator_ExecuteCall_ErrorClearsStructured(t *testing.T) {
 func TestOrchestrator_ExecuteCall_EmitsNotFound_UnknownPlugin(t *testing.T) {
 	sink := &recordingEventSink{}
 	orch, _ := setupOrchestratorWithSink(&fakeLLM{},
-		&fakeParser{parseFn: func(string) []ToolCall { return nil }}, sink)
+		sink)
 
 	res := orch.executeCall(context.Background(), ToolCall{
 		ID: "c1", Plugin: "no-such-plugin", Action: "anything", FromLLM: true,
@@ -1024,7 +926,7 @@ func TestOrchestrator_ExecuteCall_EmitsNotFound_UnknownPlugin(t *testing.T) {
 func TestOrchestrator_ExecuteCall_EmitsNotFound_UnknownAction(t *testing.T) {
 	sink := &recordingEventSink{}
 	orch, _ := setupOrchestratorWithSink(&fakeLLM{},
-		&fakeParser{parseFn: func(string) []ToolCall { return nil }}, sink)
+		sink)
 
 	res := orch.executeCall(context.Background(), ToolCall{
 		ID: "c1", Plugin: "gitlab", Action: "totally-bogus-action", FromLLM: true,
@@ -1058,7 +960,7 @@ func TestOrchestrator_ExecuteCall_EmitsArgsInvalid_OnRejectUnknownArgs(t *testin
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+	orch := NewWithRules(&fakeLLM{},
 		registry, memory, sessions, OrchestratorOpts{EventSink: sink})
 
 	res := orch.executeCall(context.Background(), ToolCall{
@@ -1104,7 +1006,7 @@ func TestOrchestrator_ExecuteCall_NoEmission_WhenFromLLMFalse(t *testing.T) {
 	// must not pollute session_events analytics.
 	sink := &recordingEventSink{}
 	orch, _ := setupOrchestratorWithSink(&fakeLLM{},
-		&fakeParser{parseFn: func(string) []ToolCall { return nil }}, sink)
+		sink)
 
 	res := orch.executeCall(context.Background(), ToolCall{
 		ID: "internal-1", Plugin: "gitlab", Action: "analyze_code", FromLLM: false,
@@ -1122,11 +1024,12 @@ func TestOrchestrator_ExecuteCall_NoEmission_WhenFromLLMFalse(t *testing.T) {
 	}
 }
 
-func TestOrchestrator_ExecuteCall_RawCapture_ExtractedHasOriginalActionBeforeNormalization(t *testing.T) {
-	// LLMs frequently emit underscore-style action names (list_persons)
-	// when the registry uses hyphen-style (list-persons). The orchestrator
-	// normalizes silently; raw-capture rule says the extracted event MUST
-	// preserve the original (un-normalized) action the LLM emitted.
+func TestOrchestrator_ExecuteCall_RawCapture_ExtractedHasActionAsSent(t *testing.T) {
+	// LLMs sometimes emit underscore-style action names (list_persons)
+	// when the registry uses hyphen-style (list-persons). Tool names are
+	// looked up exactly, so the altered name is not found; the raw-capture
+	// rule says the extracted event MUST carry the action exactly as the
+	// LLM sent it.
 	sink := &recordingEventSink{}
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -1137,30 +1040,45 @@ func TestOrchestrator_ExecuteCall_RawCapture_ExtractedHasOriginalActionBeforeNor
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+	orch := NewWithRules(&fakeLLM{},
 		registry, memory, sessions, OrchestratorOpts{EventSink: sink})
 
 	res := orch.executeCall(context.Background(), ToolCall{
 		ID: "c1", Plugin: "persons", Action: "list_persons", FromLLM: true,
 	})
-	if res.Error != "" {
-		t.Fatalf("normalization should have succeeded: %s", res.Error)
+	if res.Error == "" {
+		t.Fatal("altered action name must not be found, got no error")
 	}
 
-	extracted := findToolCallExtractedPayloads(t, sink.snapshot())
+	evs := sink.snapshot()
+	extracted := findToolCallExtractedPayloads(t, evs)
 	if len(extracted) != 1 {
 		t.Fatalf("extracted count = %d", len(extracted))
 	}
 	if extracted[0].Action != "list_persons" {
-		t.Errorf("extracted.Action = %q, want raw %q (pre-normalization)",
+		t.Errorf("extracted.Action = %q, want %q as sent",
 			extracted[0].Action, "list_persons")
+	}
+	notFound := findPayloadsByType(t, evs, events.TypeToolCallNotFound)
+	if len(notFound) != 1 {
+		t.Fatalf("not_found count = %d, want 1", len(notFound))
+	}
+	var p events.ToolCallNotFoundPayload
+	if err := json.Unmarshal(notFound[0], &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.RequestedName != "persons__list_persons" {
+		t.Errorf("RequestedName = %q, want persons__list_persons", p.RequestedName)
+	}
+	if len(findToolCallResultPayloads(t, evs)) != 0 {
+		t.Errorf("tool_call_result emitted for a name that was not found; should not be")
 	}
 }
 
 func TestOrchestrator_ExecuteCall_LatencyMSPopulatedAndNonNegative(t *testing.T) {
 	sink := &recordingEventSink{}
 	orch, _ := setupOrchestratorWithSink(&fakeLLM{},
-		&fakeParser{parseFn: func(string) []ToolCall { return nil }}, sink)
+		sink)
 
 	res := orch.executeCall(context.Background(), ToolCall{
 		ID: "c1", Plugin: "gitlab", Action: "analyze_code", FromLLM: true,
@@ -1192,7 +1110,7 @@ func TestOrchestrator_ExecuteCall_EmitsResultError_OnUserOnlyRefusal(t *testing.
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+	orch := NewWithRules(&fakeLLM{},
 		registry, memory, sessions, OrchestratorOpts{EventSink: sink})
 
 	res := orch.executeCall(context.Background(), ToolCall{
@@ -1236,7 +1154,7 @@ func TestOrchestrator_ExecuteCall_EmitsResultError_OnRestrictedPluginRefusal(t *
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+	orch := NewWithRules(&fakeLLM{},
 		registry, memory, sessions, OrchestratorOpts{EventSink: sink})
 
 	// Strict allowlist that excludes the "restricted" plugin.
@@ -1259,200 +1177,6 @@ func TestOrchestrator_ExecuteCall_EmitsResultError_OnRestrictedPluginRefusal(t *
 	}
 }
 
-// -----------------------------------------------------------------------------
-// Text-parser instrumentation tests
-// -----------------------------------------------------------------------------
-
-// findParseFailedPayloads collects all tool_call_parse_failed payloads.
-func findParseFailedPayloads(t *testing.T, evs []emit.Event) []events.ToolCallParseFailedPayload {
-	t.Helper()
-	var out []events.ToolCallParseFailedPayload
-	for _, e := range evs {
-		if e.EventType != events.TypeToolCallParseFailed {
-			continue
-		}
-		var p events.ToolCallParseFailedPayload
-		if err := json.Unmarshal(e.Payload, &p); err != nil {
-			t.Fatalf("unmarshal tool_call_parse_failed: %v", err)
-		}
-		out = append(out, p)
-	}
-	return out
-}
-
-func TestOrchestrator_ParseFailed_EmittedOnMalformedToolCallBody(t *testing.T) {
-	// LLM emits a [tool_call] block whose body is unparseable. Default
-	// parser falls through every format (json.Unmarshal fails, body
-	// doesn't start with '{' so the bare-JSON placeholder doesn't fire,
-	// inline parse fails) and at end-of-function returns the sawBlock
-	// empty-plugin placeholder. tool_call_parse_failed must fire once.
-	sink := &recordingEventSink{}
-	// Use DefaultParser so the real parser logic decides — fakeParser
-	// would bypass the marker-vs-empty-plugin signal that drives the
-	// parse_failed emission.
-	llm := &fakeLLM{responses: []string{
-		"[tool_call] this is not a valid tool call body [/tool_call]",
-		"fallback final answer",
-	}}
-	orch, sessID := setupOrchestratorWithSink(llm, DefaultParser, sink)
-
-	if _, err := orch.Run(context.Background(), sessID, "do it"); err != nil {
-		t.Fatal(err)
-	}
-
-	parseFailed := findParseFailedPayloads(t, sink.snapshot())
-	if len(parseFailed) != 1 {
-		t.Fatalf("tool_call_parse_failed count = %d, want 1", len(parseFailed))
-	}
-	got := parseFailed[0]
-	if got.V != events.ToolCallParseFailedVersion {
-		t.Errorf("Header.V = %d, want %d", got.V, events.ToolCallParseFailedVersion)
-	}
-	if got.ParserUsed != "default" {
-		t.Errorf("ParserUsed = %q, want default", got.ParserUsed)
-	}
-	if got.ParseError == "" {
-		t.Errorf("ParseError empty; want non-empty error text")
-	}
-	if got.RawSnippet == "" {
-		t.Errorf("RawSnippet empty; want full response content")
-	}
-}
-
-func TestOrchestrator_ParseFailed_EmittedOnBareJSONWithoutToolKey(t *testing.T) {
-	// LLM wraps a JSON object in [tool_call] markers but forgets the
-	// "tool" key. Parser's Format-A json.Unmarshal succeeds but
-	// block.Tool=="", so it falls through to Format B/C. Body starts
-	// with '{' → bare-JSON placeholder fires inside the loop (Plugin="").
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{
-		`[tool_call]{"args": {"name": "test"}}[/tool_call]`,
-		"final",
-	}}
-	orch, sessID := setupOrchestratorWithSink(llm, DefaultParser, sink)
-	if _, err := orch.Run(context.Background(), sessID, "do it"); err != nil {
-		t.Fatal(err)
-	}
-	parseFailed := findParseFailedPayloads(t, sink.snapshot())
-	if len(parseFailed) != 1 {
-		t.Fatalf("tool_call_parse_failed count = %d, want 1", len(parseFailed))
-	}
-}
-
-func TestOrchestrator_ParseFailed_NotEmittedOnPlainTextResponse(t *testing.T) {
-	// Pure text response with no tool-call markers — parser returns nil,
-	// containsToolCallMarker returns false. No event must fire (this is
-	// the most common path and would drown analytics).
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{"Just a plain answer with no tool call attempts."}}
-	orch, sessID := setupOrchestratorWithSink(llm, DefaultParser, sink)
-	if _, err := orch.Run(context.Background(), sessID, "hi"); err != nil {
-		t.Fatal(err)
-	}
-	if pf := findParseFailedPayloads(t, sink.snapshot()); len(pf) != 0 {
-		t.Errorf("tool_call_parse_failed fired on plain-text response (%d events); should not", len(pf))
-	}
-}
-
-func TestOrchestrator_ParseFailed_NotEmittedOnSuccessfulParse(t *testing.T) {
-	// LLM emits a valid Format A tool call. Parser returns one call with
-	// a real Plugin name. emitParseFailedIfApplicable sees no empty-plugin
-	// entry → no event.
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{
-		`[tool_call]{"tool": "gitlab__analyze_code", "args": {}}[/tool_call]`,
-		"summary after tool call",
-	}}
-	orch, sessID := setupOrchestratorWithSink(llm, DefaultParser, sink)
-	if _, err := orch.Run(context.Background(), sessID, "do it"); err != nil {
-		t.Fatal(err)
-	}
-	if pf := findParseFailedPayloads(t, sink.snapshot()); len(pf) != 0 {
-		t.Errorf("tool_call_parse_failed fired on successful parse (%d events); should not", len(pf))
-	}
-	// Sanity: tool_call_extracted still fires for the successful path.
-	if len(findToolCallExtractedPayloads(t, sink.snapshot())) != 1 {
-		t.Errorf("expected one tool_call_extracted on successful parse")
-	}
-}
-
-func TestOrchestrator_ParseFailed_NotEmittedOnNarratedPlaceholder(t *testing.T) {
-	// LLM narrates a tool call in plain text without using markers
-	// ("We'll fetch the inventory."). Parser detects via narratedIntentRe
-	// and returns narratedToolCallPlaceholder. containsToolCallMarker
-	// returns false (no [tool_call] tag); even if it did,
-	// IsNarratedPlaceholder check would skip emission.
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{
-		"I'll fetch the inventory list for you.",
-		"final after narration retry",
-	}}
-	orch, sessID := setupOrchestratorWithSink(llm, DefaultParser, sink)
-	if _, err := orch.Run(context.Background(), sessID, "show inventory"); err != nil {
-		t.Fatal(err)
-	}
-	if pf := findParseFailedPayloads(t, sink.snapshot()); len(pf) != 0 {
-		t.Errorf("tool_call_parse_failed fired on narrated placeholder (%d events); should not", len(pf))
-	}
-}
-
-func TestOrchestrator_ParseFailed_EmittedOnAnthropicXMLLeak(t *testing.T) {
-	// Claude sometimes leaks <function_calls> XML when our prompt asks
-	// for [tool_call] format. Parser's parseXMLFunctionCalls path can
-	// extract calls — but if the XML is malformed (missing name attr,
-	// invalid tool name), no calls come out and the sawBlock fallback
-	// fires because containsInternalBlock detects <function_calls>.
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{
-		`<function_calls><invoke>no name attribute</invoke></function_calls>`,
-		"final",
-	}}
-	orch, sessID := setupOrchestratorWithSink(llm, DefaultParser, sink)
-	if _, err := orch.Run(context.Background(), sessID, "do it"); err != nil {
-		t.Fatal(err)
-	}
-	if pf := findParseFailedPayloads(t, sink.snapshot()); len(pf) != 1 {
-		t.Errorf("tool_call_parse_failed count = %d, want 1 on malformed XML", len(pf))
-	}
-}
-
-func TestOrchestrator_ParseFailed_EmittedOnUnclosedToolCallMarker(t *testing.T) {
-	// [tool_call] opens but no closing [/tool_call] tag. The default
-	// parser's "no closing tag" branch (parser.go line 61-64) takes the
-	// rest-of-string as body, attempts Format A then Format B/C, and
-	// produces an empty-plugin placeholder via the sawBlock fallback.
-	// The parse_failed event must catch this — without a closing marker,
-	// the response is incoherent and analytics needs to see the failure.
-	sink := &recordingEventSink{}
-	llm := &fakeLLM{responses: []string{
-		"[tool_call] this has no closing marker and is malformed",
-		"final",
-	}}
-	orch, sessID := setupOrchestratorWithSink(llm, DefaultParser, sink)
-	if _, err := orch.Run(context.Background(), sessID, "do it"); err != nil {
-		t.Fatal(err)
-	}
-	if pf := findParseFailedPayloads(t, sink.snapshot()); len(pf) != 1 {
-		t.Errorf("tool_call_parse_failed count = %d, want 1 on unclosed marker", len(pf))
-	}
-}
-
-func TestOrchestrator_ParseFailed_NoEventSink_DoesNotPanic(t *testing.T) {
-	// NoOpSink default path coverage for the parse_failed emit site.
-	registry := NewToolRegistry()
-	memory := state.NewMemoryStore("")
-	sessions := state.NewSessionStore("")
-	sessions.Create(state.SessionParams{ID: "sess"})
-	llm := &fakeLLM{responses: []string{
-		"[tool_call] garbage [/tool_call]",
-		"final",
-	}}
-	orch := NewWithRules(llm, DefaultParser, registry, memory, sessions, OrchestratorOpts{})
-	if _, err := orch.Run(context.Background(), "sess", "ping"); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestOrchestrator_ExecuteCall_NoEventSink_DoesNotPanic(t *testing.T) {
 	// NoOpSink default-path coverage for the dispatcher emit site.
 	registry := NewToolRegistry()
@@ -1462,7 +1186,7 @@ func TestOrchestrator_ExecuteCall_NoEventSink_DoesNotPanic(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+	orch := NewWithRules(&fakeLLM{},
 		registry, memory, sessions, OrchestratorOpts{}) // no EventSink
 
 	_ = orch.executeCall(context.Background(), ToolCall{
@@ -1504,54 +1228,22 @@ func findRetryPayloads(t *testing.T, evs []emit.Event) []events.RetryPayload {
 	return out
 }
 
-func TestOrchestrator_Retry_EmitsOnHallucinatedResult(t *testing.T) {
-	sink := &recordingEventSink{}
-	// Round 1: response contains a fabricated template variable that
-	// hasHallucinatedResult matches. Round 2: plain answer to terminate.
-	llm := &fakeLLM{responses: []string{
-		"Result: {{plugin_output.data.count}} items found",
-		"Result: 5 items found",
-	}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
-
-	if _, err := orch.Run(context.Background(), sessID, "count items"); err != nil {
-		t.Fatal(err)
-	}
-
-	retries := findRetryPayloads(t, sink.snapshot())
-	if len(retries) != 1 {
-		t.Fatalf("retry count = %d, want 1", len(retries))
-	}
-	got := retries[0]
-	if got.V != events.RetryVersion {
-		t.Errorf("Header.V = %d, want %d", got.V, events.RetryVersion)
-	}
-	if got.Phase != "llm_call" {
-		t.Errorf("Phase = %q, want llm_call", got.Phase)
-	}
-	if got.Attempt != 1 {
-		t.Errorf("Attempt = %d, want 1", got.Attempt)
-	}
-	if got.LastError != "hallucinated tool result" {
-		t.Errorf("LastError = %q", got.LastError)
-	}
-}
-
 func TestOrchestrator_Retry_EmitsOnEmptyResponse(t *testing.T) {
 	sink := &recordingEventSink{}
-	// Round 1: only an internal block, which StripInternalBlocks reduces to "".
-	// fakeParser returns nil so the empty-response retry path fires.
-	// Round 2: plain answer to terminate.
-	llm := &fakeLLM{responses: []string{
-		"[tool_call]unparseable garbage[/tool_call]",
-		"answer after retry",
+	// Round 1: neither text nor a tool call, so the empty-response retry
+	// path fires. Round 2: plain answer to terminate.
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
+		{},
+		{Content: "answer after retry"},
 	}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 
-	if _, err := orch.Run(context.Background(), sessID, "ask"); err != nil {
+	result, err := orch.Run(context.Background(), sessID, "ask")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if result.Response != "answer after retry" {
+		t.Errorf("Response = %q, want the answer after the retry", result.Response)
 	}
 
 	retries := findRetryPayloads(t, sink.snapshot())
@@ -1609,8 +1301,7 @@ func findConfirmationRequestedPayloads(t *testing.T, evs []emit.Event) []events.
 func TestOrchestrator_Confirmation_ToolCallApproved_EmitsResolved(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"final summary"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 
 	pending := &ToolCall{
 		ID:     "pending-1",
@@ -1641,8 +1332,7 @@ func TestOrchestrator_Confirmation_ToolCallApproved_EmitsResolved(t *testing.T) 
 func TestOrchestrator_Confirmation_ToolCallRejected_EmitsResolved(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"never reached"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 
 	pending := &ToolCall{
 		ID:     "pending-2",
@@ -1689,7 +1379,6 @@ func TestOrchestrator_Confirmation_ToolCallRequiresConfirmation_EmitsRequested(t
 		}},
 		textAfter: "summary",
 	}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
 
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -1704,7 +1393,7 @@ func TestOrchestrator_Confirmation_ToolCallRequiresConfirmation_EmitsRequested(t
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
 
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		EventSink:    sink,
 		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
@@ -1749,7 +1438,6 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_SkipsPrompt(t *testing.T) {
 		}},
 		textAfter: "here are your issues",
 	}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
 
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -1768,7 +1456,7 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_SkipsPrompt(t *testing.T) {
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
 
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		EventSink:    sink,
 		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
@@ -1786,22 +1474,21 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_SkipsPrompt(t *testing.T) {
 
 func TestOrchestrator_Confirmation_ReadOnlyAction_MatchesPrefixedManifestName(t *testing.T) {
 	// Regression: mcp-plugin stores each action's Name in the
-	// prefixed form "server__tool" (e.g. "depot__list-items"). The LLM
-	// emits the same name; parseToolName splits on `__` so the
-	// orchestrator-side ToolCall ends up with Plugin="depot",
-	// Action="list-items" (the unprefixed form). IsActionReadOnly's
-	// lookup must accept both shapes — without it the short-circuit
+	// prefixed form "server__tool" (e.g. "depot__list-items"), so the
+	// tool the model is offered and calls is "depot__depot__list-items";
+	// the name splits at the first `__` into Plugin="depot",
+	// Action="depot__list-items". IsActionReadOnly must find that
+	// prefixed action under the alias — without it the short-circuit
 	// would silently miss every mcp-sourced read-only tool.
 	sink := &recordingEventSink{}
 	llm := &nativeToolCallingLLM{
 		toolCalls: []provider.ToolCall{{
 			ID:        "tc-mcp",
-			Name:      "depot__list-items",
+			Name:      "depot__depot__list-items",
 			Arguments: map[string]string{},
 		}},
 		textAfter: "results above",
 	}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
 
 	registry := NewToolRegistry()
 	// Capability registered exactly the way mcp-plugin emits it:
@@ -1823,7 +1510,7 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_MatchesPrefixedManifestName(t 
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
 
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		EventSink:    sink,
 		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
@@ -1835,6 +1522,12 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_MatchesPrefixedManifestName(t 
 	got := findConfirmationRequestedPayloads(t, sink.snapshot())
 	if len(got) != 0 {
 		t.Errorf("confirmation_requested count = %d, want 0 for mcp-style prefixed read-only action", len(got))
+	}
+	// The call was found and ran: a not-found call skips the gate too, so
+	// without this the zero above would prove nothing.
+	results := findToolCallResultPayloads(t, sink.snapshot())
+	if len(results) != 1 || results[0].CallID != "tc-mcp" || results[0].Status != "ok" {
+		t.Errorf("tool_call_result = %+v, want one ok result for tc-mcp", results)
 	}
 }
 
@@ -1853,7 +1546,6 @@ func TestOrchestrator_Confirmation_NonReadOnlyAction_StillPrompts(t *testing.T) 
 		}},
 		textAfter: "done",
 	}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
 
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -1873,7 +1565,7 @@ func TestOrchestrator_Confirmation_NonReadOnlyAction_StillPrompts(t *testing.T) 
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
 
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		EventSink:    sink,
 		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
@@ -1913,8 +1605,7 @@ func TestParentID_TurnStartParentsUserMessage(t *testing.T) {
 	// pre-RFC and is replaced here.
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"hello back"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 	if _, err := orch.Run(context.Background(), sessID, "hi"); err != nil {
 		t.Fatal(err)
 	}
@@ -1948,8 +1639,7 @@ func TestParentID_ToolCallResultParentsExtracted(t *testing.T) {
 		}},
 		textAfter: "done",
 	}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSinkNative(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSinkNative(llm, sink)
 	if _, err := orch.Run(context.Background(), sessID, "analyze"); err != nil {
 		t.Fatal(err)
 	}
@@ -1979,7 +1669,6 @@ func TestParentID_ConfirmationResolvedParentsRequested_ToolCall(t *testing.T) {
 		}},
 		textAfter: "after-confirm-summary",
 	}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
 
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -1993,7 +1682,7 @@ func TestParentID_ConfirmationResolvedParentsRequested_ToolCall(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		EventSink:    sink,
 		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
@@ -2044,10 +1733,6 @@ func (l *emittingLLM) Complete(ctx context.Context, _ *provider.CompletionReques
 	return &provider.CompletionResponse{Content: l.textAfter, EventID: id}, nil
 }
 
-func (l *emittingLLM) SupportsFeature(f provider.Feature) bool {
-	return f == provider.FeatureTools
-}
-
 func TestParentID_ToolCallExtractedParentsLLMResponse(t *testing.T) {
 	// Cross-package linkage test: the LLM-equivalent (a fake that mirrors
 	// what the openai provider does) emits llm_response and surfaces its
@@ -2066,8 +1751,7 @@ func TestParentID_ToolCallExtractedParentsLLMResponse(t *testing.T) {
 		}},
 		textAfter: "done",
 	}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 	if _, err := orch.Run(context.Background(), sessID, "go"); err != nil {
 		t.Fatal(err)
 	}
@@ -2097,8 +1781,7 @@ func TestParentID_EveryEventHasID(t *testing.T) {
 		}},
 		textAfter: "done",
 	}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSinkNative(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSinkNative(llm, sink)
 	if _, err := orch.Run(context.Background(), sessID, "go"); err != nil {
 		t.Fatal(err)
 	}
@@ -2141,7 +1824,6 @@ func TestOrchestrator_PreparerPhase_EmitsRetrievalAndDecision(t *testing.T) {
 
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"final answer"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
 
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -2151,7 +1833,7 @@ func TestOrchestrator_PreparerPhase_EmitsRetrievalAndDecision(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		EventSink:        sink,
 		ContentPreparers: []ContentPreparerEntry{{Plugin: "rag-plugin", Action: "prepare"}},
 	})
@@ -2278,8 +1960,7 @@ func TestOrchestrator_PreparerPhase_NoPreparerNoDecisionEvent(t *testing.T) {
 	// still emit as normal.
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"hi"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupOrchestratorWithSink(llm, parser, sink)
+	orch, sessID := setupOrchestratorWithSink(llm, sink)
 
 	if _, err := orch.Run(context.Background(), sessID, "hello"); err != nil {
 		t.Fatal(err)
@@ -2309,7 +1990,6 @@ func TestOrchestrator_PreparerPhase_LegacyPluginNoCandidates(t *testing.T) {
 
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"final answer"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
 
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -2327,7 +2007,7 @@ func TestOrchestrator_PreparerPhase_LegacyPluginNoCandidates(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		EventSink:        sink,
 		ContentPreparers: []ContentPreparerEntry{{Plugin: "legacy-plugin", Action: "prepare"}},
 	})
@@ -2384,7 +2064,6 @@ func TestOrchestrator_PreparerPhase_MultiPreparerAggregation(t *testing.T) {
 
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"final"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
 
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -2398,7 +2077,7 @@ func TestOrchestrator_PreparerPhase_MultiPreparerAggregation(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		EventSink: sink,
 		ContentPreparers: []ContentPreparerEntry{
 			{Plugin: "rag-a", Action: "prepare"},
@@ -2474,8 +2153,8 @@ func registerTierTestPlugins(t *testing.T, registry *ToolRegistry, prepJSON stri
 	}
 }
 
-// newCatalogOrch builds a native-tools orchestrator over the tier test
-// plugins, so the catalog renders.
+// newCatalogOrch builds an orchestrator over the tier test plugins, so the
+// catalog renders.
 func newCatalogOrch(t *testing.T) *Orchestrator {
 	t.Helper()
 	registry := NewToolRegistry()
@@ -2483,7 +2162,7 @@ func newCatalogOrch(t *testing.T) *Orchestrator {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	return NewWithRules(nativeToolsLLM{&fakeLLM{}}, &fakeParser{}, registry, memory, sessions, OrchestratorOpts{
+	return NewWithRules(&fakeLLM{}, registry, memory, sessions, OrchestratorOpts{
 		ContentPreparers: []ContentPreparerEntry{{Plugin: "rag-plugin", Action: "prepare"}},
 	})
 }
@@ -2546,7 +2225,7 @@ func TestToolCatalog_LoadedToolLeavesCatalogAndEntersToolsArray(t *testing.T) {
 
 // setupClassifierOrchestrator builds an orchestrator with the free-text
 // confirmation classifier enabled.
-func setupClassifierOrchestrator(llm LLMClient, parser ToolCallParser, sink emit.Sink) (*Orchestrator, string) {
+func setupClassifierOrchestrator(llm LLMClient, sink emit.Sink) (*Orchestrator, string) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name:    "gitlab",
@@ -2555,7 +2234,7 @@ func setupClassifierOrchestrator(llm LLMClient, parser ToolCallParser, sink emit
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "test-session"})
-	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		EventSink:    sink,
 		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check", ClassifierEnabled: true},
 	})
@@ -2582,8 +2261,7 @@ func TestOrchestrator_PendingToolCall_Amended(t *testing.T) {
 		`{"decision":"amend","requests_change":true,"reason":"assign to Hans Meier"}`,
 		"Sure — re-planning with Hans Meier as assignee.",
 	}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupClassifierOrchestrator(llm, parser, sink)
+	orch, sessID := setupClassifierOrchestrator(llm, sink)
 
 	savePendingToolCall(orch.sessions, sessID, &ToolCall{
 		ID: "pending-amend", Plugin: "gitlab", Action: "analyze_code",
@@ -2629,8 +2307,7 @@ func TestOrchestrator_PendingToolCall_Amended(t *testing.T) {
 func TestOrchestrator_PendingToolCall_RejectedWithReason(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{`{"decision":"reject","reason":"You asked to cancel, so I stopped."}`}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupClassifierOrchestrator(llm, parser, sink)
+	orch, sessID := setupClassifierOrchestrator(llm, sink)
 
 	savePendingToolCall(orch.sessions, sessID, &ToolCall{ID: "pending-rej", Plugin: "gitlab", Action: "analyze_code", Args: map[string]string{}}, "", "", false, nil)
 
@@ -2672,7 +2349,7 @@ func TestOrchestrator_ClassifierRequiresTheConfirmationCheck(t *testing.T) {
 		{"off with plugin and action", OrchestratorOpts{Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			orch := NewWithRules(&fakeLLM{}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+			orch := NewWithRules(&fakeLLM{},
 				NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""), tc.opts)
 			if got := orch.confirmation.classifiesReplies(); got != tc.want {
 				t.Errorf("classifiesReplies() = %v, want %v", got, tc.want)
@@ -2693,8 +2370,7 @@ func TestOrchestrator_PendingToolCall_ApproveWithChange_CoercedToAmend(t *testin
 		`{"decision":"approve","requests_change":true,"reason":"you also asked to change the assignee"}`,
 		"Re-planning with the requested change.",
 	}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupClassifierOrchestrator(llm, parser, sink)
+	orch, sessID := setupClassifierOrchestrator(llm, sink)
 
 	savePendingToolCall(orch.sessions, sessID, &ToolCall{
 		ID: "pending-coerce", Plugin: "gitlab", Action: "analyze_code",
@@ -2767,8 +2443,7 @@ func TestOrchestrator_PendingToolCall_ClassifierFailure_AnswersTheReply(t *testi
 		t.Run(tc.name, func(t *testing.T) {
 			sink := &recordingEventSink{}
 			llm := &stepLLM{steps: []stepAnswer{tc.classifier, {content: answer}}}
-			parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-			orch, sessID := setupClassifierOrchestrator(llm, parser, sink)
+			orch, sessID := setupClassifierOrchestrator(llm, sink)
 			_ = orch.sessions.AddMessage(sessID, provider.Message{Role: provider.RoleAssistant, Content: prompt})
 			savePendingToolCall(orch.sessions, sessID, &ToolCall{ID: "pending-err", Plugin: "gitlab", Action: "analyze_code",
 				Args: map[string]string{"repo": "myrepo"}}, "", prompt, false, nil)
@@ -2829,8 +2504,7 @@ func TestOrchestrator_PendingToolCall_ClassifierApprove_Executes(t *testing.T) {
 		`{"decision":"approve","requests_change":false}`,
 		"Done — analyzed the code.",
 	}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupClassifierOrchestrator(llm, parser, sink)
+	orch, sessID := setupClassifierOrchestrator(llm, sink)
 
 	savePendingToolCall(orch.sessions, sessID, &ToolCall{ID: "pending-ok", Plugin: "gitlab", Action: "analyze_code", Args: map[string]string{}}, "", "", false, nil)
 
@@ -2891,8 +2565,7 @@ func (f *parentCapturingLLM) Complete(ctx context.Context, _ *provider.Completio
 func TestOrchestrator_ClassifierSpan_NestsUnderInvoked(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &parentCapturingLLM{responses: []string{`{"decision":"reject","reason":"cancelled"}`}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
-	orch, sessID := setupClassifierOrchestrator(llm, parser, sink)
+	orch, sessID := setupClassifierOrchestrator(llm, sink)
 
 	savePendingToolCall(orch.sessions, sessID, &ToolCall{ID: "pending-nest", Plugin: "gitlab", Action: "analyze_code", Args: map[string]string{}}, "", "", false, nil)
 

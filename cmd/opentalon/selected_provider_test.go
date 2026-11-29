@@ -186,7 +186,7 @@ func newSelectedProviderOrch(t *testing.T, cfg *config.Config, registry *orchest
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	orch := orchestrator.NewWithRules(&defaultModelClient{provider: prov, model: defaultModel},
-		orchestrator.DefaultParser, registry, state.NewMemoryStore(""), sessions, orchestrator.OrchestratorOpts{})
+		registry, state.NewMemoryStore(""), sessions, orchestrator.OrchestratorOpts{})
 	return orch, sessions
 }
 

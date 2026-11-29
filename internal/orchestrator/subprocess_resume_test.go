@@ -44,7 +44,7 @@ func (h *pauseHarness) nextPod(t *testing.T, sub SubprocessConfig, slow map[stri
 			t.Fatalf("register %s: %v", cap.Name, err)
 		}
 	}
-	return NewWithRules(h.llm, DefaultParser, registry, state.NewMemoryStore(""), h.sessions, OrchestratorOpts{
+	return NewWithRules(h.llm, registry, state.NewMemoryStore(""), h.sessions, OrchestratorOpts{
 		EventSink:          h.sink,
 		PluginCallObserver: h.observer,
 		Confirmation:       ConfirmationConfig{Plugin: "conf", Action: "check", ClassifierEnabled: true},

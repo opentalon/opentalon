@@ -40,15 +40,15 @@ func TestHashCoversAllFiles(t *testing.T) {
 }
 
 func TestApplyOverrides_AppliesWithTransforms(t *testing.T) {
-	origNative, origSched, origRepair, origCatalog := OrchestratorPreambleNative, SchedulingRules, ToolCallRepair, OrchestratorToolCatalogInline
+	origPreamble, origSched, origRepair, origCatalog := OrchestratorPreamble, SchedulingRules, ToolCallRepair, OrchestratorToolCatalogInline
 	origSubagent := ConfirmationSubagentTask
 	t.Cleanup(func() {
-		OrchestratorPreambleNative, SchedulingRules, ToolCallRepair, OrchestratorToolCatalogInline = origNative, origSched, origRepair, origCatalog
+		OrchestratorPreamble, SchedulingRules, ToolCallRepair, OrchestratorToolCatalogInline = origPreamble, origSched, origRepair, origCatalog
 		ConfirmationSubagentTask = origSubagent
 	})
 
 	applied, unknown := ApplyOverrides(map[string]string{
-		"orchestrator_preamble_native":     "RAW PREAMBLE",         // raw, no transform
+		"orchestrator_preamble":            "RAW PREAMBLE",         // raw, no transform
 		"rules_scheduling":                 "rule one\nrule two\n", // splitLines
 		"tool_call_repair":                 "repair text\n",        // trailing newline trimmed
 		"orchestrator_tool_catalog_inline": "catalog header\n",
@@ -58,11 +58,11 @@ func TestApplyOverrides_AppliesWithTransforms(t *testing.T) {
 	if len(unknown) != 0 {
 		t.Fatalf("unexpected unknown keys: %v", unknown)
 	}
-	if got, want := strings.Join(applied, ","), "confirmation_subagent_task,orchestrator_preamble_native,orchestrator_tool_catalog_inline,rules_scheduling,tool_call_repair"; got != want {
+	if got, want := strings.Join(applied, ","), "confirmation_subagent_task,orchestrator_preamble,orchestrator_tool_catalog_inline,rules_scheduling,tool_call_repair"; got != want {
 		t.Errorf("applied = %q, want sorted %q", got, want)
 	}
-	if OrchestratorPreambleNative != "RAW PREAMBLE" {
-		t.Errorf("raw preamble not applied: %q", OrchestratorPreambleNative)
+	if OrchestratorPreamble != "RAW PREAMBLE" {
+		t.Errorf("raw preamble not applied: %q", OrchestratorPreamble)
 	}
 	if len(SchedulingRules) != 2 || SchedulingRules[0] != "rule one" || SchedulingRules[1] != "rule two" {
 		t.Errorf("scheduling rules not line-split: %v", SchedulingRules)

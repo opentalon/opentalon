@@ -25,8 +25,7 @@ import (
 	pkgchannel "github.com/opentalon/opentalon/pkg/channel"
 )
 
-// segmentsTestLLM records every request and answers from a script. It
-// advertises native tools so the chat loop renders the tool catalog.
+// segmentsTestLLM records every request and answers from a script.
 type segmentsTestLLM struct {
 	mu       sync.Mutex
 	requests []*provider.CompletionRequest
@@ -44,8 +43,6 @@ func (l *segmentsTestLLM) Complete(_ context.Context, req *provider.CompletionRe
 	l.rounds = l.rounds[1:]
 	return &r, nil
 }
-
-func (l *segmentsTestLLM) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureTools }
 
 // groundingExecutor backs the agents plugin of an agent-scoped chat and
 // counts the grounding fetches per action.
@@ -120,7 +117,7 @@ func newSegmentsFixture(t *testing.T, llm LLMClient) segmentsFixture {
 		}
 	}
 
-	orch := NewWithRules(llm, DefaultParser, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 		CustomRules:       []string{segmentsOperatorRule},
 		RuntimePromptPath: instructions,
 		Subprocess:        SubprocessConfig{Enabled: true},
@@ -148,7 +145,7 @@ func toolRounds() *segmentsTestLLM {
 // renders, as the builder wrote it before the split into segments.
 type promptSections struct {
 	grounding, preamble, rules, knowledge, instructions, session, plugins, toolCatalog, subprocess string
-	outputFormat, user, language, formatReminder, answerOnly, inlineCatalog, operatorRule          string
+	outputFormat, user, language, answerOnly, inlineCatalog, operatorRule                          string
 
 	pluginSections [][2]string
 }
@@ -162,7 +159,7 @@ func (f segmentsFixture) sections() promptSections {
 	}
 	return promptSections{
 		grounding:    f.orch.buildAgentGroundingPrompt(f.ctx, "agent-7"),
-		preamble:     prompts.OrchestratorPreambleNative,
+		preamble:     prompts.OrchestratorPreamble,
 		rules:        f.orch.rules.BuildPromptSection(),
 		knowledge:    f.orch.knowledgeCatalog,
 		instructions: "\n## Additional instructions (editable from chat)\nPrefer short answers.\n\n",
@@ -175,10 +172,9 @@ func (f segmentsFixture) sections() promptSections {
 		toolCatalog:    f.orch.renderToolCatalog(toolArraySet(callable), f.orch.resolveAllowedPlugins(f.ctx)),
 		inlineCatalog:  renderInlineToolCatalog(callable, loadable),
 		subprocess:     prompts.OrchestratorSubprocess,
-		outputFormat:   "## OUTPUT FORMAT\n" + prompts.FormatMarkdown + "\n",
+		outputFormat:   strings.ReplaceAll(prompts.OrchestratorOutputFormat, "{{format}}", prompts.FormatMarkdown),
 		user:           "## User\nThe user's name is Ada. Address them by name where it feels natural; do not force it into every message.\n\n",
 		language:       f.orch.replyLanguageDirective(segmentsUserMessage),
-		formatReminder: "\n\n[IMPORTANT — output format reminder] " + prompts.FormatMarkdown,
 		answerOnly: "\n\n[IMPORTANT] Answer ONLY the user's most recent message. " +
 			"Do NOT repeat or summarize any earlier answers from this conversation. Be concise.",
 	}
@@ -202,7 +198,7 @@ func TestRun_SystemPromptSectionsKeepTheirText(t *testing.T) {
 	rest := system
 	for i, text := range []string{
 		s.grounding, s.preamble, s.rules, s.knowledge, s.instructions, s.session, s.plugins, s.toolCatalog,
-		s.subprocess, s.outputFormat, s.user, s.language, s.formatReminder, s.answerOnly,
+		s.subprocess, s.outputFormat, s.user, s.language, s.answerOnly,
 	} {
 		if text == "" {
 			t.Fatalf("section %d renders empty in the fixture", i)
@@ -246,14 +242,10 @@ func TestRun_SystemPromptSegments(t *testing.T) {
 	for _, plugin := range s.pluginSections {
 		parts = append(parts, provider.SystemPart{Name: events.BlockPluginPrefix + plugin[0], Bytes: len(plugin[1])})
 	}
-	want := []provider.SystemSegments{
-		// Round 1: no tool result yet, so neither the output-format section
-		// nor its reminder.
-		{Fixed: fixed, FixedParts: parts, Catalog: s.toolCatalog, InlineCatalog: s.inlineCatalog, Conversation: conversation,
-			Round: s.answerOnly},
-		{Fixed: fixed, FixedParts: parts, Catalog: s.toolCatalog, InlineCatalog: s.inlineCatalog, Conversation: conversation,
-			Round: s.outputFormat + s.formatReminder + s.answerOnly},
-	}
+	// Both rounds carry the output-format section, the first included.
+	round := provider.SystemSegments{Fixed: fixed, FixedParts: parts, Catalog: s.toolCatalog, InlineCatalog: s.inlineCatalog,
+		Conversation: conversation, Round: s.outputFormat + s.answerOnly}
+	want := []provider.SystemSegments{round, round}
 	for i, req := range llm.requests {
 		if req.Segments == nil {
 			t.Fatalf("round %d: chat-loop request carries no segments", i+1)
@@ -298,11 +290,11 @@ func TestRun_RoundWithoutALoadKeepsTheCatalog(t *testing.T) {
 		}
 	}
 	// The failed call comes before the always-included one, so a rebuild after any call would show it.
-	llm := &scriptedNativeLLM{rounds: []provider.CompletionResponse{{ToolCalls: []provider.ToolCall{
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{{ToolCalls: []provider.ToolCall{
 		{ID: "f1", Name: "p__loaded", Arguments: map[string]string{}},
 		{ID: "a1", Name: "p__always", Arguments: map[string]string{}},
 	}}}}
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
+	orch := NewWithRules(llm, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 	ctx := actor.WithSessionID(context.Background(), "s1")
 	if _, err := orch.Run(ctx, "s1", "look it up"); err != nil {
@@ -497,7 +489,7 @@ func TestRun_AnthropicSystemCatalogAcrossLoads(t *testing.T) {
 			}
 			sessions := state.NewSessionStore("")
 			sessions.Create(state.SessionParams{ID: "s1"})
-			orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
+			orch := NewWithRules(llm, registry,
 				state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 			runTurn(t, orch)
 			runTurn(t, orch)
@@ -579,7 +571,7 @@ func TestNonChatLoopRequestsCarryNoSegments(t *testing.T) {
 			}
 			_ = sessions.AddMessage("s1", provider.Message{Role: role, Content: "message " + strconv.Itoa(i)})
 		}
-		return NewWithRules(llm, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), sessions, opts)
+		return NewWithRules(llm, NewToolRegistry(), state.NewMemoryStore(""), sessions, opts)
 	}
 	cases := []struct {
 		name string

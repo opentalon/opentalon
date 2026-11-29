@@ -98,7 +98,7 @@ func TestAnthropicCachedPrefixIsStable(t *testing.T) {
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	sessions.Create(state.SessionParams{ID: "s2"})
-	orch := NewWithRules(llm, DefaultParser, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 		Subprocess: SubprocessConfig{Enabled: true},
 	})
 	conversation := func(id string) context.Context {
@@ -270,7 +270,7 @@ func newModelRun(t *testing.T, sessions SessionStoreInterface, model provider.Mo
 		t.Fatal(err)
 	}
 	llm := &callableRecorder{Provider: anth}
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
+	orch := NewWithRules(llm, registry,
 		state.NewMemoryStore(""), sessions, opts)
 	ctx := actor.WithSessionID(profile.WithProfile(context.Background(), &profile.Profile{Model: "anthropic/claude-x"}), "s1")
 	return &inlineRun{api: api, llm: llm, orch: orch, ctx: ctx, sessions: sessions}

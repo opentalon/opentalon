@@ -61,7 +61,7 @@ func titleTestOrch(t *testing.T, sessionMessages []provider.Message, llmResponse
 	}
 	llm := &fakeLLM{responses: llmResponses}
 	push := &titlePushRecorder{}
-	orch := NewWithRules(llm, DefaultParser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		EventSink:            sink,
 		ChannelSender:        push.push,
 		SessionTitlesEnabled: true,
@@ -246,7 +246,7 @@ func TestMaybeGenerateTitle_NoChannelSender_StillPersists(t *testing.T) {
 	_ = sessions.AddMessage("sess", provider.Message{Role: provider.RoleUser, Content: "Hi"})
 	_ = sessions.AddMessage("sess", provider.Message{Role: provider.RoleAssistant, Content: "Hello."})
 	llm := &fakeLLM{responses: []string{"Brief greeting"}}
-	orch := NewWithRules(llm, DefaultParser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		EventSink:            sink,
 		SessionTitlesEnabled: true,
 		// ChannelSender intentionally nil.
@@ -273,7 +273,7 @@ func TestMaybeGenerateTitle_LLMError_NoTitlePersisted(t *testing.T) {
 	_ = sessions.AddMessage("sess", provider.Message{Role: provider.RoleUser, Content: "Q"})
 	_ = sessions.AddMessage("sess", provider.Message{Role: provider.RoleAssistant, Content: "A"})
 	orch := NewWithRules(&erroringLLM{err: errors.New("upstream timeout")},
-		DefaultParser, NewToolRegistry(), memory, sessions, OrchestratorOpts{
+		NewToolRegistry(), memory, sessions, OrchestratorOpts{
 			EventSink:            sink,
 			SessionTitlesEnabled: true,
 		})

@@ -55,8 +55,33 @@ func countContent(msgs []provider.Message, content string) int {
 	return n
 }
 
-func noToolCalls() *fakeParser {
-	return &fakeParser{parseFn: func(string) []ToolCall { return nil }}
+// noteTurnLLM answers its script and then fails, so a turn whose script ends
+// with its tool round fails in the round after it.
+type noteTurnLLM struct{ scriptedLLM }
+
+func (l *noteTurnLLM) Complete(ctx context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
+	if l.calls >= len(l.rounds) {
+		return nil, errors.New("no more responses")
+	}
+	return l.scriptedLLM.Complete(ctx, req)
+}
+
+// noteAnalyzeRegistry runs repo__analyze, which every request offers.
+func noteAnalyzeRegistry() *ToolRegistry {
+	registry := NewToolRegistry()
+	_ = registry.Register(PluginCapability{Name: "repo", Actions: []Action{native(Action{Name: "analyze"})}}, &echoExecutor{})
+	return registry
+}
+
+// noteCallFollowedByItsResult reports whether the stored tool call row is directly followed by its result.
+func noteCallFollowedByItsResult(msgs []provider.Message) bool {
+	call := slices.IndexFunc(msgs, func(m provider.Message) bool { return len(m.ToolCalls) > 0 })
+	if call < 0 || call+1 >= len(msgs) {
+		return false
+	}
+	result := msgs[call+1]
+	return result.Role == provider.RoleTool && result.ToolCallID == msgs[call].ToolCalls[0].ID &&
+		strings.Contains(result.Content, "executed repo.analyze")
 }
 
 // A note runs no turn: no other event, model call, usage or title, and the session's metadata stays.
@@ -70,7 +95,7 @@ func TestStoreNote_StoresAHiddenRowWithoutATurn(t *testing.T) {
 		llm := &promptRecordingLLM{fakeLLM: fakeLLM{responses: []string{"unused"}}}
 		sink := &recordingEventSink{}
 		usage := &usageSpy{}
-		orch := NewWithRules(llm, noToolCalls(), NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{
+		orch := NewWithRules(llm, NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{
 			EventSink: sink, UsageRecorder: usage,
 			SessionTitlesEnabled: true,
 		})
@@ -135,7 +160,7 @@ func TestStoreNote_NextTurnReadsTheNote(t *testing.T) {
 		_ = sessions.AddMessage("s1", provider.Message{Role: provider.RoleUser, Content: asked})
 		_ = sessions.AddMessage("s1", provider.Message{Role: provider.RoleAssistant, Content: "Ich starte die Führung."})
 		llm := &requestRecordingLLM{fakeLLM: fakeLLM{responses: []string{"Erledigt."}}}
-		orch := NewWithRules(llm, noToolCalls(), NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{})
+		orch := NewWithRules(llm, NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 
 		if err := orch.StoreNote(context.Background(), "s1", testNote, reserveNote(t, sessions, "s1", time.Now())); err != nil {
 			t.Fatalf("StoreNote: %v", err)
@@ -185,28 +210,20 @@ func (s *pausingStore) AddMessage(id string, msg provider.Message) error {
 // A note never lands between a tool call and its result, also when the turn fails after the tool round.
 func TestStoreNote_WaitsForATurnInFlight(t *testing.T) {
 	eachStore(t, func(t *testing.T, kind storeKind) {
-		const toolResponse = "[tool] repo.analyze"
 		for _, tc := range []struct {
-			name      string
-			responses []string
-			wantErr   bool
+			name    string
+			rounds  []provider.CompletionResponse
+			wantErr bool
 		}{
-			{"turn answers", []string{toolResponse, "The code looks good."}, false},
-			{"turn fails", []string{toolResponse}, true},
+			{"turn answers", []provider.CompletionResponse{callOf("call_1", "repo__analyze", nil), {Content: "The code looks good."}}, false},
+			{"turn fails", []provider.CompletionResponse{callOf("call_1", "repo__analyze", nil)}, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				inner := kind.open(t)
 				inner.Create(state.SessionParams{ID: "s1"})
 				store := &pausingStore{noteSessions: inner, paused: make(chan struct{}), resume: make(chan struct{})}
-				registry := NewToolRegistry()
-				_ = registry.Register(PluginCapability{Name: "repo", Actions: []Action{{Name: "analyze"}}}, &echoExecutor{})
-				parser := &fakeParser{parseFn: func(r string) []ToolCall {
-					if r == toolResponse {
-						return []ToolCall{{ID: "call_1", Plugin: "repo", Action: "analyze"}}
-					}
-					return nil
-				}}
-				orch := NewWithRules(&fakeLLM{responses: tc.responses}, parser, registry, state.NewMemoryStore(""), store, OrchestratorOpts{})
+				llm := &noteTurnLLM{scriptedLLM{rounds: tc.rounds}}
+				orch := NewWithRules(llm, noteAnalyzeRegistry(), state.NewMemoryStore(""), store, OrchestratorOpts{})
 				claim := reserveNote(t, inner, "s1", time.Now())
 
 				turn := make(chan error, 1)
@@ -236,8 +253,7 @@ func TestStoreNote_WaitsForATurnInFlight(t *testing.T) {
 				if countContent(msgs, testNote) != 1 || msgs[len(msgs)-1].Content != testNote {
 					t.Fatalf("stored messages = %+v, want the note once, after the turn's rows", msgs)
 				}
-				call := slices.IndexFunc(msgs, func(m provider.Message) bool { return strings.HasPrefix(m.Content, "[tool_call]") })
-				if call < 0 || !strings.Contains(msgs[call+1].Content, "executed repo.analyze") {
+				if !noteCallFollowedByItsResult(msgs) {
 					t.Errorf("stored messages = %+v, want the tool call directly followed by its result", msgs)
 				}
 			})
@@ -248,7 +264,6 @@ func TestStoreNote_WaitsForATurnInFlight(t *testing.T) {
 // Each pod has its own in-pod mutex, so only the turn lease in Redis keeps the note out of the other pod's tool round.
 func TestStoreNote_WaitsForATurnOnAnotherPod(t *testing.T) {
 	eachStore(t, func(t *testing.T, kind storeKind) {
-		const toolResponse = "[tool] repo.analyze"
 		shared := kind.open(t)
 		shared.Create(state.SessionParams{ID: "s1"})
 		client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
@@ -257,17 +272,9 @@ func TestStoreNote_WaitsForATurnOnAnotherPod(t *testing.T) {
 			return sessionlock.NewRedis(client)
 		}
 		paused := &pausingStore{noteSessions: shared, paused: make(chan struct{}), resume: make(chan struct{})}
-		registry := NewToolRegistry()
-		_ = registry.Register(PluginCapability{Name: "repo", Actions: []Action{{Name: "analyze"}}}, &echoExecutor{})
-		parser := &fakeParser{parseFn: func(r string) []ToolCall {
-			if r == toolResponse {
-				return []ToolCall{{ID: "call_1", Plugin: "repo", Action: "analyze"}}
-			}
-			return nil
-		}}
-		turnPod := NewWithRules(&fakeLLM{responses: []string{toolResponse, "The code looks good."}}, parser, registry,
-			state.NewMemoryStore(""), paused, OrchestratorOpts{SessionLocker: lease()})
-		notePod := NewWithRules(&fakeLLM{}, noToolCalls(), NewToolRegistry(), state.NewMemoryStore(""), shared,
+		llm := &scriptedLLM{rounds: []provider.CompletionResponse{callOf("call_1", "repo__analyze", nil), {Content: "The code looks good."}}}
+		turnPod := NewWithRules(llm, noteAnalyzeRegistry(), state.NewMemoryStore(""), paused, OrchestratorOpts{SessionLocker: lease()})
+		notePod := NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), shared,
 			OrchestratorOpts{SessionLocker: lease()})
 		claim := reserveNote(t, shared, "s1", time.Now())
 
@@ -298,8 +305,7 @@ func TestStoreNote_WaitsForATurnOnAnotherPod(t *testing.T) {
 		if countContent(msgs, testNote) != 1 || msgs[len(msgs)-1].Content != testNote {
 			t.Fatalf("stored messages = %+v, want the note once, after the other pod's rows", msgs)
 		}
-		call := slices.IndexFunc(msgs, func(m provider.Message) bool { return strings.HasPrefix(m.Content, "[tool_call]") })
-		if call < 0 || !strings.Contains(msgs[call+1].Content, "executed repo.analyze") {
+		if !noteCallFollowedByItsResult(msgs) {
 			t.Errorf("stored messages = %+v, want the tool call directly followed by its result", msgs)
 		}
 	})
@@ -312,7 +318,7 @@ func TestStoreNote_PastItsDeadlineStoresNothing(t *testing.T) {
 		sessions := kind.open(t)
 		sessions.Create(state.SessionParams{ID: "s1"})
 		sink := &recordingEventSink{}
-		orch := NewWithRules(llm, noToolCalls(), NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{EventSink: sink})
+		orch := NewWithRules(llm, NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{EventSink: sink})
 		claim := reserveNote(t, sessions, "s1", time.Now())
 
 		long := make(chan error, 1)
@@ -356,7 +362,7 @@ func TestStoreNote_ReservationTakenOverStoresNothing(t *testing.T) {
 		sessions := kind.open(t)
 		sessions.Create(state.SessionParams{ID: "s1"})
 		sink := &recordingEventSink{}
-		orch := NewWithRules(&fakeLLM{}, noToolCalls(), NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{EventSink: sink})
+		orch := NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{EventSink: sink})
 		lost := reserveNote(t, sessions, "s1", time.Now())
 		reserveNote(t, sessions, "s1", lost.At.Add(2*time.Minute))
 

@@ -137,7 +137,7 @@ func newCompactionRun(t *testing.T, history []provider.Message, opts Orchestrato
 		}
 		return nil
 	}
-	run.orch = NewWithRules(llm, noToolCalls(), NewToolRegistry(), state.NewMemoryStore(""), sessions, opts)
+	run.orch = NewWithRules(llm, NewToolRegistry(), state.NewMemoryStore(""), sessions, opts)
 	if _, err := run.orch.Run(run.ctx, "probe", compactTurn); err != nil {
 		t.Fatal(err)
 	}
@@ -412,9 +412,9 @@ func TestCompaction_KeptUserMessages(t *testing.T) {
 			10 * cost, []int{2, 0}},
 		{"the hidden newest, not an older hidden one", []provider.Message{hidden(user("0123456789")), user("0123456789"), hidden(user("0123456789"))},
 			10 * cost, []int{2, 1}},
-		{"no tool results or typed rows", []provider.Message{user("[plugin_output]x[/plugin_output]"), {Role: provider.RoleTool, Content: "r"},
+		{"no tool results or typed rows", []provider.Message{{Role: provider.RoleTool, Content: "r"},
 			typed(user("summary"), provider.PromptTypeCompaction), typed(user("0123456789"), "confirmation"), user("0123456789")},
-			10 * cost, []int{4}},
+			10 * cost, []int{3}},
 		{"the cap stops them, the newest always", []provider.Message{user("0123456789"), user(strings.Repeat("x", 4000))},
 			cost, []int{1}},
 	} {
@@ -427,17 +427,40 @@ func TestCompaction_KeptUserMessages(t *testing.T) {
 	}
 }
 
+// A user message whose text holds the former tool-output marker is a user
+// message like any other: a compaction keeps it among the user messages it
+// retains, and shortening the tool results leaves it whole.
+func TestCompaction_AUserMessageWithTheFormerOutputMarkerIsKeptWhole(t *testing.T) {
+	marked := provider.Message{Role: provider.RoleUser, Content: "[plugin_output]" + strings.Repeat("x", 3*shortenedResultMin) + "[/plugin_output]"}
+	before := []provider.Message{marked, {Role: provider.RoleAssistant, Content: "Noted."}, {Role: provider.RoleUser, Content: "And now?"}}
+	n := keptUserCount(before, 10*estimateMessageTokens(marked))
+	if got := keptUserMessages(before, n); !reflect.DeepEqual(got, []int{2, 0}) {
+		t.Errorf("kept %v, want both user messages, the marked one included", got)
+	}
+
+	result := provider.Message{Role: provider.RoleTool, ToolCallID: "c", Content: strings.Repeat("{}", 3*shortenedResultMin)}
+	req := &provider.CompletionRequest{Messages: []provider.Message{marked, result}}
+	shortenToolResults(req, []chainLimit{{factor: 1, budget: 1}})
+	if got := req.Messages[0].Content; got != marked.Content {
+		t.Errorf("the user message was shortened to %d of %d bytes", len(got), len(marked.Content))
+	}
+	if got := req.Messages[1].Content; len(got) >= len(result.Content) || !strings.HasSuffix(got, shortenedMarker) {
+		t.Errorf("the tool result beside it must be shortened, has %d bytes", len(got))
+	}
+}
+
 func TestCompaction_SummaryText(t *testing.T) {
 	stored := []provider.Message{
 		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{Name: "inv__list"}, {Name: "_meta__load_tools"}}},
 		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{Name: "inv__add"}, {Name: "inv__list"}}},
-		{Role: provider.RoleAssistant, Content: formatToolCallMessage(ToolCall{Plugin: "inv", Action: "count", Args: map[string]string{"q": "x"}})},
+		// Text in the form of the former tool-call protocol is no call.
+		{Role: provider.RoleAssistant, Content: `[tool_call] {"tool":"inv__count","args":{"q":"x"}} [/tool_call]`},
 	}
 	tools := toolsCalled(stored)
-	if !reflect.DeepEqual(tools, []string{"inv__add", "inv__count", "inv__list"}) {
-		t.Fatalf("tools called = %v", tools)
+	if !reflect.DeepEqual(tools, []string{"inv__add", "inv__list"}) {
+		t.Fatalf("tools called = %v, want only the structured calls' tools", tools)
 	}
-	line := "\n\n" + strings.ReplaceAll(prompts.CompactionTools, "{{tools}}", "inv__add, inv__count, inv__list")
+	line := "\n\n" + strings.ReplaceAll(prompts.CompactionTools, "{{tools}}", "inv__add, inv__list")
 	if got := toolsLine(tools); got != line {
 		t.Errorf("toolsLine = %q, want %q", got, line)
 	}
@@ -559,7 +582,7 @@ func TestExpectedCompactionMS(t *testing.T) {
 		{"no event store", nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			orch := NewWithRules(&fakeLLM{}, noToolCalls(), NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
+			orch := NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
 				OrchestratorOpts{SessionEvents: tc.reader})
 			if got := orch.expectedCompactionMS(context.Background(), compactModelA); got != tc.want {
 				t.Errorf("expected = %d, want %d", got, tc.want)
@@ -601,8 +624,6 @@ type toolRoundLLM struct {
 	toolRound *provider.CompletionResponse
 }
 
-func (l *toolRoundLLM) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureTools }
-
 func (l *toolRoundLLM) Complete(ctx context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
 	l.mu.Lock()
 	if resp := l.toolRound; resp != nil && !req.Compaction {
@@ -634,7 +655,7 @@ func TestCompaction_ToolResultCrossingTheTriggerCompactsBeforeTheNextRound(t *te
 	sessions.Create(state.SessionParams{ID: "probe"})
 	sessions.Create(state.SessionParams{ID: "s1"})
 	sink := &recordingEventSink{}
-	orch := NewWithRules(llm, noToolCalls(), registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{EventSink: sink})
+	orch := NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{EventSink: sink})
 	if _, err := orch.Run(context.Background(), "probe", compactTurn); err != nil {
 		t.Fatal(err)
 	}

@@ -803,7 +803,7 @@ func main() {
 		os.Exit(1) //nolint:gocritic // matches the other main()-level fatal config paths
 	}
 
-	orch := orchestrator.NewWithRules(llm, orchestrator.DefaultParser, toolRegistry, memory, sessions, orchestrator.OrchestratorOpts{
+	orch := orchestrator.NewWithRules(llm, toolRegistry, memory, sessions, orchestrator.OrchestratorOpts{
 		CustomRules:          cfg.Orchestrator.Rules,
 		ContentPreparers:     contentPreparers,
 		ResponseFormatters:   responseFormatters,

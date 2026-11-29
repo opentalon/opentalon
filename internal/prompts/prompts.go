@@ -38,8 +38,11 @@ func Hash() string {
 //go:embed orchestrator_preamble.txt
 var OrchestratorPreamble string
 
-//go:embed orchestrator_preamble_native.txt
-var OrchestratorPreambleNative string
+// OrchestratorOutputFormat is the per-round output-format reminder; its
+// placeholder {{format}} takes the channel's format instruction.
+//
+//go:embed orchestrator_output_format.txt
+var OrchestratorOutputFormat string
 
 //go:embed orchestrator_subprocess.txt
 var OrchestratorSubprocess string
@@ -176,9 +179,9 @@ func splitLines(s string) []string {
 // (raw, trailing-newline-trimmed, or line-split). ApplyOverrides uses it so
 // every built-in prompt is configurable without touching any call site.
 var promptSetters = map[string]func(string){
-	"orchestrator_preamble":        func(s string) { OrchestratorPreamble = s },
-	"orchestrator_preamble_native": func(s string) { OrchestratorPreambleNative = s },
-	"orchestrator_subprocess":      func(s string) { OrchestratorSubprocess = s },
+	"orchestrator_preamble":      func(s string) { OrchestratorPreamble = s },
+	"orchestrator_output_format": func(s string) { OrchestratorOutputFormat = s },
+	"orchestrator_subprocess":    func(s string) { OrchestratorSubprocess = s },
 	"orchestrator_knowledge_instructions": func(s string) {
 		OrchestratorKnowledgeInstructions = strings.TrimRight(s, "\n")
 	},

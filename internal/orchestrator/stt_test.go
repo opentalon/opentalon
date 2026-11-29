@@ -41,7 +41,6 @@ func newSTTOrchestrator(sttExec PluginExecutor, sttPrep ContentPreparerEntry) *O
 	sess := state.NewSessionStore("")
 	return NewWithRules(
 		&fakeLLM{responses: []string{"done"}},
-		&fakeParser{parseFn: func(_ string) []ToolCall { return nil }},
 		reg, mem, sess,
 		OrchestratorOpts{ContentPreparers: []ContentPreparerEntry{sttPrep}},
 	)
@@ -181,7 +180,6 @@ func TestRunSTTPreparer_PassesBase64ArgsToPlugin(t *testing.T) {
 	sess := state.NewSessionStore("")
 	o := NewWithRules(
 		&fakeLLM{responses: []string{"done"}},
-		&fakeParser{parseFn: func(_ string) []ToolCall { return nil }},
 		reg, mem, sess, OrchestratorOpts{},
 	)
 
@@ -225,7 +223,6 @@ func TestRunSTTPreparers_MultiplePreparers_FirstSucceeds(t *testing.T) {
 	sess := state.NewSessionStore("")
 	o := NewWithRules(
 		&fakeLLM{responses: []string{"done"}},
-		&fakeParser{parseFn: func(_ string) []ToolCall { return nil }},
 		reg, mem, sess,
 		OrchestratorOpts{ContentPreparers: []ContentPreparerEntry{
 			{Plugin: "stt1", Action: "transcribe", STT: true},
@@ -262,7 +259,6 @@ func TestRunSTTPreparers_MultiplePreparers_FirstFailsOpen(t *testing.T) {
 	sess := state.NewSessionStore("")
 	o := NewWithRules(
 		&fakeLLM{responses: []string{"done"}},
-		&fakeParser{parseFn: func(_ string) []ToolCall { return nil }},
 		reg, mem, sess,
 		OrchestratorOpts{ContentPreparers: []ContentPreparerEntry{
 			{Plugin: "stt1", Action: "transcribe", STT: true, FailOpen: true},
@@ -299,7 +295,6 @@ func TestRunSTTPreparers_AllPreparersFail_FilePassedThrough(t *testing.T) {
 	sess := state.NewSessionStore("")
 	o := NewWithRules(
 		&fakeLLM{responses: []string{"done"}},
-		&fakeParser{parseFn: func(_ string) []ToolCall { return nil }},
 		reg, mem, sess,
 		OrchestratorOpts{ContentPreparers: []ContentPreparerEntry{
 			{Plugin: "stt1", Action: "transcribe", STT: true, FailOpen: true},
@@ -343,7 +338,6 @@ func TestRunSTTPreparer_UnknownPlugin(t *testing.T) {
 	sess := state.NewSessionStore("")
 	o := NewWithRules(
 		&fakeLLM{responses: []string{"done"}},
-		&fakeParser{parseFn: func(_ string) []ToolCall { return nil }},
 		reg, mem, sess, OrchestratorOpts{},
 	)
 
@@ -390,7 +384,7 @@ func TestRun_AudioFileTranscribedBeforeLLM(t *testing.T) {
 	sess.Create(state.SessionParams{ID: "s-stt"})
 
 	llm := &capturingLLM{responses: []string{"ok"}}
-	o := NewWithRules(llm, &fakeParser{parseFn: func(_ string) []ToolCall { return nil }},
+	o := NewWithRules(llm,
 		reg, mem, sess,
 		OrchestratorOpts{
 			ContentPreparers: []ContentPreparerEntry{

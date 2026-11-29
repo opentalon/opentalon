@@ -17,7 +17,7 @@ import (
 
 // gateOrch builds an orchestrator with one always-include tool ("p__always")
 // and one catalog-only tool ("p__catalog") plus a "p__foo-bar" fixture for the
-// name-normalization case, sharing one counting executor so a test can assert
+// altered-name case, sharing one counting executor so a test can assert
 // whether the called tool actually ran.
 func gateOrch(t *testing.T) (*Orchestrator, *countingExecutor) {
 	t.Helper()
@@ -35,7 +35,7 @@ func gateOrch(t *testing.T) (*Orchestrator, *countingExecutor) {
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{})
+	orch := NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 	return orch, exec
 }
 
@@ -132,7 +132,7 @@ func TestExecuteCall_UnloadableToolIsRefusedAndNotLoaded(t *testing.T) {
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	sink := &recordingEventSink{}
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+	orch := NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 		ContentPreparers: []ContentPreparerEntry{{Plugin: "p", Action: "prepare"}},
 		EventSink:        sink,
 	})
@@ -168,26 +168,25 @@ func TestExecuteCall_UnloadableToolIsRefusedAndNotLoaded(t *testing.T) {
 	}
 }
 
-// The sent-set lookup keys off the canonical registered name, so a call that
-// mangles separators (hyphen<->underscore) still matches the sent FQN.
-func TestExecuteCall_NameNormalizationMatchesSentArray(t *testing.T) {
+// Tool names are looked up exactly: a call that alters a sent tool's name
+// (here hyphen to underscore) is answered as not found, is not marked not run,
+// and nothing runs.
+func TestExecuteCall_AlteredNameIsNotFound(t *testing.T) {
 	orch, exec := gateOrch(t)
-	ctx := sentCtx("p__foo-bar") // canonical, hyphenated
+	ctx := sentCtx("p__foo-bar") // as registered, hyphenated
 
-	// Model calls it with an underscore ("foo_bar") — resolveAction canonicalizes.
 	res := orch.executeCall(ctx, ToolCall{ID: "c1", Plugin: "p", Action: "foo_bar", FromLLM: true})
-	if res.Error != "" {
-		t.Fatalf("separator-drift name of a sent tool must resolve and run, got error %q", res.Error)
+	if want := `action "foo_bar" not found in plugin "p"`; res.Error != want || res.NotRun {
+		t.Fatalf("a call with an altered name must get the not-found result %q, got %q (NotRun=%v)", want, res.Error, res.NotRun)
 	}
-	if exec.count != 1 {
-		t.Errorf("normalized sent tool must execute once, ran %d time(s)", exec.count)
+	if exec.count != 0 {
+		t.Errorf("a call with an altered name must not execute, ran %d time(s)", exec.count)
 	}
 }
 
-// When no native array was sent for this request (text mode, the sub-agent loop
-// — both list every tool in full inline — or any non-agent-loop caller), the
-// gate is a no-op: the tool runs regardless of loadedness. This is what keeps
-// the sub-agent path working on a native-capable provider.
+// When no native array was sent for this request (a caller outside the agent
+// and sub-agent loops), the gate is a no-op: the tool runs regardless of
+// loadedness.
 func TestExecuteCall_NoNativeArraySent_NoGate(t *testing.T) {
 	orch, exec := gateOrch(t)
 	ctx := actor.WithSessionID(context.Background(), "s1") // no sent-tools value
@@ -243,8 +242,8 @@ func TestRun_UnloadedWriteAsksNoConfirmationUntilCalledAgain(t *testing.T) {
 			{ID: id, Name: "p__catalog_write", Arguments: map[string]string{"name": "A"}},
 		}}
 	}
-	llm := &scriptedNativeLLM{rounds: []provider.CompletionResponse{write("w1"), write("w2")}}
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{write("w1"), write("w2")}}
+	orch := NewWithRules(llm, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{
 			Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 		})
@@ -284,7 +283,7 @@ func TestMaybeRequireConfirmation_UnresolvableCallNeverPrompts(t *testing.T) {
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+	orch := NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 	ctx := sentCtx("p__sent_write")
@@ -294,7 +293,7 @@ func TestMaybeRequireConfirmation_UnresolvableCallNeverPrompts(t *testing.T) {
 		{ID: "c2", Plugin: "ghost", Action: "sent_write", FromLLM: true}, // unknown plugin
 		{ID: "c3", Plugin: "p", Action: "p__load_tools", FromLLM: true},  // meta action mangled under a plugin prefix
 	} {
-		d, err := orch.maybeRequireConfirmation(ctx, sessions, "s1", call, "do it", nil, false, nil)
+		d, err := orch.maybeRequireConfirmation(ctx, sessions, "s1", call, "do it", nil, nil)
 		if err != nil {
 			t.Fatalf("gate: %v", err)
 		}
@@ -335,14 +334,14 @@ func TestMaybeRequireConfirmation_InterruptedBatchRecordedBeforePrompt(t *testin
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+	orch := NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 	ctx := sentCtx("p__write_a", "p__write_b")
 
 	gated := ToolCall{ID: "c-a", Plugin: "p", Action: "write_a", FromLLM: true, Args: map[string]string{"name": "A"}}
 	dropped := ToolCall{ID: "c-b", Plugin: "p", Action: "write_b", FromLLM: true, Args: map[string]string{"name": "B"}}
-	d, err := orch.maybeRequireConfirmation(ctx, sessions, "s1", gated, "create both", []ToolCall{dropped}, true, nil)
+	d, err := orch.maybeRequireConfirmation(ctx, sessions, "s1", gated, "create both", []ToolCall{dropped}, nil)
 	if err != nil {
 		t.Fatalf("gate: %v", err)
 	}
@@ -373,38 +372,6 @@ func TestMaybeRequireConfirmation_InterruptedBatchRecordedBeforePrompt(t *testin
 	}
 }
 
-// Text-mode counterpart: a stack whose responses carry [tool_call] blocks
-// instead of native tool_calls must get the trace in ITS transcript shape
-// (assistant text + [plugin_output] user row), or the pair reads as a
-// malformed turn to the very model it is meant to inform.
-func TestMaybeRequireConfirmation_InterruptedBatchRecordedInTextMode(t *testing.T) {
-	orch, sessions := interruptedTraceFixture(t)
-
-	gated := ToolCall{ID: "c-a", Plugin: "p", Action: "write_a", FromLLM: true, Args: map[string]string{"name": "A"}}
-	dropped := ToolCall{ID: "c-b", Plugin: "p", Action: "write_b", FromLLM: true, Args: map[string]string{"name": "B"}}
-	if d, err := orch.maybeRequireConfirmation(sentCtx("p__write_a", "p__write_b"), sessions, "s1",
-		gated, "create both", []ToolCall{dropped}, false, nil); err != nil || d.outcome != gateAwaitApproval {
-		t.Fatal("gated write must raise a confirmation")
-	}
-
-	s, err := sessions.Get("s1")
-	if err != nil {
-		t.Fatalf("get session: %v", err)
-	}
-	if len(s.Messages) != 3 {
-		t.Fatalf("want 3 messages, got %d: %+v", len(s.Messages), s.Messages)
-	}
-	callRow, resultRow := s.Messages[0], s.Messages[1]
-	if callRow.Role != provider.RoleAssistant || len(callRow.ToolCalls) != 0 ||
-		callRow.Content != formatToolCallMessage(dropped) {
-		t.Errorf("text mode must record the call as an assistant [tool_call] line, got %+v", callRow)
-	}
-	if resultRow.Role != provider.RoleUser || !strings.Contains(resultRow.Content, "[plugin_output]") ||
-		!strings.Contains(resultRow.Content, "NOT EXECUTED") {
-		t.Errorf("text mode must record the result as a wrapped user row, got %+v", resultRow)
-	}
-}
-
 // The trace must be tied to the confirmation, not to the mere presence of
 // later calls: when the gated call needs no approval the loop keeps executing
 // them itself, so recording "NOT EXECUTED" for calls that are about to run
@@ -416,7 +383,7 @@ func TestMaybeRequireConfirmation_NoConfirmationRecordsNoTrace(t *testing.T) {
 	readOnly := ToolCall{ID: "c-r", Plugin: "p", Action: "read_x", FromLLM: true}
 	dropped := ToolCall{ID: "c-b", Plugin: "p", Action: "write_b", FromLLM: true}
 	d, err := orch.maybeRequireConfirmation(sentCtx("p__read_x", "p__write_b"), sessions, "s1",
-		readOnly, "just look", []ToolCall{dropped}, true, nil)
+		readOnly, "just look", []ToolCall{dropped}, nil)
 	if err != nil {
 		t.Fatalf("gate: %v", err)
 	}
@@ -458,7 +425,7 @@ func interruptedTraceFixture(t *testing.T) (*Orchestrator, *state.SessionStore) 
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+	orch := NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 	return orch, sessions
@@ -469,7 +436,7 @@ func interruptedTraceFixture(t *testing.T) (*Orchestrator, *state.SessionStore) 
 // not vanish — the real loop hands calls[i+1:] to the gate, which records the
 // explicit NOT EXECUTED exchange before the prompt row, and neither write may
 // have executed. Pins the exact wiring the unit test above cannot see (the
-// call-site slice and the per-response native flag). The dropped call's
+// call-site slice). The dropped call's
 // message is the first stored for the response, so it takes the response's
 // thinking blocks and the pending call keeps none.
 func TestRun_ConfirmationMidBatchLeavesNotExecutedTrace(t *testing.T) {
@@ -491,13 +458,13 @@ func TestRun_ConfirmationMidBatchLeavesNotExecutedTrace(t *testing.T) {
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	llm := &scriptedNativeLLM{rounds: []provider.CompletionResponse{
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		{Thinking: replayThinking, ThinkingFingerprint: "fp-1", ToolCalls: []provider.ToolCall{
 			{ID: "c-a", Name: "p__write_a", Arguments: map[string]string{"name": "A"}},
 			{ID: "c-b", Name: "p__write_b", Arguments: map[string]string{"name": "B"}},
 		}},
 	}}
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
+	orch := NewWithRules(llm, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{
 			Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 		})
@@ -546,35 +513,11 @@ func TestRun_ConfirmationMidBatchLeavesNotExecutedTrace(t *testing.T) {
 	}
 }
 
-// scriptedNativeLLM returns a pre-scripted CompletionResponse per round so a
-// test can drive a full multi-round agent loop, and records every request; it
-// advertises FeatureTools so the orchestrator takes the native path.
-type scriptedNativeLLM struct {
-	rounds   []provider.CompletionResponse
-	calls    int
-	requests []*provider.CompletionRequest
-}
-
-func (l *scriptedNativeLLM) Complete(_ context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
-	l.requests = append(l.requests, req)
-	i := l.calls
-	l.calls++
-	if i < len(l.rounds) {
-		r := l.rounds[i]
-		return &r, nil
-	}
-	return &provider.CompletionResponse{Content: "done"}, nil
-}
-
-func (l *scriptedNativeLLM) SupportsFeature(f provider.Feature) bool {
-	return f == provider.FeatureTools
-}
-
 // loadOnCallOrch builds an orchestrator over an always-include tool, two
 // catalog tools with a parameter and the first one's two companions, driven by
 // a scripted native model.
 func loadOnCallOrch(t *testing.T, rounds ...provider.CompletionResponse) (
-	*Orchestrator, *scriptedNativeLLM, *countingExecutor,
+	*Orchestrator, *scriptedLLM, *countingExecutor,
 ) {
 	t.Helper()
 	exec := &countingExecutor{}
@@ -595,8 +538,8 @@ func loadOnCallOrch(t *testing.T, rounds ...provider.CompletionResponse) (
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	llm := &scriptedNativeLLM{rounds: rounds}
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
+	llm := &scriptedLLM{rounds: rounds}
+	orch := NewWithRules(llm, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 	return orch, llm, exec
 }
@@ -617,10 +560,6 @@ func sentToolsJSON(t *testing.T, req *provider.CompletionRequest) string {
 		t.Fatalf("marshal tools: %v", err)
 	}
 	return string(raw)
-}
-
-func callOf(id, name string, args map[string]string) provider.CompletionResponse {
-	return provider.CompletionResponse{ToolCalls: []provider.ToolCall{{ID: id, Name: name, Arguments: args}}}
 }
 
 // End-to-end through Run: the model calls a catalog tool it never loaded. That
@@ -872,14 +811,13 @@ func companionOrch(t *testing.T, companions ...string) *Orchestrator {
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	return NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+	return NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 		ContentPreparers: []ContentPreparerEntry{{Plugin: "p", Action: "prepare"}},
 	})
 }
 
 // Loading a tool loads its companions with it, through _meta__load_tools and on
-// call alike: named in the answer, and in the request after it (loadedTools),
-// from native and text-format rows alike. A
+// call alike: named in the answer, and in the request after it (loadedTools). A
 // companion the session may not see is skipped and the tool still loads; an
 // always-included one is left as it is; a companion's own companions are not
 // loaded; a tool without companions loads alone. (A companion is an action of
@@ -924,23 +862,15 @@ func TestLoad_CompanionsLoadWithTheTool(t *testing.T) {
 				if !reflect.DeepEqual(named, want) {
 					t.Errorf("the answer names %v as loaded, want %v", named, want)
 				}
-				plugin, action, _ := parseToolName(call.Name)
-				for format, conv := range map[string][]provider.Message{
-					"native": {
-						{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{call}},
-						{Role: provider.RoleTool, ToolCallID: "c1", Content: "answer"},
-					},
-					"text": {
-						{Role: provider.RoleAssistant, Content: formatToolCallMessage(ToolCall{Plugin: plugin, Action: action, Args: call.Arguments})},
-						{Role: provider.RoleUser, Content: "[plugin_output]answer[/plugin_output]"},
-					},
-				} {
-					if got := slices.Sorted(maps.Keys(orch.loadedTools(ctx, conv))); !reflect.DeepEqual(got, slices.Sorted(maps.Keys(toolSet(want)))) {
-						t.Errorf("%s: the request after loads %v, want %v", format, got, want)
-					}
-					if !reflect.DeepEqual(conv[1].LoadedTools, want) {
-						t.Errorf("%s: the result is marked with %v, want %v", format, conv[1].LoadedTools, want)
-					}
+				conv := []provider.Message{
+					{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{call}},
+					{Role: provider.RoleTool, ToolCallID: "c1", Content: "answer"},
+				}
+				if got := slices.Sorted(maps.Keys(orch.loadedTools(ctx, conv))); !reflect.DeepEqual(got, slices.Sorted(maps.Keys(toolSet(want)))) {
+					t.Errorf("the request after loads %v, want %v", got, want)
+				}
+				if !reflect.DeepEqual(conv[1].LoadedTools, want) {
+					t.Errorf("the result is marked with %v, want %v", conv[1].LoadedTools, want)
 				}
 			})
 		}
@@ -958,7 +888,7 @@ func TestLoad_AlwaysIncludedToolLoadsItsCompanionsByName(t *testing.T) {
 	}, &countingExecutor{}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), state.NewSessionStore(""), OrchestratorOpts{})
+	orch := NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), state.NewSessionStore(""), OrchestratorOpts{})
 	ctx := sentCtx("p__always")
 	exec, _ := orch.registry.GetExecutor(metaPluginName)
 	answer := decodeLoadResult(t, exec.Execute(ctx, ToolCall{ID: "c1", Args: map[string]string{"names": "p__always"}})).Loaded
@@ -985,16 +915,22 @@ func TestLoad_AlwaysIncludedToolLoadsItsCompanionsByName(t *testing.T) {
 	}
 }
 
-func TestLoad_TextFormatRowLoadsEveryNamedTool(t *testing.T) {
+// A stored row in the old text form — an assistant row whose content spells
+// the load as text, answered by a user row — is not a tool call and its
+// answer is not a tool result: it loads nothing.
+func TestLoad_TextFormatRowLoadsNothing(t *testing.T) {
 	orch, _, _ := loadOnCallOrch(t)
 	conv := []provider.Message{
-		{Role: provider.RoleAssistant, Content: formatToolCallMessage(ToolCall{Plugin: metaPluginName, Action: metaLoadTools,
-			Args: map[string]string{"names": "p__catalog, p__other"}})},
+		{Role: provider.RoleAssistant, Content: "[tool_call] _meta__load_tools(names=p__catalog, p__other)"},
 		{Role: provider.RoleUser, Content: "[plugin_output]loaded[/plugin_output]"},
 	}
-	want := []string{"p__catalog", "p__list", "p__lookup", "p__other"}
-	if got := slices.Sorted(maps.Keys(orch.loadedTools(sentCtx("p__always"), conv))); !reflect.DeepEqual(got, want) {
-		t.Errorf("loaded %v, want %v", got, want)
+	if got := orch.loadedTools(sentCtx("p__always"), conv); len(got) != 0 {
+		t.Errorf("a text-form row must load nothing, loaded %v", slices.Sorted(maps.Keys(got)))
+	}
+	for i, m := range conv {
+		if len(m.LoadedTools) != 0 {
+			t.Errorf("row %d must not be marked as loading %v", i, m.LoadedTools)
+		}
 	}
 }
 

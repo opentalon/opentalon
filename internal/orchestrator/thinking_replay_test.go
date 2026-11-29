@@ -44,14 +44,14 @@ func TestRun_ThinkingRidesOnFirstToolCallMessage(t *testing.T) {
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	llm := &scriptedNativeLLM{rounds: []provider.CompletionResponse{
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		{Content: "Checking.", Thinking: replayThinking, ThinkingFingerprint: "fp-1", ToolCalls: []provider.ToolCall{
 			{ID: "c-a", Name: "p__read_a", Arguments: map[string]string{}},
 			{ID: "c-b", Name: "p__read_b", Arguments: map[string]string{}},
 		}},
 		{Content: "Done.", Thinking: replayThinking, ThinkingFingerprint: "fp-2"},
 	}}
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
+	orch := NewWithRules(llm, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 
 	if _, err := orch.Run(actor.WithSessionID(context.Background(), "s1"), "s1", "read both"); err != nil {
@@ -95,14 +95,14 @@ func TestRun_ResponseTextRidesOnFirstToolCallMessage(t *testing.T) {
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	llm := &scriptedNativeLLM{rounds: []provider.CompletionResponse{
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		{Content: "Checking both.", ToolCalls: []provider.ToolCall{
 			{ID: "c-a", Name: "p__read_a", Arguments: map[string]string{}},
 			{ID: "c-b", Name: "p__read_b", Arguments: map[string]string{}},
 		}},
 		{Content: "Done."},
 	}}
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
+	orch := NewWithRules(llm, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 
 	if _, err := orch.Run(actor.WithSessionID(context.Background(), "s1"), "s1", "read both"); err != nil {
@@ -192,7 +192,7 @@ func TestRun_ApprovedCallReplaysThinkingAfterRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return NewWithRules(anth, DefaultParser, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+		return NewWithRules(anth, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 			Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 		})
 	}
@@ -335,7 +335,7 @@ func thinkingOrch(t *testing.T, url string, model provider.ModelInfo, sessions S
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewWithRules(anth, DefaultParser, registry, state.NewMemoryStore(""), sessions,
+	return NewWithRules(anth, registry, state.NewMemoryStore(""), sessions,
 		OrchestratorOpts{})
 }
 

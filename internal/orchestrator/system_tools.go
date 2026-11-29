@@ -7,56 +7,6 @@ import (
 	"strings"
 )
 
-// actionNameCandidates returns the forgiving normalizations of an LLM-supplied
-// action name (underscore<->hyphen, and the dropped "<plugin>__" prefix that a
-// bridged MCP server's tools carry). The execute path, load_tools, the
-// read-only gate and the repair phase all try these, so a tool resolves the
-// SAME way whether it is loaded, invoked, gated, or repaired.
-//
-// The "_"<->"-" toggling is SEPARATOR-SAFE: it is applied only within each
-// "__"-delimited segment, never across the "__" plugin/action separator a
-// bridged MCP action name embeds (e.g. "depot__list-persons", whose canonical
-// FQN is "depot__depot__list-persons"). A whole-string ReplaceAll would rewrite
-// that separator too — turning a model-emitted "depot__list_persons" into
-// "depot--list-persons", which matches no registered name — so a read-only tool
-// would miss its flag and fall through to a needless confirmation prompt.
-// Segment-wise toggling yields "depot__list-persons" and resolves. Because it
-// only swaps the two intra-name separator characters, it can never rewrite one
-// tool's name into a different tool's.
-func actionNameCandidates(plugin, action string) []string {
-	out := make([]string, 0, 6)
-	seen := make(map[string]bool, 6)
-	add := func(name string) {
-		if name != "" && !seen[name] {
-			seen[name] = true
-			out = append(out, name)
-		}
-	}
-	for _, variant := range separatorSafeToggles(action) {
-		add(variant)
-		add(plugin + "__" + variant)
-	}
-	return out
-}
-
-// separatorSafeToggles returns name plus its "_"<->"-" toggled forms, swapping
-// the two characters only within "__"-delimited segments so the "__" separator
-// itself is preserved (see actionNameCandidates for why that matters).
-func separatorSafeToggles(name string) []string {
-	segments := strings.Split(name, "__")
-	hyphenated := make([]string, len(segments))
-	underscored := make([]string, len(segments))
-	for i, segment := range segments {
-		hyphenated[i] = strings.ReplaceAll(segment, "_", "-")
-		underscored[i] = strings.ReplaceAll(segment, "-", "_")
-	}
-	return []string{
-		name,
-		strings.Join(hyphenated, "__"),
-		strings.Join(underscored, "__"),
-	}
-}
-
 // load_tools is the orchestrator-owned discovery meta-tool. The system
 // prompt renders a one-line CATALOG (name + first-line-of-description)
 // of every tool the LLM doesn't yet have in its native tools array.
@@ -252,29 +202,11 @@ func (o *Orchestrator) resolveVisibleTool(
 		}
 	}
 	if !found {
-		// Apply the same forgiving resolution as the execute path so a tool can
-		// be LOADED by every name it can be INVOKED by — notably a bridged MCP
-		// tool addressed as "<server>__<tool>" instead of the canonical
-		// "<server>__<server>__<tool>".
-		for _, candidate := range actionNameCandidates(plugin, action) {
-			for i := range cap.Actions {
-				if cap.Actions[i].Name == candidate {
-					action = candidate
-					found = true
-					break
-				}
-			}
-			if found {
-				break
-			}
-		}
-	}
-	if !found {
 		return "", false
 	}
-	// Re-compose the canonical FQN from the resolved (plugin, action) so the
-	// visibility check and the loaded set match allowedToolsSet's keys
-	// regardless of the separator (or dropped MCP prefix) the LLM passed in.
+	// Re-compose the canonical FQN from (plugin, action) so the visibility
+	// check and the loaded set match allowedToolsSet's keys whichever
+	// separator the name was written with.
 	canonical := toolFQN(plugin, action)
 	if _, visible := allowed[canonical]; !visible {
 		return "", false
