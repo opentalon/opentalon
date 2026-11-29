@@ -362,6 +362,7 @@ type oaiResponseStream struct {
 	usageFn func(tokensIn, tokensOut int) Usage
 	// requestSize runs at end-of-stream, so the breakdown never delays the response.
 	requestSize func() *events.RequestSize
+	limits      Limits
 	streamErr   error // non-nil → Close emits llm_error instead of llm_response/llm_refused
 
 	// lastEventID is the session-event id of the llm_response event emitted
@@ -599,6 +600,7 @@ func (p *OpenAIProvider) Complete(ctx context.Context, req *CompletionRequest) (
 		// Refusals don't lead to tool dispatch, so a parent_id link from
 		// tool_call_extracted is not meaningful here anyway.
 	} else {
+		limits, _ := findModel(p.models, req.Model).Limits()
 		eventID = emit.EmitLLMResponse(ctx, p.eventSink, emit.LLMResponseArgs{
 			RawContent:         content,
 			NativeToolCallsRaw: nativeToolCallsRaw,
@@ -613,6 +615,9 @@ func (p *OpenAIProvider) Complete(ctx context.Context, req *CompletionRequest) (
 			ProviderResponseID: oaiResp.ID,
 			ChatLoop:           req.chatLoop(),
 			Request:            oaiRequestSize(req, oaiReq, len(body)),
+			ContextWindow:      limits.ContextWindow,
+			InputBudget:        limits.InputBudget,
+			TriggerTokens:      limits.Trigger,
 		})
 	}
 
@@ -739,6 +744,7 @@ func (p *OpenAIProvider) Stream(ctx context.Context, req *CompletionRequest) (Re
 			return oaiRequestSize(req, oaiReq, len(body))
 		},
 	}
+	stream.limits, _ = findModel(p.models, req.Model).Limits()
 	// Wire end-of-stream capture only when this session opted in. Sessions
 	// without /debug get the lighter struct without the buffer.
 	if _, _, ok := p.resolveDebug(ctx); ok {
@@ -901,6 +907,9 @@ func (s *oaiResponseStream) emitStreamEnd() {
 		ProviderResponseID: s.responseID,
 		ChatLoop:           s.chatLoop,
 		Request:            s.request(),
+		ContextWindow:      s.limits.ContextWindow,
+		InputBudget:        s.limits.InputBudget,
+		TriggerTokens:      s.limits.Trigger,
 	})
 }
 

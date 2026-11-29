@@ -426,13 +426,17 @@ type LLMResponsePayload struct {
 	CostCurrency        string          `json:"cost_currency,omitempty"`
 	Price               *float64        `json:"price,omitempty"`
 	Request             *RequestSize    `json:"request,omitempty"`
+	ContextWindow       int             `json:"context_window,omitempty"`
+	InputBudget         int             `json:"input_budget,omitempty"`
+	TriggerTokens       int             `json:"trigger_tokens,omitempty"`
 }
 
 // LLMResponseVersion bumped to 2 when the payload gained cache_write_tokens,
 // cache_read_tokens, chat_loop, cache_miss_reason and thinking_dropped, to 3
-// when it gained cost_currency and price, and to 4 when it gained request.
+// when it gained cost_currency and price, to 4 when it gained request, and to
+// 5 when it gained context_window, input_budget and trigger_tokens.
 // All are omitempty, so older rows decode cleanly with the fields absent.
-const LLMResponseVersion = 4
+const LLMResponseVersion = 5
 
 // RequestSize holds names and numbers only, never text; its blocks sum to BodyBytes.
 type RequestSize struct {

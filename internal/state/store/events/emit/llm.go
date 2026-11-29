@@ -69,6 +69,9 @@ type LLMResponseArgs struct {
 	CostCurrency       string
 	Price              *float64
 	Request            *events.RequestSize
+	ContextWindow      int
+	InputBudget        int
+	TriggerTokens      int
 }
 
 // EmitLLMResponse writes one llm_response event. The helper computes
@@ -100,6 +103,9 @@ func EmitLLMResponse(ctx context.Context, sink Sink, args LLMResponseArgs) strin
 		CostCurrency:        args.CostCurrency,
 		Price:               args.Price,
 		Request:             args.Request,
+		ContextWindow:       args.ContextWindow,
+		InputBudget:         args.InputBudget,
+		TriggerTokens:       args.TriggerTokens,
 	}, args.LatencyMS)
 }
 
