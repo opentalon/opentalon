@@ -87,8 +87,8 @@ func confirmationTurnsOrch(llm LLMClient, opts OrchestratorOpts) *Orchestrator {
 	_ = registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	opts.ConfirmationClassifierEnabled = true
-	opts.ConfirmationPlugin, opts.ConfirmationAction = "conf", "check"
+	opts.Confirmation.ClassifierEnabled = true
+	opts.Confirmation.Plugin, opts.Confirmation.Action = "conf", "check"
 	parser := &fakeParser{parseFn: func(s string) []ToolCall {
 		if s == "CALL" {
 			return []ToolCall{{ID: "c1", Plugin: "gitlab", Action: "analyze_code"}}

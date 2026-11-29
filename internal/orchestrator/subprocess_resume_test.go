@@ -45,12 +45,10 @@ func (h *pauseHarness) nextPod(t *testing.T, sub SubprocessConfig, slow map[stri
 		}
 	}
 	return NewWithRules(h.llm, DefaultParser, registry, state.NewMemoryStore(""), h.sessions, OrchestratorOpts{
-		EventSink:                     h.sink,
-		PluginCallObserver:            h.observer,
-		ConfirmationPlugin:            "conf",
-		ConfirmationAction:            "check",
-		ConfirmationClassifierEnabled: true,
-		Subprocess:                    sub,
+		EventSink:          h.sink,
+		PluginCallObserver: h.observer,
+		Confirmation:       ConfirmationConfig{Plugin: "conf", Action: "check", ClassifierEnabled: true},
+		Subprocess:         sub,
 	})
 }
 

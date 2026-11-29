@@ -480,7 +480,7 @@ func TestAnthropicInlineToolsAnnouncementMovesBehindAFollowingUserMessage(t *tes
 	if err := registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{}); err != nil {
 		t.Fatal(err)
 	}
-	run := newInlineRun(t, registry, OrchestratorOpts{ConfirmationPlugin: "conf", ConfirmationAction: "check"},
+	run := newInlineRun(t, registry, OrchestratorOpts{Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"}},
 		`{"type":"tool_use","id":"toolu_l","name":"_meta__load_tools","input":{"names":"p__delete"}}`,
 		`{"type":"tool_use","id":"toolu_d","name":"p__delete","input":{"id":"7"}}`,
 	)

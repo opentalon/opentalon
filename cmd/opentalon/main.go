@@ -804,26 +804,28 @@ func main() {
 	}
 
 	orch := orchestrator.NewWithRules(llm, orchestrator.DefaultParser, toolRegistry, memory, sessions, orchestrator.OrchestratorOpts{
-		CustomRules:                   cfg.Orchestrator.Rules,
-		ContentPreparers:              contentPreparers,
-		ResponseFormatters:            responseFormatters,
-		LuaScriptPaths:                luaScriptPaths,
-		PermissionChecker:             permChecker,
-		PermissionPluginName:          permPluginName,
-		RuntimePromptPath:             runtimePromptPath,
-		SessionTitlePrompt:            cfg.State.Session.SessionTitlePrompt,
-		ConfirmationPlugin:            cfg.Orchestrator.Confirmation.Plugin,
-		ConfirmationAction:            cfg.Orchestrator.Confirmation.Action,
-		ConfirmationClassifierEnabled: cfg.Orchestrator.Confirmation.ClassifierEnabled,
-		MaxConcurrentSessions:         cfg.Orchestrator.MaxConcurrentSessions,
-		GroupPluginLookup:             groupPluginStore,
-		UsageRecorder:                 usageRecorder,
-		PluginCallObserver:            pluginObserver,
-		PluginUsageObserver:           pluginUsageObserver,
-		EventSink:                     sessionSink,       // async-buffered via SessionEventWriter
-		PromptSnapshotStore:           sessionEventStore, // direct/sync store; intentionally not async-buffered so a consumer reading a turn_start event can resolve its sha256 references without racing the writer. nil when state DB is not configured
-		SyncActionsPlugin:             cfg.Orchestrator.Knowledge.SyncPlugin,
-		SyncActionsAction:             cfg.Orchestrator.Knowledge.SyncAction,
+		CustomRules:          cfg.Orchestrator.Rules,
+		ContentPreparers:     contentPreparers,
+		ResponseFormatters:   responseFormatters,
+		LuaScriptPaths:       luaScriptPaths,
+		PermissionChecker:    permChecker,
+		PermissionPluginName: permPluginName,
+		RuntimePromptPath:    runtimePromptPath,
+		SessionTitlePrompt:   cfg.State.Session.SessionTitlePrompt,
+		Confirmation: orchestrator.ConfirmationConfig{
+			Plugin:            cfg.Orchestrator.Confirmation.Plugin,
+			Action:            cfg.Orchestrator.Confirmation.Action,
+			ClassifierEnabled: cfg.Orchestrator.Confirmation.ClassifierEnabled,
+		},
+		MaxConcurrentSessions: cfg.Orchestrator.MaxConcurrentSessions,
+		GroupPluginLookup:     groupPluginStore,
+		UsageRecorder:         usageRecorder,
+		PluginCallObserver:    pluginObserver,
+		PluginUsageObserver:   pluginUsageObserver,
+		EventSink:             sessionSink,       // async-buffered via SessionEventWriter
+		PromptSnapshotStore:   sessionEventStore, // direct/sync store; intentionally not async-buffered so a consumer reading a turn_start event can resolve its sha256 references without racing the writer. nil when state DB is not configured
+		SyncActionsPlugin:     cfg.Orchestrator.Knowledge.SyncPlugin,
+		SyncActionsAction:     cfg.Orchestrator.Knowledge.SyncAction,
 		Knowledge: orchestrator.KnowledgeConfig{
 			Plugin: cfg.Orchestrator.Knowledge.Plugin,
 			Action: cfg.Orchestrator.Knowledge.Action,

@@ -1705,9 +1705,8 @@ func TestOrchestrator_Confirmation_ToolCallRequiresConfirmation_EmitsRequested(t
 	sessions.Create(state.SessionParams{ID: "sess"})
 
 	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:          sink,
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		EventSink:    sink,
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 
 	if _, err := orch.Run(context.Background(), "sess", "analyze it"); err != nil {
@@ -1770,9 +1769,8 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_SkipsPrompt(t *testing.T) {
 	sessions.Create(state.SessionParams{ID: "sess"})
 
 	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:          sink,
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		EventSink:    sink,
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 
 	if _, err := orch.Run(context.Background(), "sess", "list my issues"); err != nil {
@@ -1826,9 +1824,8 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_MatchesPrefixedManifestName(t 
 	sessions.Create(state.SessionParams{ID: "sess"})
 
 	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:          sink,
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		EventSink:    sink,
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 
 	if _, err := orch.Run(context.Background(), "sess", "list my items"); err != nil {
@@ -1877,9 +1874,8 @@ func TestOrchestrator_Confirmation_NonReadOnlyAction_StillPrompts(t *testing.T) 
 	sessions.Create(state.SessionParams{ID: "sess"})
 
 	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:          sink,
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		EventSink:    sink,
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 
 	if _, err := orch.Run(context.Background(), "sess", "create an issue"); err != nil {
@@ -1998,9 +1994,8 @@ func TestParentID_ConfirmationResolvedParentsRequested_ToolCall(t *testing.T) {
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "sess"})
 	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:          sink,
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		EventSink:    sink,
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 
 	if _, err := orch.Run(context.Background(), "sess", "analyze"); err != nil {
@@ -2561,10 +2556,8 @@ func setupClassifierOrchestrator(llm LLMClient, parser ToolCallParser, sink emit
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "test-session"})
 	orch := NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{
-		EventSink:                     sink,
-		ConfirmationClassifierEnabled: true,
-		ConfirmationPlugin:            "conf",
-		ConfirmationAction:            "check",
+		EventSink:    sink,
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check", ClassifierEnabled: true},
 	})
 	return orch, "test-session"
 }
@@ -2674,15 +2667,15 @@ func TestOrchestrator_ClassifierRequiresTheConfirmationCheck(t *testing.T) {
 		opts OrchestratorOpts
 		want bool
 	}{
-		{"on with plugin and action", OrchestratorOpts{ConfirmationClassifierEnabled: true, ConfirmationPlugin: "conf", ConfirmationAction: "check"}, true},
-		{"on without plugin and action", OrchestratorOpts{ConfirmationClassifierEnabled: true}, false},
-		{"off with plugin and action", OrchestratorOpts{ConfirmationPlugin: "conf", ConfirmationAction: "check"}, false},
+		{"on with plugin and action", OrchestratorOpts{Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check", ClassifierEnabled: true}}, true},
+		{"on without plugin and action", OrchestratorOpts{Confirmation: ConfirmationConfig{ClassifierEnabled: true}}, false},
+		{"off with plugin and action", OrchestratorOpts{Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			orch := NewWithRules(&fakeLLM{}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
 				NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""), tc.opts)
-			if orch.classifierEnabled != tc.want {
-				t.Errorf("classifierEnabled = %v, want %v", orch.classifierEnabled, tc.want)
+			if got := orch.confirmation.classifiesReplies(); got != tc.want {
+				t.Errorf("classifiesReplies() = %v, want %v", got, tc.want)
 			}
 		})
 	}

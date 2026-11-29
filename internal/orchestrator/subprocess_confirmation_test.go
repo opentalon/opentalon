@@ -45,7 +45,7 @@ func gatedSubprocessOrch(t *testing.T, llm LLMClient, opts OrchestratorOpts, ext
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	opts.EventSink = sink
-	opts.ConfirmationPlugin, opts.ConfirmationAction = "conf", "check"
+	opts.Confirmation.Plugin, opts.Confirmation.Action = "conf", "check"
 	opts.Subprocess = SubprocessConfig{Enabled: true, MaxDepth: 2}
 	return NewWithRules(llm, DefaultParser, registry, state.NewMemoryStore(""), sessions, opts), write, sink
 }

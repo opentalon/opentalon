@@ -379,9 +379,8 @@ func TestConfirmation_InvalidArgsSkipGate(t *testing.T) {
 	parser := misnamedArgParser(map[string]string{"item_id": "42", "user_id": "131349"})
 	exec := &recordingExecutor{}
 	orch, sessID := setupRepairOrchestrator(llm, parser, sink, exec, OrchestratorOpts{
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
-		Repair:             RepairConfig{Enabled: true},
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
+		Repair:       RepairConfig{Enabled: true},
 	})
 	_ = orch.registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
 
@@ -414,8 +413,7 @@ func TestConfirmation_ValidArgsStillRaiseGate(t *testing.T) {
 	parser := misnamedArgParser(map[string]string{"item_id": "42", "responsible_user_id": "131349"})
 	exec := &recordingExecutor{}
 	orch, sessID := setupRepairOrchestrator(llm, parser, sink, exec, OrchestratorOpts{
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 	_ = orch.registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
 
@@ -446,8 +444,7 @@ func TestConfirmation_RepairDisabled_UnknownArgsStillRaiseGate(t *testing.T) {
 	parser := misnamedArgParser(map[string]string{"item_id": "42", "user_id": "131349"})
 	exec := &recordingExecutor{}
 	orch, sessID := setupRepairOrchestrator(llm, parser, sink, exec, OrchestratorOpts{
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 	_ = orch.registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
 
@@ -543,9 +540,8 @@ func TestRepair_AgentLoop_UnapprovedWriteFallsBackToConfirmation(t *testing.T) {
 	}}
 	exec := &recordingExecutor{}
 	orch, sessID := setupRepairOrchestrator(llm, parser, sink, exec, OrchestratorOpts{
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
-		Repair:             RepairConfig{Enabled: true},
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
+		Repair:       RepairConfig{Enabled: true},
 	})
 	_ = orch.registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
 
@@ -922,10 +918,8 @@ func TestRepair_ApprovedCall_RepairedWithoutReconfirmation(t *testing.T) {
 	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
 	exec := &recordingExecutor{}
 	orch, sessID := setupRepairOrchestrator(llm, parser, sink, exec, OrchestratorOpts{
-		ConfirmationClassifierEnabled: true,
-		ConfirmationPlugin:            "conf",
-		ConfirmationAction:            "check",
-		Repair:                        RepairConfig{Enabled: true},
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check", ClassifierEnabled: true},
+		Repair:       RepairConfig{Enabled: true},
 	})
 
 	approvedPrompt := "Set user 131349 as responsible for item 7 — proceed?"

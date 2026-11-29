@@ -87,10 +87,8 @@ func newLUMOrchestrator(llm LLMClient, exec PluginExecutor, sessions SessionStor
 	_ = registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
 	return NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{
-			EventSink:                     sink,
-			ConfirmationPlugin:            "conf",
-			ConfirmationAction:            "check",
-			ConfirmationClassifierEnabled: classifier,
+			EventSink:    sink,
+			Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check", ClassifierEnabled: classifier},
 		})
 }
 

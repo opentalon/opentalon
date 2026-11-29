@@ -715,7 +715,7 @@ func raiseConfirmation(t *testing.T, ctx context.Context, narration string) (*Ru
 	sessions.Create(state.SessionParams{ID: "s1"})
 	llm := &capturingLLM{responses: []string{narration}}
 	orch := NewWithRules(llm, &fakeParser{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
-		ConfirmationPlugin: "conf", ConfirmationAction: "check",
+		Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 	})
 	call := ToolCall{ID: "c1", Plugin: "p", Action: "create_category", Args: map[string]string{"name": "Werkzeuge"}, FromLLM: true}
 	d, err := orch.maybeRequireConfirmation(ctx, sessions, "s1", call, "Lege Werkzeuge an", nil, false, nil)

@@ -128,8 +128,7 @@ func newPauseHarness(t *testing.T, sessions SessionStoreInterface, task string) 
 	h.orch = NewWithRules(h.llm, DefaultParser, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 		EventSink:          h.sink,
 		PluginCallObserver: h.observer,
-		ConfirmationPlugin: "conf",
-		ConfirmationAction: "check",
+		Confirmation:       ConfirmationConfig{Plugin: "conf", Action: "check"},
 		Subprocess:         SubprocessConfig{Enabled: true, MaxDepth: 2},
 	})
 	return h

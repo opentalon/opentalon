@@ -168,35 +168,31 @@ type OrchestratorOpts struct {
 	ContextArgProviders  map[string]ContextArgProvider // optional; if nil, default providers (e.g. session_id) are used
 	SessionTitlePrompt   string                        // system prompt for the background title-generation pass (maybeGenerateTitle); empty = default in internal/prompts
 	SessionTitlesEnabled bool                          // master switch for first-turn title generation; default false so tests that don't allocate the extra LLM response don't deadlock on a shared fake. Production (main.go) sets true.
-	// ConfirmationClassifierEnabled turns on the free-text confirmation
-	// classifier (approve/amend/reject of a pending confirmation reply).
-	// Default off → ship dark, flip in a watched window, instant revert.
-	ConfirmationClassifierEnabled bool
-	ConfirmationPlugin            string             // optional; plugin name for confirmation strategy (e.g. "planner")
-	ConfirmationAction            string             // optional; action name (e.g. "check_confirmation")
-	MaxConcurrentSessions         int                // max sessions running in parallel; default 1 (sequential)
-	GroupPluginLookup             GroupPluginLookup  // optional; when set, filters tool list by profile group
-	UsageRecorder                 UsageRecorder      // optional; when set, records LLM usage after each run
-	PluginCallObserver            PluginCallObserver // optional; when set, notified after each plugin/tool call
-	PluginUsageObserver           PluginUsageObserver
-	EventSink                     emit.Sink               // optional; nil defaults to emit.NoOpSink (helpers run unconditionally, the no-op sink discards them)
-	PromptSnapshotStore           PromptSnapshotUpserter  // optional; when set, system prompt + server instructions + tool descriptions are persisted by sha256 so turn_start hashes resolve to content
-	SyncActionsPlugin             string                  // optional; plugin name for action sync (e.g. "weaviate")
-	SyncActionsAction             string                  // optional; action name for sync (e.g. "sync_actions"); requires SyncActionsPlugin
-	Knowledge                     KnowledgeConfig         // optional; knowledge directory ingestion
-	Subprocess                    SubprocessConfig        // optional; subprocess (sub-agent) support
-	Escalation                    EscalationConfig        // optional; background-trigger LLM turn entrypoint (_escalate)
-	EscalationLimitChecker        UsageLimitChecker       // optional; pre-checks a background turn against the entity's token budget
-	BudgetReader                  BudgetReader            // optional; sums the usage rows of a profile's limits when a turn starts; nil = no money budgets
-	DefaultModel                  string                  // the default model's id, without provider; the budget check reads its tariff
-	Notify                        NotifyConfig            // optional; background-trigger message push entrypoint (_notify)
-	ConversationSender            ConversationSender      // optional; when set, _notify can push to an explicit channel+conversation (not just a packed session key)
-	OnStreamChunk                 StreamChunkCallback     // optional; when set and LLM supports streaming, final answers are streamed
-	ShowToolCalls                 string                  // "raw" = debug blocks, "friendly" = short labels, "" = hidden
-	ToolErrorHandling             ToolErrorHandlingConfig // tool-failure protection; opt-in (a zero/unset threshold disables it)
-	ChannelSender                 ChannelSender           // optional; when set, the session.title and session.compaction frames reach the session's chat clients
-	SessionEvents                 SessionEventReader
-	Repair                        RepairConfig // post-failure tool-call repair phase; default off
+	// Confirmation is the confirmation check and its reply classifier; zero = no check.
+	Confirmation           ConfirmationConfig
+	MaxConcurrentSessions  int                // max sessions running in parallel; default 1 (sequential)
+	GroupPluginLookup      GroupPluginLookup  // optional; when set, filters tool list by profile group
+	UsageRecorder          UsageRecorder      // optional; when set, records LLM usage after each run
+	PluginCallObserver     PluginCallObserver // optional; when set, notified after each plugin/tool call
+	PluginUsageObserver    PluginUsageObserver
+	EventSink              emit.Sink               // optional; nil defaults to emit.NoOpSink (helpers run unconditionally, the no-op sink discards them)
+	PromptSnapshotStore    PromptSnapshotUpserter  // optional; when set, system prompt + server instructions + tool descriptions are persisted by sha256 so turn_start hashes resolve to content
+	SyncActionsPlugin      string                  // optional; plugin name for action sync (e.g. "weaviate")
+	SyncActionsAction      string                  // optional; action name for sync (e.g. "sync_actions"); requires SyncActionsPlugin
+	Knowledge              KnowledgeConfig         // optional; knowledge directory ingestion
+	Subprocess             SubprocessConfig        // optional; subprocess (sub-agent) support
+	Escalation             EscalationConfig        // optional; background-trigger LLM turn entrypoint (_escalate)
+	EscalationLimitChecker UsageLimitChecker       // optional; pre-checks a background turn against the entity's token budget
+	BudgetReader           BudgetReader            // optional; sums the usage rows of a profile's limits when a turn starts; nil = no money budgets
+	DefaultModel           string                  // the default model's id, without provider; the budget check reads its tariff
+	Notify                 NotifyConfig            // optional; background-trigger message push entrypoint (_notify)
+	ConversationSender     ConversationSender      // optional; when set, _notify can push to an explicit channel+conversation (not just a packed session key)
+	OnStreamChunk          StreamChunkCallback     // optional; when set and LLM supports streaming, final answers are streamed
+	ShowToolCalls          string                  // "raw" = debug blocks, "friendly" = short labels, "" = hidden
+	ToolErrorHandling      ToolErrorHandlingConfig // tool-failure protection; opt-in (a zero/unset threshold disables it)
+	ChannelSender          ChannelSender           // optional; when set, the session.title and session.compaction frames reach the session's chat clients
+	SessionEvents          SessionEventReader
+	Repair                 RepairConfig // post-failure tool-call repair phase; default off
 	// SessionLocker is the cross-pod per-session turn lease. In multi-pod
 	// deployments the in-memory session mutex only serializes turns within
 	// one pod; the locker extends the "one turn at a time per session"
@@ -380,32 +376,27 @@ type Orchestrator struct {
 	contextArgProviders  map[string]ContextArgProvider // name -> extract from context; used to inject args per action
 	sessionTitlePrompt   string                        // system prompt for the title-generation pass; defaulted to prompts.SessionTitle in NewWithRules
 	sessionTitlesEnabled bool                          // master switch; when false maybeGenerateTitle returns immediately and the Run-defer spawn is a cheap no-op
-	// classifierEnabled: free-text confirmation replies are read by the LLM
-	// classifier (classifyConfirmation); false = only the buttons decide and
-	// a typed reply rejects.
-	classifierEnabled   bool
-	repairConfig        RepairConfig       // normalized in NewWithRules (MaxAttempts and Timeout defaults applied)
-	confirmationPlugin  string             // optional; plugin for confirmation strategy
-	confirmationAction  string             // optional; action name for confirmation check
-	calibrators         *calibrators       // per-model correction between the token estimate and what the provider charges; always allocated
-	groupPluginLookup   GroupPluginLookup  // optional; nil = no group-based filtering
-	usageRecorder       UsageRecorder      // optional; nil = no usage tracking
-	pluginCallObserver  PluginCallObserver // optional; nil = no plugin call observation
-	pluginUsageObserver PluginUsageObserver
-	pluginStageWarned   sync.Map
-	eventSink           emit.Sink              // structured session event sink; always non-nil (NoOpSink default)
-	snapshotStore       PromptSnapshotUpserter // optional; nil = turn_start hashes are emitted but content is not persisted
-	syncActionsPlugin   string                 // optional; plugin name for action sync
-	syncActionsAction   string                 // optional; action name for action sync
-	knowledge           KnowledgeConfig        // optional; knowledge directory ingestion
-	subprocessConfig    SubprocessConfig       // optional; subprocess (sub-agent) support
-	escalationConfig    EscalationConfig       // optional; background-trigger LLM turn entrypoint (_escalate)
-	escalationLimit     UsageLimitChecker      // optional; pre-checks a background turn (and a decide) against the entity's token budget
-	budget              BudgetReader           // optional; nil = no money budgets
-	defaultModel        string                 // the default model's id; the budget check reads its tariff
-	decideUnattributed  sync.Map               // decider name → warned once that its callbacks carry no identity
-	notifyConfig        NotifyConfig           // optional; background-trigger message push entrypoint (_notify)
-	conversationSender  ConversationSender     // optional; nil = _notify can only reach a conversation via a packed session key
+	confirmation         ConfirmationConfig
+	repairConfig         RepairConfig       // normalized in NewWithRules (MaxAttempts and Timeout defaults applied)
+	calibrators          *calibrators       // per-model correction between the token estimate and what the provider charges; always allocated
+	groupPluginLookup    GroupPluginLookup  // optional; nil = no group-based filtering
+	usageRecorder        UsageRecorder      // optional; nil = no usage tracking
+	pluginCallObserver   PluginCallObserver // optional; nil = no plugin call observation
+	pluginUsageObserver  PluginUsageObserver
+	pluginStageWarned    sync.Map
+	eventSink            emit.Sink              // structured session event sink; always non-nil (NoOpSink default)
+	snapshotStore        PromptSnapshotUpserter // optional; nil = turn_start hashes are emitted but content is not persisted
+	syncActionsPlugin    string                 // optional; plugin name for action sync
+	syncActionsAction    string                 // optional; action name for action sync
+	knowledge            KnowledgeConfig        // optional; knowledge directory ingestion
+	subprocessConfig     SubprocessConfig       // optional; subprocess (sub-agent) support
+	escalationConfig     EscalationConfig       // optional; background-trigger LLM turn entrypoint (_escalate)
+	escalationLimit      UsageLimitChecker      // optional; pre-checks a background turn (and a decide) against the entity's token budget
+	budget               BudgetReader           // optional; nil = no money budgets
+	defaultModel         string                 // the default model's id; the budget check reads its tariff
+	decideUnattributed   sync.Map               // decider name → warned once that its callbacks carry no identity
+	notifyConfig         NotifyConfig           // optional; background-trigger message push entrypoint (_notify)
+	conversationSender   ConversationSender     // optional; nil = _notify can only reach a conversation via a packed session key
 	// escalationMuxes is a per-session in-flight guard for background
 	// escalation turns: tryLock drops a second escalation for a session
 	// already running one, so a flapping deterministic trigger can't stack
@@ -620,10 +611,6 @@ func NewWithRules(
 	if opts.SessionTitlePrompt == "" {
 		opts.SessionTitlePrompt = prompts.SessionTitle
 	}
-	// The classifier requires the confirmation plugin/action to be
-	// configured — without a confirmation gate there is nothing to classify
-	// replies for.
-	classifierEnabled := opts.ConfirmationClassifierEnabled && opts.ConfirmationPlugin != "" && opts.ConfirmationAction != ""
 	repairCfg := opts.Repair
 	if repairCfg.MaxAttempts <= 0 {
 		repairCfg.MaxAttempts = defaultRepairMaxAttempts
@@ -683,10 +670,8 @@ func NewWithRules(
 		runtimePromptPath:    opts.RuntimePromptPath,
 		sessionTitlePrompt:   opts.SessionTitlePrompt,
 		sessionTitlesEnabled: opts.SessionTitlesEnabled,
-		classifierEnabled:    classifierEnabled,
+		confirmation:         opts.Confirmation,
 		repairConfig:         repairCfg,
-		confirmationPlugin:   opts.ConfirmationPlugin,
-		confirmationAction:   opts.ConfirmationAction,
 		calibrators:          newCalibrators(),
 		groupPluginLookup:    opts.GroupPluginLookup,
 		usageRecorder:        opts.UsageRecorder,
@@ -2534,7 +2519,7 @@ func (o *Orchestrator) classifyConfirmationReply(
 		return decisionReject, "", resolvedByFrontendButton
 	}
 	// 2. No classifier configured → reject (safe default), never word-match.
-	if !o.classifierEnabled {
+	if !o.confirmation.classifiesReplies() {
 		return decisionReject, confirmationUninterpretableReply, resolvedByFallback
 	}
 	// 3. LLM classifier. Emit a parent sentinel first so the classifier's

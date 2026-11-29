@@ -124,7 +124,7 @@ func checkGateOrch(t *testing.T, exec, conf PluginExecutor, always bool, llm LLM
 	sessions.Create(state.SessionParams{ID: "s1"})
 	sink := &recordingEventSink{}
 	opts.EventSink = sink
-	opts.ConfirmationPlugin, opts.ConfirmationAction = "conf", "check"
+	opts.Confirmation.Plugin, opts.Confirmation.Action = "conf", "check"
 	opts.PermissionChecker = stubPermissionChecker{denied: "locked"}
 	orch := NewWithRules(llm, checkGateParser(), registry, state.NewMemoryStore(""), sessions, opts)
 	return orch, sessions, sink
@@ -437,7 +437,7 @@ func TestCheckGate_AmendedCallRefusedByItsCheck(t *testing.T) {
 		"CALL p tag A", "Shall I tag A?",
 		`{"decision":"amend","requests_change":true,"reason":"use B"}`, "CALL p tag B", "B is taken too. Which name should I use?",
 	}}
-	orch, sessions, sink := checkGateOrch(t, exec, nil, false, llm, OrchestratorOpts{ConfirmationClassifierEnabled: true})
+	orch, sessions, sink := checkGateOrch(t, exec, nil, false, llm, OrchestratorOpts{Confirmation: ConfirmationConfig{ClassifierEnabled: true}})
 
 	if first, err := orch.Run(context.Background(), "s1", "tag A"); err != nil || first.Metadata["type"] != "confirmation" {
 		t.Fatalf("the first call must be confirmed, got %+v, %v", first, err)

@@ -284,9 +284,8 @@ func TestRun_ConfirmationComesBeforeAdmissionRefusal(t *testing.T) {
 			}}
 			llm := &fakeLLM{responses: []string{"[tool_call] do it", "Shall I do it?", "It was refused."}}
 			orch := NewWithRules(llm, parser, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
-				ConfirmationPlugin: "conf",
-				ConfirmationAction: "check",
-				PermissionChecker:  stubPermissionChecker{denied: "locked"},
+				Confirmation:      ConfirmationConfig{Plugin: "conf", Action: "check"},
+				PermissionChecker: stubPermissionChecker{denied: "locked"},
 			})
 			ctx := actor.WithActor(context.Background(), "user:alice")
 			if tc.profile != nil {
@@ -354,9 +353,8 @@ func TestRun_MixedBatchStopsAtTheConfirmation(t *testing.T) {
 	}}}}
 	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{
-			EventSink:          sink,
-			ConfirmationPlugin: "conf",
-			ConfirmationAction: "check",
+			EventSink:    sink,
+			Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 		})
 
 	res, err := orch.Run(actor.WithSessionID(context.Background(), "s1"), "s1", "read, then write both")

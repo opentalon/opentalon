@@ -7,6 +7,27 @@ import (
 	"github.com/opentalon/opentalon/internal/logger"
 )
 
+// ConfirmationConfig is the runtime form of the confirmation check: before a
+// call that is not read-only runs, Plugin's Action decides whether the user
+// must approve it. ClassifierEnabled has an LLM read a typed reply to the
+// question; without it only the Approve and Reject buttons decide.
+type ConfirmationConfig struct {
+	Plugin            string
+	Action            string
+	ClassifierEnabled bool
+}
+
+// enabled reports whether the confirmation check is configured.
+func (c ConfirmationConfig) enabled() bool {
+	return c.Plugin != "" && c.Action != ""
+}
+
+// classifiesReplies reports whether a typed reply is read by the classifier;
+// without the check there is nothing to classify replies for.
+func (c ConfirmationConfig) classifiesReplies() bool {
+	return c.ClassifierEnabled && c.enabled()
+}
+
 // callRequiresConfirmation reports whether executing the call would
 // require a user approval: the confirmation gate is configured, the
 // action is not read-only, and the confirmation plugin requires
@@ -18,8 +39,7 @@ import (
 // checkConfirmationPlugin fails safe — a plugin error reads as "requires
 // confirmation", which for repair means "do not repair".
 func (o *Orchestrator) callRequiresConfirmation(ctx context.Context, call ToolCall) bool {
-	if o.confirmationPlugin == "" || o.confirmationAction == "" ||
-		o.registry.IsActionReadOnly(call.Plugin, call.Action) {
+	if !o.confirmation.enabled() || o.registry.IsActionReadOnly(call.Plugin, call.Action) {
 		return false
 	}
 	return o.checkConfirmationPlugin(ctx, call)
@@ -41,8 +61,8 @@ func (o *Orchestrator) checkConfirmationPlugin(ctx context.Context, call ToolCal
 	}
 	result := o.executeCall(ctx, ToolCall{
 		ID:     "confirmation-check",
-		Plugin: o.confirmationPlugin,
-		Action: o.confirmationAction,
+		Plugin: o.confirmation.Plugin,
+		Action: o.confirmation.Action,
 		Args:   map[string]string{"steps": string(stepsJSON)},
 	})
 	if result.Error != "" {

@@ -193,8 +193,7 @@ func TestRun_ApprovedCallReplaysThinkingAfterRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		return NewWithRules(anth, DefaultParser, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
-			ConfirmationPlugin: "conf",
-			ConfirmationAction: "check",
+			Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},
 		})
 	}
 	// The profile names the model, so its adaptive thinking applies.
