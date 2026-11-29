@@ -175,10 +175,7 @@ func parseRepairResponse(content string) (repairResult, error) {
 	return repairResult{RepairedArgs: args}, nil
 }
 
-// repairArgsToWire converts the decoded arguments to the wire strings the
-// plugin protocol carries: a string as is, any other value as JSON, so a
-// number keeps its spelling and an array or object keeps its structure. A
-// null value or an empty key is left out.
+// The plugin protocol carries every argument as a string; a non-string value goes as JSON.
 func repairArgsToWire(args map[string]any) (map[string]string, error) {
 	out := make(map[string]string, len(args))
 	for k, v := range args {
