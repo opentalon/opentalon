@@ -83,3 +83,52 @@ func findModel(models []ModelInfo, modelID string) ModelInfo {
 	}
 	return ModelInfo{}
 }
+
+// inputTokenBudget returns the maximum estimated input tokens a request may
+// occupy, given the model's context window and its per-call output budget
+// (max_tokens).
+//
+// The output budget is reserved in full rather than as a flat percentage.
+// Measured on 2026-08-02, THIS endpoint does not enforce it — 126 983 input
+// tokens went through with max_tokens=32768, a sum of 159 751 against a 131 072
+// window — but other OpenAI-compatible endpoints do reject on the sum, and
+// reasoning models such as gpt-oss can genuinely spend the whole output budget
+// on chain-of-thought. Reserving it is the portable choice; the deployment
+// controls the cost by setting max_tokens to what completions actually need.
+//
+// When maxOutputTokens is unknown (0) we fall back to a 10% reserve. When
+// max_tokens (plus margin) alone fills the window — a misconfiguration, since
+// max_tokens should be a fraction of the window — the budget clamps to 0
+// rather than a positive floor: any positive floor plus that output budget
+// would exceed the window and re-admit the very overflow this reserve exists
+// to prevent.
+func inputTokenBudget(contextWindow, maxOutputTokens int) int {
+	if contextWindow <= 0 {
+		return 0
+	}
+	if maxOutputTokens <= 0 {
+		return contextWindow * 9 / 10
+	}
+	margin := contextWindow / 20 // 5% headroom for framing the estimate does not model
+	budget := contextWindow - maxOutputTokens - margin
+	if budget < 0 {
+		return 0
+	}
+	return budget
+}
+
+const compactionTrigger = 0.95
+
+type Limits struct {
+	ContextWindow int
+	InputBudget   int
+	Trigger       int
+}
+
+func (m ModelInfo) Limits() (Limits, bool) {
+	budget := inputTokenBudget(m.ContextWindow, m.MaxTokens)
+	if budget <= 0 {
+		return Limits{}, false
+	}
+	return Limits{ContextWindow: m.ContextWindow, InputBudget: budget, Trigger: int(float64(budget) * compactionTrigger)}, true
+}

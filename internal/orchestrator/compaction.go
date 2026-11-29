@@ -23,9 +23,8 @@ import (
 )
 
 const (
-	compactionTrigger = 0.95
-	keptUserShare     = 0.25
-	summaryShare      = 0.10
+	keptUserShare = 0.25
+	summaryShare  = 0.10
 	// Provisional values, to be set from measured compactions.
 	expectedDurationSamples = 8
 	expectedDurationDecay   = 0.7
@@ -378,15 +377,15 @@ func (l chainLimit) tokens(raw int) int { return int(float64(raw) * l.factor) }
 func (r *roundRequests) limits() []chainLimit {
 	var out []chainLimit
 	for _, m := range r.chain {
-		budget := inputTokenBudget(m.ContextWindow, m.MaxTokens)
-		if budget <= 0 {
+		l, ok := m.Limits()
+		if !ok {
 			continue
 		}
 		out = append(out, chainLimit{
 			ref:     m.Ref(),
 			factor:  r.o.calibrators.factor(string(m.Ref())),
-			budget:  budget,
-			trigger: int(float64(budget) * compactionTrigger),
+			budget:  l.InputBudget,
+			trigger: l.Trigger,
 		})
 	}
 	return out

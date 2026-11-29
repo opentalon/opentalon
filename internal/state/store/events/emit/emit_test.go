@@ -265,7 +265,7 @@ func TestEmitLLMResponse_CacheFields(t *testing.T) {
 
 	got := sink.snapshot()
 	set, unset := string(got[0].Payload), string(got[1].Payload)
-	for _, want := range []string{`"v":4,`, `"tokens_in":40210,`, `"cache_write_tokens":2104,`, `"cache_read_tokens":37950,`, `"chat_loop":true}`} {
+	for _, want := range []string{`"v":5,`, `"tokens_in":40210,`, `"cache_write_tokens":2104,`, `"cache_read_tokens":37950,`, `"chat_loop":true}`} {
 		if !strings.Contains(set, want) {
 			t.Errorf("payload lacks %s: %s", want, set)
 		}
@@ -292,11 +292,43 @@ func TestEmitLLMResponse_RequestSize(t *testing.T) {
 	got := sink.snapshot()
 	want := `"request":{"body_bytes":1000,"blocks":[{"name":"tools_sent","count":2,"bytes":600},` +
 		`{"name":"preamble","bytes":300},{"name":"other","bytes":100}]}`
-	if set := string(got[0].Payload); !strings.Contains(set, want) || !strings.Contains(set, `"v":4,`) {
-		t.Errorf("payload lacks v4 and %s: %s", want, set)
+	if set := string(got[0].Payload); !strings.Contains(set, want) || !strings.Contains(set, `"v":5,`) {
+		t.Errorf("payload lacks v5 and %s: %s", want, set)
 	}
 	if unset := string(got[1].Payload); strings.Contains(unset, `"request"`) {
 		t.Errorf("a call without a request size must leave request out, got: %s", unset)
+	}
+}
+
+func TestEmitLLMResponse_Limits(t *testing.T) {
+	sink := &fakeSink{}
+	EmitLLMResponse(context.Background(), sink, LLMResponseArgs{
+		RawContent: "ok", TokensIn: 49122, ContextWindow: 131072, InputBudget: 108135, TriggerTokens: 102728,
+	})
+	EmitLLMResponse(context.Background(), sink, LLMResponseArgs{RawContent: "ok", TokensIn: 49122})
+
+	got := sink.snapshot()
+	if set := string(got[0].Payload); !strings.Contains(set, `"context_window":131072,"input_budget":108135,"trigger_tokens":102728}`) {
+		t.Errorf("payload lacks the limits: %s", set)
+	}
+	for _, key := range []string{`"context_window"`, `"input_budget"`, `"trigger_tokens"`} {
+		if unset := string(got[1].Payload); strings.Contains(unset, key) {
+			t.Errorf("zero %s must be omitted, got: %s", key, unset)
+		}
+	}
+}
+
+func TestLLMResponsePayload_V4RowDecodes(t *testing.T) {
+	var p events.LLMResponsePayload
+	row := `{"v":4,"raw_content_excerpt":"ok","tokens_in":49122,"chat_loop":true,"request":{"body_bytes":5,"blocks":[{"name":"other","bytes":5}]}}`
+	if err := json.Unmarshal([]byte(row), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.V != 4 || p.TokensIn != 49122 || !p.ChatLoop || p.Request == nil || p.Request.BodyBytes != 5 {
+		t.Errorf("v4 fields lost: %+v", p)
+	}
+	if p.ContextWindow != 0 || p.InputBudget != 0 || p.TriggerTokens != 0 {
+		t.Errorf("a v4 row has no limits, got %d / %d / %d", p.ContextWindow, p.InputBudget, p.TriggerTokens)
 	}
 }
 
