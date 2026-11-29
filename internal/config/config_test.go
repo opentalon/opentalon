@@ -1131,6 +1131,46 @@ func TestParseRejectsAnAnchorThatMergesItself(t *testing.T) {
 	}
 }
 
+// A duplicate key stops yaml.v3 before it reaches the alias, so the key check
+// meets the anchor that merges itself on its own.
+func TestParseRejectsADuplicateKeyBesideAnAnchorThatMergesItself(t *testing.T) {
+	_, err := Parse([]byte(`models:
+  providers:
+    p: &p
+      unexpected: true
+      <<: *p
+      unexpected: false
+`))
+	if err == nil || !strings.Contains(err.Error(), `line 6: mapping key "unexpected" already defined at line 4`) {
+		t.Errorf("err = %v, want the duplicate key named", err)
+	}
+}
+
+func TestParseChecksTheKeysAMergeBringsIn(t *testing.T) {
+	for _, c := range []struct{ name, yaml, want string }{
+		{"merge into a map", `plugins:
+  <<: {p: {enabled: true}}
+  q: {}
+`, ""},
+		{"setting merged into a map entry", `plugins:
+  <<: {p: {enabld: true}}
+`, "line 2: field enabld not found in type config.PluginConfig"},
+		{"merge sequence", `orchestrator:
+  <<: [{max_concurrent_sessions: 2}, {max_sessions: 3}]
+`, "line 2: field max_sessions not found in type config.OrchestratorConfig"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Parse([]byte(c.yaml))
+			if c.want == "" && err != nil {
+				t.Fatalf("Parse rejected the merge: %v", err)
+			}
+			if c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Errorf("err = %v, want it to contain %q", err, c.want)
+			}
+		})
+	}
+}
+
 // TestParseTakesAnyKeyInDataMaps: the keys of these maps are names, not
 // settings.
 func TestParseTakesAnyKeyInDataMaps(t *testing.T) {

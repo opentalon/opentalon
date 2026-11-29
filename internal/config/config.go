@@ -194,7 +194,7 @@ func (e *LuaPluginEntry) UnmarshalYAML(n *yaml.Node) error {
 		return fmt.Errorf("lua plugin must be a string (name) or object { name, github?, ref? }")
 	}
 	type plain LuaPluginEntry
-	return decodeKnownFields(n, reflect.TypeOf(*e), (*plain)(e))
+	return n.Decode((*plain)(e))
 }
 
 // RequestPackagesConfig configures skill-style request packages (no compiled plugin).
@@ -224,7 +224,7 @@ func (s *SkillEntry) UnmarshalYAML(n *yaml.Node) error {
 		return fmt.Errorf("skill must be a string (name) or object { name, github?, ref? }")
 	}
 	type plain SkillEntry
-	return decodeKnownFields(n, reflect.TypeOf(*s), (*plain)(s))
+	return n.Decode((*plain)(s))
 }
 
 // MCPServerConfigInl is the inline config shape for one MCP server.
@@ -578,7 +578,7 @@ type ProviderConfig struct {
 // as an absent one.
 func (p *ProviderConfig) UnmarshalYAML(n *yaml.Node) error {
 	type plain ProviderConfig
-	if err := decodeKnownFields(n, reflect.TypeOf(*p), (*plain)(p)); err != nil {
+	if err := n.Decode((*plain)(p)); err != nil {
 		return err
 	}
 	for key, b := range map[string]*StrictBool{"prompt_cache": &p.PromptCache, "cache_diagnostics": &p.CacheDiagnostics} {
@@ -595,15 +595,23 @@ func (p *ProviderConfig) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-// yaml.Node.Decode does not inherit the decoder's KnownFields, so a section that decodes itself checks its keys here.
-func decodeKnownFields(n *yaml.Node, t reflect.Type, v any) error {
-	err := n.Decode(v)
+// decodeConfig decodes data into cfg and rejects, with its line, every key
+// that the configuration types do not declare, together with the decoder's
+// own type errors.
+func decodeConfig(data []byte, cfg *Config) error {
+	var root yaml.Node
+	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&root); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return err
+	}
+	err := root.Decode(cfg)
 	var typeErr *yaml.TypeError
 	if err != nil && !errors.As(err, &typeErr) {
 		return err
 	}
-	var unknown []string
-	collectUnknownFields(n, t, &unknown)
+	unknown := unknownKeys(&root, reflect.TypeOf(*cfg))
 	if len(unknown) == 0 {
 		return err
 	}
@@ -613,63 +621,148 @@ func decodeKnownFields(n *yaml.Node, t reflect.Type, v any) error {
 	return &yaml.TypeError{Errors: unknown}
 }
 
-var yamlUnmarshaler = reflect.TypeOf((*yaml.Unmarshaler)(nil)).Elem()
+// unknownKeys lists the keys of the document root that t does not declare,
+// as yaml.v3's KnownFields reports them. That option does not reach
+// yaml.Node.Decode, which every section that decodes itself calls, so the
+// whole tree is walked here instead.
+func unknownKeys(root *yaml.Node, t reflect.Type) []string {
+	w := keyWalk{active: map[walkStep]bool{}}
+	if len(root.Content) == 1 {
+		w.walk(root.Content[0], t, nil)
+	}
+	return w.unknown
+}
 
-func collectUnknownKeys(n *yaml.Node, t reflect.Type, unknown *[]string) {
+type keyWalk struct {
+	unknown []string
+	active  map[walkStep]bool
+}
+
+// walkStep is a node being walked as a type; meeting it again below itself
+// means an anchor contains itself.
+type walkStep struct {
+	node *yaml.Node
+	typ  reflect.Type
+}
+
+// A StrictBool reads any node as its value and reports a wrong one itself.
+var strictBoolType = reflect.TypeOf(StrictBool{})
+
+// walk follows n into t as the decoder does; seen holds the keys a merge may
+// no longer set.
+func (w *keyWalk) walk(n *yaml.Node, t reflect.Type, seen map[string]bool) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if reflect.PointerTo(t).Implements(yamlUnmarshaler) {
-		return
-	}
 	if n.Kind == yaml.AliasNode && n.Alias != nil {
 		n = n.Alias
 	}
-	switch t.Kind() {
-	case reflect.Struct:
-		collectUnknownFields(n, t, unknown)
-	case reflect.Slice, reflect.Array:
-		if n.Kind == yaml.SequenceNode {
-			for _, item := range n.Content {
-				collectUnknownKeys(item, t.Elem(), unknown)
-			}
+	step := walkStep{n, t}
+	if t == strictBoolType || w.active[step] {
+		return
+	}
+	w.active[step] = true
+	defer delete(w.active, step)
+	switch {
+	case n.Kind == yaml.SequenceNode && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array):
+		for _, item := range n.Content {
+			w.walk(item, t.Elem(), nil)
 		}
-	case reflect.Map:
-		if n.Kind == yaml.MappingNode {
-			for i := 1; i < len(n.Content); i += 2 {
-				collectUnknownKeys(n.Content[i], t.Elem(), unknown)
-			}
-		}
+	case n.Kind == yaml.MappingNode && (t.Kind() == reflect.Struct || t.Kind() == reflect.Map) && !hasDuplicateKeys(n):
+		w.mapping(n, t, seen)
 	}
 }
 
-func collectUnknownFields(n *yaml.Node, t reflect.Type, unknown *[]string) {
-	if n.Kind == yaml.AliasNode && n.Alias != nil {
-		n = n.Alias
+// mapping checks the keys of n against the struct t, or the values of n
+// against the element type of the map t, then walks what n merges in.
+func (w *keyWalk) mapping(n *yaml.Node, t reflect.Type, seen map[string]bool) {
+	var fields map[string]reflect.Type
+	if t.Kind() == reflect.Struct {
+		fields = yamlFields(t)
 	}
-	if n.Kind != yaml.MappingNode {
-		return
-	}
-	fields := yamlFields(t)
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k, v := n.Content[i], n.Content[i+1]
-		if k.Kind == yaml.ScalarNode && k.Value == "<<" && (k.Tag == "" || k.Tag == "!" || k.ShortTag() == "!!merge") {
-			merged := []*yaml.Node{v}
-			if v.Kind == yaml.SequenceNode {
-				merged = v.Content
-			}
-			for _, m := range merged {
-				collectUnknownFields(m, t, unknown)
-			}
+		name, ok := keyName(k)
+		if isMergeKey(k) || !ok || seen[name] {
 			continue
 		}
-		ft, ok := fields[k.Value]
-		if !ok {
-			*unknown = append(*unknown, fmt.Sprintf("line %d: field %s not found in type %s", k.Line, k.Value, t))
-			continue
+		if seen != nil {
+			seen[name] = true
 		}
-		collectUnknownKeys(v, ft, unknown)
+		w.entry(k, v, name, t, fields)
 	}
+	if merge := mergeValue(n); merge != nil {
+		w.merge(n, merge, t, seen)
+	}
+}
+
+func (w *keyWalk) entry(k, v *yaml.Node, name string, t reflect.Type, fields map[string]reflect.Type) {
+	if t.Kind() == reflect.Map {
+		w.walk(v, t.Elem(), nil)
+		return
+	}
+	ft, ok := fields[name]
+	if !ok {
+		w.unknown = append(w.unknown, fmt.Sprintf("line %d: field %s not found in type %s", k.Line, name, t))
+		return
+	}
+	w.walk(v, ft, nil)
+}
+
+// merge walks the mappings that parent merges in. As in yaml.v3, a key of
+// parent or of an earlier merged mapping is not read again further down.
+func (w *keyWalk) merge(parent, merge *yaml.Node, t reflect.Type, seen map[string]bool) {
+	if seen == nil {
+		seen = map[string]bool{}
+		for i := 0; i+1 < len(parent.Content); i += 2 {
+			if name, ok := keyName(parent.Content[i]); ok {
+				seen[name] = true
+			}
+		}
+	}
+	sources := []*yaml.Node{merge}
+	if merge.Kind == yaml.SequenceNode {
+		sources = merge.Content
+	}
+	for _, m := range sources {
+		w.walk(m, t, seen)
+	}
+}
+
+// keyName reads a mapping key as yaml.v3 reads a field name; a null or
+// non-scalar key names nothing.
+func keyName(k *yaml.Node) (string, bool) {
+	var name string
+	if k.ShortTag() == "!!null" || k.Decode(&name) != nil {
+		return "", false
+	}
+	return name, true
+}
+
+func isMergeKey(k *yaml.Node) bool {
+	return k.Kind == yaml.ScalarNode && k.Value == "<<" && (k.Tag == "" || k.Tag == "!" || k.ShortTag() == "!!merge")
+}
+
+func mergeValue(n *yaml.Node) *yaml.Node {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if isMergeKey(n.Content[i]) {
+			return n.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// hasDuplicateKeys reports a mapping that yaml.v3 rejects before it reads
+// any of its keys.
+func hasDuplicateKeys(n *yaml.Node) bool {
+	for i := 0; i < len(n.Content); i += 2 {
+		for j := i + 2; j < len(n.Content); j += 2 {
+			if n.Content[i].Kind == n.Content[j].Kind && n.Content[i].Value == n.Content[j].Value {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Key names follow yaml.v3: the tag's name, else the lower-cased field name.
@@ -858,7 +951,7 @@ type CostConfig struct {
 // which a decoded 0 cannot show.
 func (c *CostConfig) UnmarshalYAML(n *yaml.Node) error {
 	type plain CostConfig
-	if err := decodeKnownFields(n, reflect.TypeOf(*c), (*plain)(c)); err != nil {
+	if err := n.Decode((*plain)(c)); err != nil {
 		return err
 	}
 	for _, key := range []string{"input", "output", "cache_write", "cache_read"} {
@@ -1222,9 +1315,7 @@ func Load(path string) (*Config, error) {
 // not declare stops it with an error naming the key and its line.
 func Parse(data []byte) (*Config, error) {
 	var cfg Config
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
+	if err := decodeConfig(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parsing config: %w", err)
 	}
 	unresolvedMu.Lock()
