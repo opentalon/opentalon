@@ -36,7 +36,7 @@ func TestCacheDiagnosticsReachTheProvider(t *testing.T) {
 			}))
 			defer server.Close()
 			cfg, err := config.Parse([]byte("models:\n  providers:\n    anth:\n      api: anthropic-messages\n      base_url: " + server.URL +
-				"\n      prompt_cache: true" + tc.field + "\n      models:\n        - id: claude-x\n"))
+				"\n      prompt_cache: true" + tc.field + "\n      models:\n        - id: claude-x\n          features: [tools]\n"))
 			if err != nil {
 				t.Fatal(err)
 			}

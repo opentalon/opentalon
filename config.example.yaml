@@ -11,9 +11,12 @@ models:
       # ISO 4217 code the model costs below are in (the provider's invoice).
       # See docs/configuration.md, "Currency".
       currency: USD
+      # Every model entry lists the tools feature: OpenTalon calls tools
+      # natively only, and the config is refused without it.
       models:
         - id: deepseek-chat
           name: DeepSeek Chat
+          features: [tools]
           input: [text]
           context_window: 128000
           cost:
@@ -22,6 +25,7 @@ models:
         - id: deepseek-reasoner
           name: DeepSeek Reasoner
           reasoning: true
+          features: [tools]
           input: [text]
           context_window: 128000
           cost:
@@ -56,6 +60,7 @@ models:
     #   cache_diagnostics: false    # default false
     #   models:
     #     - id: claude-haiku-4-5
+    #       features: [tools]
     #       cost: { input: 1.00, output: 5.00, cache_write: 1.25, cache_read: 0.10 }
     #     # Claude 4.6 and later: adaptive thinking, effort low, medium, high,
     #     # xhigh or max. See docs/configuration.md, "Adaptive thinking (Anthropic)".
@@ -133,6 +138,7 @@ routing:
 #         - id: gpt-oss-120b
 #           name: GPT OSS 120B (self-hosted)
 #           reasoning: true
+#           features: [tools]
 #           context_window: 32768
 #           cost: { input: 0, output: 0 }   # flat hourly billing, not per token
 #     ovh-shared:                           # public OVH AI endpoint (metered)
@@ -144,6 +150,7 @@ routing:
 #         - id: gpt-oss-120b-ovh
 #           name: GPT OSS 120B (OVH shared)
 #           reasoning: true
+#           features: [tools]
 #           context_window: 32768
 #           cost: { input: 0.0, output: 0.0 }
 # routing:

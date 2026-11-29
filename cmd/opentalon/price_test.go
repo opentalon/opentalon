@@ -105,11 +105,11 @@ func (s *llmResponseSink) Emit(_ context.Context, e emit.Event) {
 }
 
 // A provider's currency belongs to the provider, not to the entries of its
-// models list: a model it serves without an entry (here the routing model of a
-// provider that lists none) is still priced in that currency.
+// models list: a model it serves without an entry (here one the request names
+// that its models list lacks) is still priced in that currency.
 func TestProviderCurrencyCoversAModelOutsideItsModelsList(t *testing.T) {
 	captureLogs(t)
-	def := newFakeLLMServer(t, fakeAnswer{200, `{"id":"c1","model":"m-2026","choices":[{"message":{"role":"assistant",` +
+	def := newFakeLLMServer(t, fakeAnswer{200, `{"id":"c1","model":"unlisted-2026","choices":[{"message":{"role":"assistant",` +
 		`"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":100}}`})
 	cfg, err := config.Parse([]byte(`
 models:
@@ -118,6 +118,9 @@ models:
       api: openai-completions
       base_url: ` + def.URL + `
       currency: EUR
+      models:
+        - id: m
+          features: [tools]
 routing:
   primary: primary/m
 `))
@@ -125,14 +128,14 @@ routing:
 		t.Fatal(err)
 	}
 	sink := &llmResponseSink{}
-	prov, model, err := buildProvider(cfg, nil, nil, sink)
+	prov, _, err := buildProvider(cfg, nil, nil, sink)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "e1",
 		Tariffs: map[string]profile.Tariff{"other": {Input: 1, Output: 1}}})
 
-	resp, err := prov.Complete(ctx, &provider.CompletionRequest{Model: model, Messages: []provider.Message{{Role: provider.RoleUser, Content: "Hi"}}})
+	resp, err := prov.Complete(ctx, &provider.CompletionRequest{Model: "unlisted", Messages: []provider.Message{{Role: provider.RoleUser, Content: "Hi"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

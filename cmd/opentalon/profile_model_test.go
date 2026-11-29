@@ -121,13 +121,15 @@ models:
       base_url: ` + def.URL + `
       models:
         - id: default-model
-          features: [reasoning]
+          features: [reasoning, tools]
         - id: other-model
+          features: [tools]
     backup:
       api: openai-completions
       base_url: ` + backup.URL + `
       models:
         - id: backup-model
+          features: [tools]
     anthropic:
       api: anthropic-messages
       base_url: ` + anth.URL + `
@@ -135,10 +137,12 @@ models:
       prompt_cache: true
       models:
         - id: claude-x
+          features: [tools]
           thinking: adaptive
           reasoning_effort: medium
           cost: {input: 2.00, output: 10.00, cache_write: 2.50, cache_read: 0.20}
         - id: claude-plain
+          features: [tools]
 routing:
   primary: primary/default-model
   fallbacks: ` + setup.fallbacks + `
@@ -326,12 +330,14 @@ models:
       base_url: ` + def.URL + `
       models:
         - id: default-model
+          features: [tools]
     anthropic:
       api: anthropic-messages
       base_url: ` + anth.URL + `
       api_key: "${OPENTALON_TEST_PROFILE_MODEL_UNSET_KEY}"
       models:
         - id: claude-x
+          features: [tools]
 routing:
   primary: primary/default-model
 `))

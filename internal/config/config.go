@@ -1229,6 +1229,72 @@ func validateCurrencies(cfg *Config) error {
 	return nil
 }
 
+// toolsFeature is the model feature for native tool calling, the value of
+// provider.FeatureTools.
+const toolsFeature = "tools"
+
+// validateToolCalling checks that routing.primary and every routing.fallbacks
+// entry resolve, as buildProviderRef in cmd/opentalon resolves them, to a
+// declared model entry with the tools feature, and that every declared model
+// entry has it: OpenTalon calls tools natively only.
+func validateToolCalling(cfg *Config) error {
+	ids := make([]string, 0, len(cfg.Models.Providers))
+	for id := range cfg.Models.Providers {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	if err := validateRoutingRef(cfg, ids, "routing.primary", cfg.Routing.Primary); err != nil {
+		return err
+	}
+	for i, ref := range cfg.Routing.Fallbacks {
+		if err := validateRoutingRef(cfg, ids, fmt.Sprintf("routing.fallbacks[%d]", i), ref); err != nil {
+			return err
+		}
+	}
+	for _, id := range ids {
+		for _, m := range cfg.Models.Providers[id].Models {
+			if !slices.Contains(m.Features, toolsFeature) {
+				return fmt.Errorf("models.providers.%s: model %q: features must include tools; OpenTalon calls tools natively only", id, m.ID)
+			}
+		}
+	}
+	return nil
+}
+
+// validateRoutingRef checks one "providerID" or "providerID/modelID" routing
+// reference. Without a model id the provider's first model entry is used; an
+// empty reference may select any configured provider, so each must declare one.
+func validateRoutingRef(cfg *Config, ids []string, field, ref string) error {
+	if ref == "" {
+		for _, id := range ids {
+			if len(cfg.Models.Providers[id].Models) == 0 {
+				return fmt.Errorf("%s %q: an empty reference may select provider %q, which declares no model entries", field, ref, id)
+			}
+		}
+		return nil
+	}
+	providerID, modelID, _ := strings.Cut(ref, "/")
+	p, ok := cfg.Models.Providers[providerID]
+	if !ok {
+		return fmt.Errorf("%s %q: provider %q is not configured in models.providers", field, ref, providerID)
+	}
+	if modelID == "" {
+		if len(p.Models) == 0 {
+			return fmt.Errorf("%s %q: models.providers.%s declares no model entries, so the reference resolves to no declared model",
+				field, ref, providerID)
+		}
+		modelID = p.Models[0].ID
+	}
+	i := slices.IndexFunc(p.Models, func(m ModelDefinition) bool { return m.ID == modelID })
+	if i < 0 {
+		return fmt.Errorf("%s %q: model %q is not declared in models.providers.%s.models", field, ref, modelID, providerID)
+	}
+	if !slices.Contains(p.Models[i].Features, toolsFeature) {
+		return fmt.Errorf("%s %q: model %q lacks the tools feature; OpenTalon calls tools natively only", field, ref, modelID)
+	}
+	return nil
+}
+
 // validHeaderName reports whether name is an HTTP field name (an RFC 9110
 // token).
 func validHeaderName(name string) bool {
@@ -1354,6 +1420,9 @@ func Parse(data []byte) (*Config, error) {
 		return nil, err
 	}
 	if err := validateCurrencies(&cfg); err != nil {
+		return nil, err
+	}
+	if err := validateToolCalling(&cfg); err != nil {
 		return nil, err
 	}
 
