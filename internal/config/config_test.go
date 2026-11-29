@@ -1026,9 +1026,6 @@ orchestrator:
 	}
 }
 
-// TestParseRejectsUnknownKeys covers each place an unknown key can sit: where
-// Parse's decoder reads it, inside each section that decodes itself, and at
-// the places keys moved away from.
 func TestParseRejectsUnknownKeys(t *testing.T) {
 	cases := []struct {
 		name, yaml, key string
@@ -1119,6 +1116,18 @@ extra: 1
 				t.Errorf("error = %q, want it to contain %q", err, want)
 			}
 		})
+	}
+}
+
+func TestParseRejectsAnAnchorThatMergesItself(t *testing.T) {
+	_, err := Parse([]byte(`models:
+  providers:
+    p: &p
+      unexpected: true
+      <<: *p
+`))
+	if err == nil || !strings.Contains(err.Error(), "anchor 'p' value contains itself") {
+		t.Errorf("err = %v, want the anchor named as containing itself", err)
 	}
 }
 

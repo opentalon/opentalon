@@ -595,32 +595,26 @@ func (p *ProviderConfig) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-// decodeKnownFields decodes n into v, the plain form of the struct type t,
-// and rejects a key that t does not declare, anywhere below n, as Parse's
-// decoder does: a section that decodes itself goes through yaml.Node.Decode,
-// which does not carry that check. The errors read like the decoder's own,
-// with key and line.
+// yaml.Node.Decode does not inherit the decoder's KnownFields, so a section that decodes itself checks its keys here.
 func decodeKnownFields(n *yaml.Node, t reflect.Type, v any) error {
+	err := n.Decode(v)
+	var typeErr *yaml.TypeError
+	if err != nil && !errors.As(err, &typeErr) {
+		return err
+	}
 	var unknown []string
 	collectUnknownFields(n, t, &unknown)
-	err := n.Decode(v)
 	if len(unknown) == 0 {
 		return err
 	}
-	var typeErr *yaml.TypeError
-	if errors.As(err, &typeErr) {
+	if typeErr != nil {
 		unknown = append(unknown, typeErr.Errors...)
-	} else if err != nil {
-		return err
 	}
 	return &yaml.TypeError{Errors: unknown}
 }
 
 var yamlUnmarshaler = reflect.TypeOf((*yaml.Unmarshaler)(nil)).Elem()
 
-// collectUnknownKeys appends an error for each key below n that t does not
-// declare. A type that decodes itself checks its own keys; the keys of a map
-// are data and any key is taken.
 func collectUnknownKeys(n *yaml.Node, t reflect.Type, unknown *[]string) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -649,8 +643,6 @@ func collectUnknownKeys(n *yaml.Node, t reflect.Type, unknown *[]string) {
 	}
 }
 
-// collectUnknownFields is collectUnknownKeys for the mapping n of the struct
-// type t, including the mappings a "<<" merge key brings in.
 func collectUnknownFields(n *yaml.Node, t reflect.Type, unknown *[]string) {
 	if n.Kind == yaml.AliasNode && n.Alias != nil {
 		n = n.Alias
@@ -680,9 +672,7 @@ func collectUnknownFields(n *yaml.Node, t reflect.Type, unknown *[]string) {
 	}
 }
 
-// yamlFields maps the keys a struct type declares to their field types, the
-// way yaml.v3 names them: the tag's name, else the lower-cased field name,
-// with inline structs flattened and "-" left out.
+// Key names follow yaml.v3: the tag's name, else the lower-cased field name.
 func yamlFields(t reflect.Type) map[string]reflect.Type {
 	fields := make(map[string]reflect.Type, t.NumField())
 	for i := 0; i < t.NumField(); i++ {
