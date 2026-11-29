@@ -369,7 +369,6 @@ type OrchestratorConfig struct {
 	DebounceWindow        string                       `yaml:"debounce_window,omitempty"`         // Go duration (e.g. "800ms"); merges rapid messages into one LLM call; default "0" = disabled
 	CallbackTimeout       string                       `yaml:"callback_timeout,omitempty"`
 	MaxResponseBytes      int                          `yaml:"max_response_bytes,omitempty"`
-	Pipeline              PipelineOrchestratorConfig   `yaml:"pipeline,omitempty"`
 	Knowledge             KnowledgeConfig              `yaml:"knowledge,omitempty"`       // knowledge-augmented RAG configuration
 	Subprocess            SubprocessOrchestratorConfig `yaml:"subprocess,omitempty"`      // subprocess (sub-agent) support
 	Escalation            EscalationOrchestratorConfig `yaml:"escalation,omitempty"`      // background-trigger LLM turn entrypoint (_escalate)
@@ -418,14 +417,6 @@ type RepairOrchestratorConfig struct {
 // turns it OFF — no default is substituted.
 type ToolErrorHandlingConfig struct {
 	LoopCapPerTurn int `yaml:"loop_cap_per_turn,omitempty"` // consecutive identical-tool errors per turn before nudge injection; <= 0 disables
-}
-
-// PipelineOrchestratorConfig enables structured multi-step pipeline execution.
-type PipelineOrchestratorConfig struct {
-	Enabled        bool   `yaml:"enabled"`          // default false
-	MaxStepRetries int    `yaml:"max_step_retries"` // default 3
-	StepTimeout    string `yaml:"step_timeout"`     // Go duration, default "60s"
-	PlanTimeout    string `yaml:"plan_timeout"`     // Go duration, default "15s"; max time for planner LLM call
 }
 
 // SubprocessOrchestratorConfig enables subprocess (sub-agent) forking from the main agent loop.

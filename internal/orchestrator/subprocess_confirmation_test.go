@@ -79,7 +79,6 @@ func assertRefusedWithoutAsking(t *testing.T, orch *Orchestrator, llm *subagentL
 }
 
 func TestSubprocessGatedCallOutsideTheAgentLoop(t *testing.T) {
-	const singleStep = `{"type":"pipeline","steps":[{"id":"1","name":"Delegate","plugin":"_subprocess","action":"run","args":{"task":"` + writeTask + `"}}]}`
 	const invoke = `{"send_to_llm": false, "invoke": {"plugin": "_subprocess", "action": "run", "args": {"task": "` + writeTask + `"}}}`
 	for _, tc := range []struct {
 		name      string
@@ -104,16 +103,6 @@ func TestSubprocessGatedCallOutsideTheAgentLoop(t *testing.T) {
 			tools:  []string{"conf__check", "hook__review", "invoker__prepare", "store__write"},
 			run: func(ctx context.Context, orch *Orchestrator) error {
 				_, err := orch.Run(ctx, "s1", "review it")
-				return err
-			},
-		},
-		{
-			name:   "single-step path",
-			parent: []provider.CompletionResponse{{Content: singleStep}, {Content: "delegated"}},
-			opts:   OrchestratorOpts{PipelineEnabled: true},
-			tools:  []string{"conf__check", "hook__review", "invoker__prepare", "store__write"},
-			run: func(ctx context.Context, orch *Orchestrator) error {
-				_, err := orch.Run(ctx, "s1", "delegate it")
 				return err
 			},
 		},

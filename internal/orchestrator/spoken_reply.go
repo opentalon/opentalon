@@ -29,8 +29,7 @@ import (
 // confirmation question is written by its own narrator, which in a spoken turn
 // writes the question as it is asked aloud the same way
 // (prompts.ConfirmationSpokenQuestion). Text no model wrote a spoken version for (a
-// confirmation the narrator wrote without one, a plan, a pipeline's summary,
-// any other way a turn ends) is its own spoken version when it is short enough
+// confirmation the narrator wrote without one, any other way a turn ends) is its own spoken version when it is short enough
 // (speakAsIs; Run applies it to every result that carries neither key, and a
 // reply it stores carries the same, storeReply). An error result is never read,
 // like an error frame. A protocol block (protocolTags) is never read, and a

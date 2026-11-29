@@ -97,9 +97,8 @@ func parseKnowledgeContextBlocks(s string) []parsedKCBlock {
 
 // stripKnowledgeContext removes every [knowledge_context]…[/knowledge_context]
 // block (legacy or tagged form, single or multiple) from s and trims
-// surrounding whitespace. Used by the historical-strip path and the
-// planner's pre-prompt sanitization to keep KC bodies from
-// accumulating across turns.
+// surrounding whitespace. Used by the historical-strip path to keep KC
+// bodies from accumulating across turns.
 func stripKnowledgeContext(s string) string {
 	blocks := parseKnowledgeContextBlocks(s)
 	if len(blocks) == 0 {

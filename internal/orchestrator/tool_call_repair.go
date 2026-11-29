@@ -9,9 +9,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/opentalon/opentalon/internal/logger"
-	"github.com/opentalon/opentalon/internal/pipeline"
+	"github.com/opentalon/opentalon/internal/prompts"
+	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state/store/events/emit"
 )
 
@@ -22,9 +24,9 @@ import (
 // not immediately feed the error back to the main LLM — which would re-plan
 // a brand-new call and, for privileged writes, re-enter the confirmation
 // gate, burning one user approval per correction attempt. Instead a bounded
-// repair loop runs: a one-shot corrector side-call (own planner, own model,
-// own timeout — the confirmation-classifier pattern) fixes the SHAPE of the
-// call, and the corrected call re-executes.
+// repair loop runs: a one-shot corrector side-call (repairToolCall: own
+// model, own timeout — the confirmation-classifier pattern) fixes the SHAPE
+// of the call, and the corrected call re-executes.
 //
 // Consent boundary: a repair re-executes either inside an approval the user
 // actually granted (the pending-call approve path passes approved=true plus
@@ -38,7 +40,7 @@ import (
 //
 // The hard boundary is form-only repair: the corrector may rename unknown
 // parameters and restructure nesting, never change substance. Enforced
-// twice — in the corrector prompt (pipeline.RepairToolCall) and
+// twice — in the corrector prompt (prompts.ToolCallRepair) and
 // mechanically here (repairedArgsPreserveSubstance): the global scalar
 // leaf-value multiset must be unchanged (empty arrays/objects count as
 // values), and a value may only move away from its key when that key was
@@ -72,6 +74,98 @@ import (
 // RepairConfig.MaxAttempts is unset. Each attempt is one corrector side-call
 // plus one re-execution; the first successful re-execution wins.
 const defaultRepairMaxAttempts = 2
+
+// defaultRepairTimeout bounds the corrector's LLM call when
+// RepairConfig.Timeout is unset. A repair attempt sits between a failed tool
+// call and the user's answer, so "corrector unavailable -> fall back to the
+// normal error flow" must stay snappy.
+const defaultRepairTimeout = 10 * time.Second
+
+// repairMaxTokens caps the corrector's output. The reply is a small JSON
+// object; the headroom exists for a reasoning model that emits reasoning
+// tokens BEFORE the JSON and for large repaired argument payloads (a batch
+// call can carry a sizeable args object).
+const repairMaxTokens = 2048
+
+// repairToolCallRequest is the corrector's deliberately tiny context: the
+// tool's definition, the failed arguments, the error text, and (when the call
+// went through a confirmation) the prompt the user approved — NOT the session
+// history. Model optionally routes the side-call to a dedicated (typically
+// stronger) corrector model; PromptOverride replaces the built-in
+// instructions (it must preserve the JSON output contract or parsing fails
+// and the repair falls back safely).
+type repairToolCallRequest struct {
+	Model          string
+	PromptOverride string
+	ToolDefinition string            // rendered tool name + parameter names/descriptions
+	FailedArgs     map[string]string // the arguments the failed attempt ran with
+	ErrorText      string            // the failed attempt's error message
+	ApprovedPrompt string            // confirmation prompt the user approved; "" when none
+}
+
+// repairResult is the corrector's structured verdict: either repaired
+// arguments (typed, as decoded from the model's JSON — numbers arrive as
+// json.Number so large ids survive) or an explicit abort with a reason.
+type repairResult struct {
+	RepairedArgs map[string]any
+	Aborted      bool
+	AbortReason  string
+}
+
+// repairToolCall asks the LLM to fix the SHAPE of a failed tool call (rename
+// mis-named parameters, restructure nesting) without changing any value. It
+// is one-shot and strict: any LLM error, parse failure, or empty result is
+// returned as an error so the caller falls back to the normal error flow —
+// the corrector can never make a call worse, only fix it or step aside.
+func repairToolCall(ctx context.Context, llm LLMClient, timeout time.Duration, req repairToolCallRequest) (repairResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	instructions := prompts.ToolCallRepair
+	if req.PromptOverride != "" {
+		instructions = req.PromptOverride
+	}
+	var b strings.Builder
+	b.WriteString(req.ToolDefinition)
+	fmt.Fprintf(&b, "\nFailed arguments:\n%s\n", formatPendingArgs(req.FailedArgs))
+	fmt.Fprintf(&b, "\nError:\n%s\n", req.ErrorText)
+	if req.ApprovedPrompt != "" {
+		fmt.Fprintf(&b, "\nThe user approved this action as:\n%s\n", req.ApprovedPrompt)
+	}
+	// Keep this call FAST, mirroring classifyConfirmation: cap output and dial
+	// reasoning to low so a reasoning model can't blow the short repair timeout.
+	resp, err := llm.Complete(ctx, onSessionModel(ctx, &provider.CompletionRequest{
+		Model: req.Model,
+		Messages: []provider.Message{
+			{Role: provider.RoleSystem, Content: instructions},
+			{Role: provider.RoleUser, Content: b.String()},
+		},
+		MaxTokens:       repairMaxTokens,
+		ReasoningEffort: "low",
+	}))
+	if err != nil {
+		return repairResult{}, fmt.Errorf("repair tool call: %w", err)
+	}
+	var result struct {
+		RepairedArgs map[string]any `json:"repaired_args"`
+		Abort        bool           `json:"abort"`
+		Reason       string         `json:"reason"`
+	}
+	// UseNumber keeps numeric arg values as json.Number so large record ids
+	// don't collapse into float64 scientific notation on the way back out.
+	dec := json.NewDecoder(strings.NewReader(extractJSON(resp.Content)))
+	dec.UseNumber()
+	if err := dec.Decode(&result); err != nil {
+		return repairResult{}, fmt.Errorf("repair tool call parse: %w", err)
+	}
+	if result.Abort {
+		return repairResult{Aborted: true, AbortReason: result.Reason}, nil
+	}
+	if len(result.RepairedArgs) == 0 {
+		return repairResult{}, fmt.Errorf("repair tool call: corrector returned neither repaired_args nor abort")
+	}
+	return repairResult{RepairedArgs: result.RepairedArgs}, nil
+}
 
 // isRepairableToolResult reports whether a failed tool result may enter the
 // repair loop: only the typed pre-dispatch flag counts. Deliberately no
@@ -118,11 +212,7 @@ func (o *Orchestrator) callRequiresConfirmation(ctx context.Context, call ToolCa
 		o.registry.IsActionReadOnly(call.Plugin, call.Action) {
 		return false
 	}
-	return o.checkConfirmationPlugin(ctx, []*pipeline.Step{{
-		ID:      call.ID,
-		Name:    call.Action,
-		Command: &pipeline.PluginCommand{Plugin: call.Plugin, Action: call.Action},
-	}}).RequiresConfirmation
+	return o.checkConfirmationPlugin(ctx, call)
 }
 
 // maybeRepairToolCall runs the bounded repair loop for a failed tool call.
@@ -139,7 +229,7 @@ func (o *Orchestrator) callRequiresConfirmation(ctx context.Context, call ToolCa
 func (o *Orchestrator) maybeRepairToolCall(
 	ctx context.Context, call ToolCall, failed ToolResult, approvedPrompt string, approved bool,
 ) (ToolCall, ToolResult, bool) {
-	if o.repairer == nil || !isRepairableToolResult(failed) {
+	if !o.repairConfig.Enabled || !isRepairableToolResult(failed) {
 		return call, failed, false
 	}
 	action := o.resolveAction(call.Plugin, call.Action)
@@ -179,7 +269,7 @@ func (o *Orchestrator) maybeRepairToolCall(
 		}); invokedID != "" {
 			repairCtx = emit.WithParent(ctx, invokedID)
 		}
-		res, err := o.repairer.RepairToolCall(repairCtx, pipeline.RepairToolCallRequest{
+		res, err := repairToolCall(repairCtx, o.llm, o.repairConfig.Timeout, repairToolCallRequest{
 			Model:          o.repairConfig.Model,
 			PromptOverride: o.repairConfig.Prompt,
 			ToolDefinition: toolDef,
@@ -197,7 +287,7 @@ func (o *Orchestrator) maybeRepairToolCall(
 				"plugin", call.Plugin, "action", call.Action, "attempt", attempt, "reason", res.AbortReason)
 			return call, failed, false
 		}
-		repairedArgs := pipelineArgsToWire(res.RepairedArgs)
+		repairedArgs := typedArgsToWire(res.RepairedArgs)
 		// Mechanical form-only guard: unknown-key renames and restructures
 		// pass, any changed/added/removed value — or a value moved away
 		// from a key that keeps its name — fails. This is the safety core:

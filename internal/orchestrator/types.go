@@ -40,7 +40,7 @@ type Parameter struct {
 // calling every tool is listed in full anyway.
 // ReadOnly is the per-call confirmation-gate hint: when true the
 // orchestrator skips the "I'm about to execute X" user prompt that
-// normally precedes a tool call, and the planner-narration LLM call
+// normally precedes a tool call, and the narration LLM call
 // that builds that prompt. Set for actions that don't mutate user-
 // visible state (list/show/get/query). Default false — fail-safe to
 // "treat as potential write".

@@ -78,6 +78,5 @@ Where per-session state may live, so that multi-pod deployments stay correct:
   Per-pod heuristics such as consecutive-tool-error counters may reset on
   restart or diverge between pods without correctness impact.
 
-Known exceptions are per-pod by design and warn at startup in cluster mode:
-pending *pipeline* plans (in-memory) and scheduler/reminder jobs (pod-local
-disk).
+The known exception is per-pod by design and warns at startup in cluster
+mode: scheduler/reminder jobs (pod-local disk).

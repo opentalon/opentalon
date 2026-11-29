@@ -200,7 +200,7 @@ orchestrator:
 2. For **Lua scripts** (`plugin: "lua:my-script"`): the core calls the script's `format(text, response_format)` function and expects a string return.
 3. For **gRPC plugins** (`plugin: my-plugin`, `action: format`): the core calls the plugin action with args `{"text": "...", "response_format": "..."}`.
 4. Order is significant: the first entry receives the LLM response; each formatter's output is passed to the next.
-5. Only LLM-generated and pipeline-execution responses are formatted. System messages (pipeline confirmation, cancelled, blocked by guard, errors) are **not** formatted.
+5. Only LLM-generated responses are formatted. System messages (confirmation, cancelled, blocked by guard, errors) are **not** formatted.
 
 **Error handling:** `fail_open` defaults to `true` — if a formatter fails, the error is logged and the response is passed through unchanged. Set `fail_open: false` to make formatter failures block the response (returns an error to the user).
 

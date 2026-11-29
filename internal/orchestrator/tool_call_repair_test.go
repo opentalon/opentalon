@@ -6,7 +6,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/state"
 	"github.com/opentalon/opentalon/internal/state/store/events"
 	"github.com/opentalon/opentalon/internal/state/store/events/emit"
@@ -1009,5 +1011,87 @@ func TestRepair_SuccessIsNotAFailedCall(t *testing.T) {
 				t.Errorf("request %d carries a failed-tool nudge after the repaired call: %q", i+1, m.Content)
 			}
 		}
+	}
+}
+
+// The corrector sees only its tiny context — the definition, the failed
+// arguments, the error and the approved prompt — under the built-in
+// instructions, on its own model, with a small output cap and low reasoning;
+// numbers come back as written.
+func TestRepairToolCallRequestAndResult(t *testing.T) {
+	llm := &capturingLLM{responses: []string{`{"repaired_args": {"responsible_user_id": "131349", "item_id": 12345678901234567}}`}}
+	got, err := repairToolCall(context.Background(), llm, time.Second, repairToolCallRequest{
+		Model:          "strong-model",
+		ToolDefinition: "Tool: inventory__update-item\nParameters:\n- item_id (required): Item id\n- responsible_user_id: User id\n",
+		FailedArgs:     map[string]string{"item_id": "12345678901234567", "user_id": "131349"},
+		ErrorText:      "unknown argument(s) for inventory__update-item: user_id; allowed: item_id, responsible_user_id",
+		ApprovedPrompt: "Set user 131349 as responsible for item 12345678901234567?",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Aborted || got.RepairedArgs["responsible_user_id"] != "131349" ||
+		got.RepairedArgs["item_id"] != json.Number("12345678901234567") {
+		t.Errorf("result = %+v, want the repaired args with the id as written", got)
+	}
+	req := llm.requests[0]
+	if req.Model != "strong-model" || req.MaxTokens != repairMaxTokens || req.ReasoningEffort != "low" || len(req.Messages) != 2 {
+		t.Fatalf("request = %+v, want the corrector model, the output cap, low reasoning and two messages", req)
+	}
+	if req.Messages[0].Content != prompts.ToolCallRepair {
+		t.Errorf("system message = %q, want the built-in instructions", req.Messages[0].Content)
+	}
+	for _, want := range []string{"inventory__update-item", "- user_id: 131349", "unknown argument(s)", "Set user 131349 as responsible"} {
+		if !strings.Contains(req.Messages[1].Content, want) {
+			t.Errorf("corrector input lacks %q, got: %q", want, req.Messages[1].Content)
+		}
+	}
+}
+
+func TestRepairToolCallPromptOverride(t *testing.T) {
+	llm := &capturingLLM{responses: []string{`{"abort": true, "reason": "required value missing"}`}}
+	got, err := repairToolCall(context.Background(), llm, time.Second, repairToolCallRequest{PromptOverride: "custom", ErrorText: "Invalid params"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Aborted || got.AbortReason != "required value missing" {
+		t.Errorf("result = %+v, want an abort with its reason", got)
+	}
+	if llm.requests[0].Messages[0].Content != "custom" {
+		t.Errorf("system message = %q, want the override", llm.requests[0].Messages[0].Content)
+	}
+}
+
+func TestRepairToolCallMarkdownWrapped(t *testing.T) {
+	got, err := repairToolCall(context.Background(), &capturingLLM{responses: []string{"```json\n{\"repaired_args\": {\"a\": \"1\"}}\n```"}},
+		time.Second, repairToolCallRequest{ErrorText: "Invalid params"})
+	if err != nil || got.Aborted || got.RepairedArgs["a"] != "1" {
+		t.Errorf("result = %+v, %v; want repaired_args a=1", got, err)
+	}
+}
+
+// Any parse failure, empty verdict, LLM error or timeout is an error — the
+// caller falls back to the normal error flow; the corrector never half-repairs.
+func TestRepairToolCallFailures(t *testing.T) {
+	cases := map[string]LLMClient{
+		"llm error": &capturingLLM{},
+		"timeout":   newBlockingLLM(""),
+	}
+	for name, response := range map[string]string{
+		"prose":           "I would rename user_id to responsible_user_id.",
+		"empty_object":    `{}`,
+		"empty_args":      `{"repaired_args": {}}`,
+		"broken_json":     `{"repaired_args": {"a": `,
+		"abort_not_bool":  `{"abort": "yes"}`,
+		"missing_verdict": `{"reason": "no idea"}`,
+	} {
+		cases[name] = &capturingLLM{responses: []string{response}}
+	}
+	for name, llm := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got, err := repairToolCall(context.Background(), llm, 50*time.Millisecond, repairToolCallRequest{ErrorText: "Invalid params"}); err == nil {
+				t.Errorf("result = %+v, want an error", got)
+			}
+		})
 	}
 }

@@ -7,15 +7,14 @@ import (
 	"strconv"
 )
 
-// pipelineArgsToWire converts typed pipeline-step args to the wire-level
-// map[string]string used by ToolCall and the gRPC plugin protocol.
+// typedArgsToWire converts typed args (the tool-call corrector's decoded
+// JSON) to the wire-level map[string]string used by ToolCall and the gRPC
+// plugin protocol.
 //
-// The pipeline package keeps args typed (map[string]any) so the planner's
-// JSON numbers and step-output substitution survive round-trip. The wire
-// format is map<string,string> by definition (proto/plugin.proto), so this
-// is the boundary where types collapse into strings. Each plugin re-coerces
-// per its declared input schema on the receiving side; correctness here is
-// "no information loss in the round-trip".
+// The wire format is map<string,string> by definition (proto/plugin.proto),
+// so this is the boundary where types collapse into strings. Each plugin
+// re-coerces per its declared input schema on the receiving side;
+// correctness here is "no information loss in the round-trip".
 //
 // Specifically: integer-valued floats render as plain decimals (not
 // scientific notation), booleans render as "true"/"false", strings pass
@@ -23,10 +22,10 @@ import (
 //
 // nil values are emitted as "null" — sending a key with an empty string
 // would be ambiguous with a deliberately-blank string param.
-func pipelineArgsToWire(args map[string]any) map[string]string {
+func typedArgsToWire(args map[string]any) map[string]string {
 	out := make(map[string]string, len(args))
 	for k, v := range args {
-		// Drop nil values — the planner sometimes emits null for optional
+		// Drop nil values — a model sometimes emits null for optional
 		// params. Sending "null" as a string causes schema validation failures.
 		if k == "" || v == nil {
 			continue

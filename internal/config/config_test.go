@@ -1102,7 +1102,7 @@ extra: 1
 		{"confirmation under the pipeline block", `orchestrator:
   pipeline:
     confirmation_plugin: planner
-`, "confirmation_plugin", 3},
+`, "pipeline", 2},
 		{"tool error handling under the preparer block", `orchestrator:
   preparer:
     tool_error_handling:

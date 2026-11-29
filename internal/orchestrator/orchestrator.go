@@ -20,7 +20,6 @@ import (
 	"github.com/opentalon/opentalon/internal/decideprovider"
 	"github.com/opentalon/opentalon/internal/logger"
 	"github.com/opentalon/opentalon/internal/lua"
-	"github.com/opentalon/opentalon/internal/pipeline"
 	"github.com/opentalon/opentalon/internal/profile"
 	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
@@ -169,16 +168,10 @@ type OrchestratorOpts struct {
 	ContextArgProviders  map[string]ContextArgProvider // optional; if nil, default providers (e.g. session_id) are used
 	SessionTitlePrompt   string                        // system prompt for the background title-generation pass (maybeGenerateTitle); empty = default in internal/prompts
 	SessionTitlesEnabled bool                          // master switch for first-turn title generation; default false so tests that don't allocate the extra LLM response don't deadlock on a shared fake. Production (main.go) sets true.
-	PipelineEnabled      bool                          // when true, create Planner from llm
-	PlanTimeout          time.Duration                 // max time for planner LLM call; 0 = default 15s
 	// ConfirmationClassifierEnabled turns on the free-text confirmation
 	// classifier (approve/amend/reject of a pending confirmation reply).
-	// It is INDEPENDENT of PipelineEnabled by design: the classifier uses a
-	// separate Planner handle (o.classifier) so enabling it does NOT activate
-	// the server-side single-step execution path that o.planner gates. Default
-	// off → ship dark, flip in a watched window, instant revert.
+	// Default off → ship dark, flip in a watched window, instant revert.
 	ConfirmationClassifierEnabled bool
-	PipelineConfig                pipeline.PipelineConfig
 	ConfirmationPlugin            string             // optional; plugin name for confirmation strategy (e.g. "planner")
 	ConfirmationAction            string             // optional; action name (e.g. "check_confirmation")
 	MaxConcurrentSessions         int                // max sessions running in parallel; default 1 (sequential)
@@ -224,7 +217,7 @@ type OrchestratorOpts struct {
 // typically stronger — model; empty uses the turn's model. Prompt
 // overrides the built-in corrector instructions. MaxAttempts bounds repair
 // attempts per failed call (<= 0 → default 2); Timeout bounds each corrector
-// LLM call (<= 0 → pipeline.DefaultRepairTimeout).
+// LLM call (<= 0 → defaultRepairTimeout).
 type RepairConfig struct {
 	Enabled     bool
 	Model       string
@@ -387,30 +380,11 @@ type Orchestrator struct {
 	contextArgProviders  map[string]ContextArgProvider // name -> extract from context; used to inject args per action
 	sessionTitlePrompt   string                        // system prompt for the title-generation pass; defaulted to prompts.SessionTitle in NewWithRules
 	sessionTitlesEnabled bool                          // master switch; when false maybeGenerateTitle returns immediately and the Run-defer spawn is a cheap no-op
-	planner              *pipeline.Planner             // nil = pipeline disabled
-	// classifier is a Planner used ONLY for ClassifyConfirmation (free-text
-	// confirmation replies). It is deliberately separate from planner: sharing
-	// the planner handle would also switch on the server-side single-step
-	// execution path (gated on planner != nil), which has its own confirmation
-	// gate but is otherwise dead in prod. nil = classifier disabled.
-	classifier *pipeline.Planner
-	// repairer is a Planner used ONLY for RepairToolCall (the post-failure
-	// tool-call corrector). Separate handle for the same reason classifier
-	// is: enabling repair must never activate the single-step execution
-	// path that o.planner gates. nil = repair disabled.
-	repairer     *pipeline.Planner
-	repairConfig RepairConfig // normalized in NewWithRules (MaxAttempts default applied)
-	pendingMu    sync.Mutex   // guards pendingPipelines
-	// pendingPipelines holds, per session, a multi-step plan awaiting the
-	// user's approve/reject. In-memory only and therefore per-pod (see the
-	// state-placement invariant in docs/concurrency.md); pending single
-	// tool calls, by contrast, live exclusively in the persisted
-	// pending_tool_call session-metadata blob (savePendingToolCall /
-	// loadPendingToolCall), which survives restarts and is shared across
-	// pods — so no pod can act on a stale in-memory copy after another pod
-	// already resolved it.
-	pendingPipelines    map[string]pendingPipeline
-	pipelineConfig      pipeline.PipelineConfig
+	// classifierEnabled: free-text confirmation replies are read by the LLM
+	// classifier (classifyConfirmation); false = only the buttons decide and
+	// a typed reply rejects.
+	classifierEnabled   bool
+	repairConfig        RepairConfig       // normalized in NewWithRules (MaxAttempts and Timeout defaults applied)
 	confirmationPlugin  string             // optional; plugin for confirmation strategy
 	confirmationAction  string             // optional; action name for confirmation check
 	calibrators         *calibrators       // per-model correction between the token estimate and what the provider charges; always allocated
@@ -646,37 +620,16 @@ func NewWithRules(
 	if opts.SessionTitlePrompt == "" {
 		opts.SessionTitlePrompt = prompts.SessionTitle
 	}
-	var planner *pipeline.Planner
-	if opts.PipelineEnabled {
-		planner = pipeline.NewPlanner(&plannerLLMAdapter{llm: llm}, opts.PlanTimeout)
-	}
-	// Confirmation classifier: a SEPARATE Planner used only for
-	// ClassifyConfirmation, with a short dedicated timeout. Kept distinct from
-	// `planner` so enabling it can never activate the single-step execution
-	// path. Requires the confirmation plugin/action to be configured — without
-	// a confirmation gate there is nothing to classify replies for.
-	var classifier *pipeline.Planner
-	if opts.ConfirmationClassifierEnabled && opts.ConfirmationPlugin != "" && opts.ConfirmationAction != "" {
-		classifier = pipeline.NewPlanner(&plannerLLMAdapter{llm: llm}, pipeline.DefaultConfirmationClassifierTimeout)
-	}
-	// Tool-call repair corrector: another SEPARATE Planner, used only for
-	// RepairToolCall, with its own timeout and (optionally) its own model.
-	// Same isolation rationale as the classifier above.
+	// The classifier requires the confirmation plugin/action to be
+	// configured — without a confirmation gate there is nothing to classify
+	// replies for.
+	classifierEnabled := opts.ConfirmationClassifierEnabled && opts.ConfirmationPlugin != "" && opts.ConfirmationAction != ""
 	repairCfg := opts.Repair
 	if repairCfg.MaxAttempts <= 0 {
 		repairCfg.MaxAttempts = defaultRepairMaxAttempts
 	}
-	var repairer *pipeline.Planner
-	if repairCfg.Enabled {
-		timeout := repairCfg.Timeout
-		if timeout <= 0 {
-			timeout = pipeline.DefaultRepairTimeout
-		}
-		repairer = pipeline.NewPlanner(&plannerLLMAdapter{llm: llm}, timeout)
-	}
-	pipelineCfg := opts.PipelineConfig
-	if pipelineCfg.MaxStepRetries == 0 && pipelineCfg.StepTimeout == 0 {
-		pipelineCfg = pipeline.DefaultConfig()
+	if repairCfg.Timeout <= 0 {
+		repairCfg.Timeout = defaultRepairTimeout
 	}
 	var preparers, guards []ContentPreparerEntry
 	for _, p := range opts.ContentPreparers {
@@ -730,12 +683,8 @@ func NewWithRules(
 		runtimePromptPath:    opts.RuntimePromptPath,
 		sessionTitlePrompt:   opts.SessionTitlePrompt,
 		sessionTitlesEnabled: opts.SessionTitlesEnabled,
-		planner:              planner,
-		classifier:           classifier,
-		repairer:             repairer,
+		classifierEnabled:    classifierEnabled,
 		repairConfig:         repairCfg,
-		pendingPipelines:     make(map[string]pendingPipeline),
-		pipelineConfig:       pipelineCfg,
 		confirmationPlugin:   opts.ConfirmationPlugin,
 		confirmationAction:   opts.ConfirmationAction,
 		calibrators:          newCalibrators(),
@@ -1321,7 +1270,6 @@ func (o *Orchestrator) formatResponse(ctx context.Context, result *RunResult) er
 //  1. semaphore      – global concurrency cap (Run acquires it before calling this)
 //  2. sessionMuxes   – per-session serialization within this pod
 //  3. sessionLocker  – per-session serialization across pods (distributed turn lease)
-//  4. pendingMu      – pending-pipeline map
 //
 // Never acquire an earlier lock while holding a later one. The distributed
 // lease is acquired while HOLDING the in-pod mutex so at most one goroutine
@@ -1348,8 +1296,8 @@ func (o *Orchestrator) lockSessionTurn(ctx context.Context, sessionID string) (u
 // turnFinishedArgs derives the terminal turn_finished payload from a Run
 // outcome. Outcome is "error" when Run returned an error, else
 // "awaiting_confirmation" when the turn paused for an explicit user yes/no
-// (the RunResult.Metadata["type"] == "confirmation" contract shared by the
-// tool-call and pipeline confirmation paths), else "answered". The message
+// (the RunResult.Metadata["type"] == "confirmation" contract of the
+// tool-call confirmation path), else "answered". The message
 // fields are read straight off the RunResult so a consumer can drive an
 // unread indicator without re-reading the transcript.
 func turnFinishedArgs(result *RunResult, runErr error, startedAt time.Time) emit.TurnFinishedArgs {
@@ -1416,8 +1364,8 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 
 	// Emit user_message exactly as the orchestrator received it, before any
 	// preparer mutates it. Fires on every Run — including paths that exit
-	// without reaching the agent loop (pending pipeline / tool-call
-	// confirmation), because the user did send a message regardless of how
+	// without reaching the agent loop (pending tool-call confirmation),
+	// because the user did send a message regardless of how
 	// the orchestrator routes it.
 	//
 	// Parent-chain: capture the returned event_id and wrap ctx so the
@@ -1431,10 +1379,10 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 
 	// turn_finished closes the bracket opened by user_message on EVERY
 	// return path below — the normal agent-loop answer, the pending-
-	// confirmation and pipeline-cancel early exits, and every error path.
-	// A deferred emit is the only placement that covers all ~20 returns
-	// without threading the emit through each one (and without missing the
-	// pipeline early-exits the way a bottom-of-function call would).
+	// confirmation early exits, and every error path. A deferred emit is
+	// the only placement that covers all the returns without threading the
+	// emit through each one (and without missing the early exits the way a
+	// bottom-of-function call would).
 	//
 	// finishCtx is pinned to the turn root here so turn_finished parents to
 	// user_message — a sibling of turn_start — rather than to whatever
@@ -1490,12 +1438,11 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	}
 
 	// Carry the session's stored latest-user-message id from here on, so a
-	// call the user approves below (Block A / A2) runs with the id of the
+	// call the user approves below (Block A) runs with the id of the
 	// message that led to the proposal, not with one minted for this reply.
 	// A fresh message the user wrote replaces it further down.
 	ctx = o.withStoredLastUserMessageID(ctx, sessions, sess, sessionID)
 
-	// Block A: Check for pending pipeline confirmation.
 	if timing != nil {
 		timing.begin("confirmation_check")
 	}
@@ -1507,58 +1454,8 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	// approve — the user's pending action). It falls through to a normal
 	// model-only turn.
 	hidden := actor.Visibility(ctx) == provider.VisibilityHidden
-	o.pendingMu.Lock()
-	pendingPlan := o.pendingPipelines[sessionID]
-	if pendingPlan.plan != nil && !hidden {
-		delete(o.pendingPipelines, sessionID)
-	}
-	o.pendingMu.Unlock()
-	if p := pendingPlan.plan; p != nil && !hidden {
-		// Parent the resolved event onto the original confirmation_requested
-		// so analytics can pair the two across turns. Empty id (no sink at
-		// request time, or pre-instrumentation pending state) leaves the
-		// turn_start parent in place.
-		resolvedCtx := ctx
-		if pendingPlan.confID != "" {
-			resolvedCtx = emit.WithParent(ctx, pendingPlan.confID)
-		}
-		// A plan is approved or cancelled as a whole: there is no corrected plan
-		// to re-run, so a reply that is neither yes nor no (amend) cancels the
-		// plan and is answered as an ordinary message, as for a single call
-		// below. classifyConfirmationReply still gives us the button bypass, the
-		// LLM classifier, and its fallbacks in one place.
-		decision, reason, resolvedBy := o.classifyConfirmationReply(ctx, userMessage, "pipeline_plan", map[string]string{"steps": fmt.Sprintf("%d", len(p.Steps))})
-		log.Debug("pipeline pending", "pipeline_id", p.ID, "session", sessionID, "input", userMessage, "decision", decision)
-		switch decision {
-		case pipeline.DecisionApprove:
-			_ = sessions.AddMessageWithMetadata(sessionID, provider.Message{Role: provider.RoleUser, Content: userMessage}, voiceInputMetadata(ctx, confirmationReplyMetadata(decision)))
-			emit.EmitConfirmationResolved(resolvedCtx, o.eventSink, emit.ConfirmationResolvedArgs{Choice: pipeline.DecisionApprove, ResolvedBy: resolvedBy})
-			log.Debug("pipeline executing", "pipeline_id", p.ID, "steps", len(p.Steps))
-			res, err := o.executePipeline(ctx, sessionID, p)
-			if err == nil && res != nil {
-				o.applyShowToolCalls(res)
-				if fmtErr := o.formatResponse(ctx, res); fmtErr != nil {
-					return nil, fmtErr
-				}
-			}
-			return res, err
-		case pipeline.DecisionAmend:
-			// No reply row and no return: the normal turn below adds the reply
-			// to history once and answers it.
-			emit.EmitConfirmationResolved(resolvedCtx, o.eventSink, emit.ConfirmationResolvedArgs{Choice: pipeline.DecisionAmend, ResolvedBy: resolvedBy, Reason: reason})
-			log.Debug("pipeline cancelled, answering the reply", "pipeline_id", p.ID)
-		default: // pipeline.DecisionReject
-			_ = sessions.AddMessageWithMetadata(sessionID, provider.Message{Role: provider.RoleUser, Content: userMessage}, voiceInputMetadata(ctx, confirmationReplyMetadata(decision)))
-			emit.EmitConfirmationResolved(resolvedCtx, o.eventSink, emit.ConfirmationResolvedArgs{Choice: pipeline.DecisionReject, ResolvedBy: resolvedBy, Reason: reason})
-			// The classifier's reason is written for the log and stays in the event.
-			res := notApprovedResult(resolvedBy, pipelineCancelledReply, "pipeline_cancelled")
-			storeReply(ctx, sessions, sessionID, res)
-			log.Debug("pipeline rejected", "pipeline_id", p.ID, "input", userMessage)
-			return res, nil
-		}
-	}
 
-	// Block A2: Check for pending tool call confirmation. The persisted
+	// Block A: Check for pending tool call confirmation. The persisted
 	// pending_tool_call session-metadata blob is the single source of pending
 	// tool-call state: it survives restarts, is shared across pods, and
 	// carries the confirmation_requested event id so the resolved event
@@ -1595,19 +1492,19 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		// the stale row be resurrected). Force a reject this turn.
 		if pendingMetaClearErr != nil {
 			log.Error("failed to clear pending_tool_call; forcing reject to avoid resurrecting a stale call", "error", pendingMetaClearErr)
-			decision = pipeline.DecisionReject
+			decision = decisionReject
 			reason = confirmationUninterpretableReply
 			resolvedBy = resolvedByFallback
 		}
 		switch decision {
-		case pipeline.DecisionApprove:
+		case decisionApprove:
 			// Only record the user's approval in session — rejections are
 			// kept out so the LLM doesn't avoid re-calling the tool later. Mark
 			// the reply so a reloaded transcript can pair it with the answered
 			// prompt and show the Approve button as the pressed one.
-			_ = sessions.AddMessageWithMetadata(sessionID, provider.Message{Role: provider.RoleUser, Content: userMessage}, voiceInputMetadata(ctx, confirmationReplyMetadata(pipeline.DecisionApprove)))
+			_ = sessions.AddMessageWithMetadata(sessionID, provider.Message{Role: provider.RoleUser, Content: userMessage}, voiceInputMetadata(ctx, confirmationReplyMetadata(decisionApprove)))
 			emit.EmitConfirmationResolved(resolvedCtx, o.eventSink, emit.ConfirmationResolvedArgs{
-				Choice:     pipeline.DecisionApprove,
+				Choice:     decisionApprove,
 				ToolCallID: tc.ID,
 				ResolvedBy: resolvedBy,
 			})
@@ -1645,23 +1542,23 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleAssistant, Content: formatToolCallMessage(execCall)})
 				_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleUser, Content: o.guard.WrapContent(tr)})
 			}
-			// The tool result is now in session history. Skip preparers, planner,
-			// and user-message addition — jump straight to the agent loop so the
+			// The tool result is now in session history. Skip preparers and
+			// user-message addition — jump straight to the agent loop so the
 			// LLM summarizes the result for the user.
 			toolCallConfirmed = true
 
-		case pipeline.DecisionAmend:
+		case decisionAmend:
 			// The user replied with neither a yes nor a no: a correction,
 			// another instruction or a question, or a reply the classifier
 			// failed on. The pending call
 			// is already torn down (in-memory maps + persisted metadata cleared
 			// above). Do NOT execute and do NOT roll back: fall through to the
-			// normal turn so the planner / agent loop re-plans from history + the
+			// normal turn so the agent loop re-plans from history + the
 			// correction and raises a FRESH confirmation with corrected args.
 			// The correction is added to history exactly once by the normal path
 			// (the user-message AddMessage further below), so we don't add it here.
 			emit.EmitConfirmationResolved(resolvedCtx, o.eventSink, emit.ConfirmationResolvedArgs{
-				Choice:     pipeline.DecisionAmend,
+				Choice:     decisionAmend,
 				ToolCallID: tc.ID,
 				ResolvedBy: resolvedBy,
 				Reason:     reason,
@@ -1674,9 +1571,9 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			// No return and toolCallConfirmed stays false → execution continues
 			// into the normal turn below.
 
-		default: // pipeline.DecisionReject
+		default: // decisionReject
 			emit.EmitConfirmationResolved(resolvedCtx, o.eventSink, emit.ConfirmationResolvedArgs{
-				Choice:     pipeline.DecisionReject,
+				Choice:     decisionReject,
 				ToolCallID: tc.ID,
 				ResolvedBy: resolvedBy,
 				Reason:     reason,
@@ -1720,10 +1617,9 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 
 	// Expired confirmation: a deterministic button decision arrived (an
 	// Approve/Reject click sets actor.ConfirmationDecision), but nothing is
-	// pending — the pod restarted and lost an in-memory pipeline, or the call
-	// was already resolved/cleared. Block A returns for any pending pipeline and
-	// Block A2 for any pending tool call, so reaching here with a decision set
-	// means the prompt is gone. Tell the client instead of letting the literal
+	// pending — the call was already resolved/cleared. Block A handles any
+	// pending tool call, so reaching here with a decision set means the
+	// prompt is gone. Tell the client instead of letting the literal
 	// "approve" fall through as a normal chat turn; add no history rows (mirrors
 	// the reject rule) so the transcript stays clean.
 	if pendingCall == nil && actor.ConfirmationDecision(ctx) != "" {
@@ -1740,8 +1636,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 
 	// A message the user wrote while nothing was waiting for their approval
 	// gets a new latest-user-message id. Every other turn keeps the stored
-	// one: Block A returned for a pending pipeline (approve and cancel alike),
-	// Block A2 returned for a rejected call and left pendingCall set for an
+	// one: Block A returned for a rejected call and left pendingCall set for an
 	// approved or corrected one, the check above returned for a click on an
 	// expired prompt, and neither a hidden turn nor a backend-opened (system)
 	// run is text the user wrote — a system run may be visible.
@@ -1751,8 +1646,8 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 
 	content := userMessage
 	// When a tool call was just confirmed and executed, the result is already
-	// in session history. Skip preparers, planner, and user-message addition
-	// — the LLM only needs to summarize the result.
+	// in session history. Skip preparers and user-message addition — the
+	// LLM only needs to summarize the result.
 	toolCallSeeded := toolCallConfirmed
 
 	// Transcribe any audio files using STT-flagged preparers before the main preparer loop.
@@ -1854,8 +1749,8 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			}
 			if len(outcome.Invoke) > 0 {
 				// The steps answer the turn. A claimed turn stores its input
-				// first, as before the planner below: the store settles the
-				// claim, or refuses a run that lost it before any step acts.
+				// first: the store settles the claim, or refuses a run that
+				// lost it before any step acts.
 				if _, claimed := TurnClaimFrom(ctx); claimed {
 					if err := addUserMessage(ctx, sessions, sessionID, provider.Message{
 						Role:       provider.RoleUser,
@@ -1909,327 +1804,11 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		}
 	}
 
-	// A claimed turn (WithTurnClaim: the first turn of a session a server
-	// opened, or a keyed note) stores its input here, before the planner may
-	// run a tool or end the turn with a confirmation: that store is what marks
-	// the claim's turn as run, and the store refuses it when another run took
-	// the claim over, so a run that lost its claim stops before it acts. The
-	// later stores of the input below are skipped for it. Content the
-	// preparers left empty gets the agent loop's empty-content treatment here
-	// already, so the planner never acts on a claimed turn without its store.
-	inputStored := false
-	if _, claimed := TurnClaimFrom(ctx); claimed && !toolCallSeeded {
-		if content == "" && len(files) == 0 {
-			return emptyContentResult(), nil
-		}
-		if content == "" {
-			content = fileOnlyContent
-		}
-		if err := addUserMessage(ctx, sessions, sessionID, provider.Message{
-			Role:       provider.RoleUser,
-			Content:    content,
-			Files:      files,
-			Visibility: actor.Visibility(ctx),
-		}); err != nil {
-			return nil, fmt.Errorf("adding user message: %w", err)
-		}
-		inputStored = true
-	}
-
-	if timing != nil {
-		timing.begin("planner")
-	}
-	// Block B: Run planner to check if this requires a multi-step pipeline.
-	// The planner cost (~3s) is always worth it: even for single-action requests,
-	// it enables server-side tool execution which saves ~20s of failed LLM rounds.
-	singleStepSeeded := toolCallSeeded
-	if o.planner != nil && !toolCallSeeded {
-		log.Debug("planner running", "session", sessionID, "message", content)
-		// The planner sees the full capability set — discovery is no longer
-		// RAG-narrowed; the LLM loads what it needs from the system-prompt
-		// catalog via load_tools.
-		plannerCaps := o.registry.ListCapabilities()
-		// Build conversation context from session history so the planner
-		// understands follow-up messages (e.g. "Item" after being asked
-		// "which type of object?").
-		sess, _ := sessions.Get(sessionID)
-		convContext := buildPlannerConversationContext(sess)
-		// Planner instrumentation: invoked + request fire before the
-		// synchronous Plan() call; response fires after with a synthetic
-		// summary in raw_content_excerpt because the pipeline.Planner
-		// parses and discards the raw LLM response internally (capturing
-		// the raw bytes would require a planner-pkg refactor — out of
-		// scope here). One planner_step event per Step is emitted only on
-		// pipeline plans; direct plans have no steps to enumerate.
-		//
-		// Reason "agent_loop" marks the main per-turn planning call. The
-		// planner's other entry point — ClassifyConfirmation, used by
-		// pending-pipeline / pending-tool-call confirmation paths above —
-		// is intentionally not instrumented here: those calls are short
-		// classifications, not full plans, and would dilute the analytics
-		// signal if grouped under the same event_type.
-		plannerInvokedID := emit.EmitPlannerInvoked(ctx, o.eventSink, "agent_loop")
-		// Scope planner-internal emits — including the LLM call's
-		// llm_request/llm_response, which fire from the provider while
-		// Plan() runs — under planner_invoked as their parent. The outer
-		// ctx (rooted at turn_start) is untouched, so the agent loop
-		// below isn't pulled into the planner span.
-		plannerCtx := emit.WithParent(ctx, plannerInvokedID)
-		emit.EmitPlannerRequest(plannerCtx, o.eventSink, emit.PlannerRequestArgs{
-			ModelID:      "", // not known before the call; the nested llm_request names the model it was sent to
-			MessageCount: 2,  // planner hardcodes system+user, see pipeline.Planner.Plan
-		})
-		plannerStart := time.Now()
-		// Pass the user-turn content to the planner. Knowledge is pull-only,
-		// so the content carries no auto-injected [knowledge_context] — the
-		// planner sees the user's request as-is.
-		planResult, err := o.planner.Plan(plannerCtx, content, capabilitiesToPlannerInfo(plannerCaps), convContext)
-		plannerLatency := time.Since(plannerStart).Milliseconds()
-		var plannerRaw string
-		if err != nil {
-			plannerRaw = "planner error: " + err.Error()
-			log.Warn("planner error, falling through to agent loop", "error", err)
-		} else {
-			plannerRaw = fmt.Sprintf("planner ok: type=%s steps=%d", planResult.Type, len(planResult.Steps))
-			log.Debug("planner result", "type", planResult.Type, "steps", len(planResult.Steps))
-		}
-		emit.EmitPlannerResponse(plannerCtx, o.eventSink, emit.PlannerResponseArgs{
-			RawContent: plannerRaw,
-			LatencyMS:  plannerLatency,
-		})
-		if err == nil && planResult.Type == "pipeline" {
-			for i, step := range planResult.Steps {
-				note := ""
-				if step.Command != nil {
-					note = toolFQN(step.Command.Plugin, step.Command.Action)
-				}
-				emit.EmitPlannerStep(plannerCtx, o.eventSink, emit.PlannerStepArgs{
-					StepIndex: i,
-					StepKind:  "tool",
-					Note:      note,
-				})
-			}
-		}
-		if err == nil && planResult.Type == "pipeline" && len(planResult.Steps) > 1 {
-			confResult := confirmationResult{RequiresConfirmation: true, ConfirmBeforeStep: 0}
-			if o.confirmationPlugin != "" && o.confirmationAction != "" {
-				confResult = o.checkConfirmationPlugin(ctx, planResult.Steps)
-			}
-			if !confResult.RequiresConfirmation {
-				// All read-only — execute pipeline directly.
-				log.Info("pipeline confirmation skipped by plugin", "steps", len(planResult.Steps))
-				if !inputStored {
-					_ = addUserMessage(ctx, sessions, sessionID, provider.Message{Role: provider.RoleUser, Content: content, Visibility: actor.Visibility(ctx)})
-				}
-				p := pipeline.NewPipeline(planResult.Steps, o.pipelineConfig)
-				return o.executePipeline(ctx, sessionID, p)
-			}
-			// Partial execution: run read prefix before the first write step,
-			// then pause for confirmation with real data.
-			if !inputStored {
-				_ = addUserMessage(ctx, sessions, sessionID, provider.Message{Role: provider.RoleUser, Content: content, Visibility: actor.Visibility(ctx)})
-			}
-			if confResult.ConfirmBeforeStep > 0 {
-				// Execute read steps directly (not through executePipeline which
-				// enters the LLM agent loop). Collect their context so the write
-				// steps can resolve {{stepN.output}} references.
-				readSteps := planResult.Steps[:confResult.ConfirmBeforeStep]
-				executor := pipeline.NewExecutor(func(ctx context.Context, pluginName, action string, args map[string]any) pipeline.StepRunResult {
-					wireArgs := pipelineArgsToWire(args)
-					log.Debug("partial pipeline: executing read step", "plugin", pluginName, "action", action)
-					call := ToolCall{
-						ID:     fmt.Sprintf("pipeline-%s-%s", pluginName, action),
-						Plugin: pluginName,
-						Action: action,
-						Args:   wireArgs,
-					}
-					result := o.executeCall(ctx, call)
-					// Record in session history so the LLM has context.
-					tr := ToolResult{CallID: call.ID, Content: result.Content, Error: result.Error}
-					if o.supportsNativeTools() {
-						assistant, tool := nativeCallMessages(call, "", tr)
-						_ = sessions.AddMessage(sessionID, assistant)
-						_ = sessions.AddMessage(sessionID, tool)
-					} else {
-						_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleAssistant, Content: formatToolCallMessage(call)})
-						_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleUser, Content: o.guard.WrapContent(tr)})
-					}
-					return pipeline.StepRunResult{
-						Content:           result.Content,
-						StructuredContent: result.StructuredContent,
-						Error:             result.Error,
-					}
-				}, o.pipelineConfig)
-				readPipeline := pipeline.NewPipeline(readSteps, o.pipelineConfig)
-				_, readErr := executor.Run(ctx, readPipeline)
-				if readErr != nil {
-					return nil, readErr
-				}
-				log.Debug("partial pipeline: read prefix executed",
-					"read_steps", confResult.ConfirmBeforeStep,
-					"remaining_steps", len(planResult.Steps)-confResult.ConfirmBeforeStep)
-
-				// Build write pipeline seeded with read step context.
-				// Strip depends_on references to read steps — they already
-				// executed and their output is in the context. The executor
-				// would skip the write step otherwise because it checks
-				// completed[dep] and the read steps aren't in its tracking.
-				readStepIDs := make(map[string]bool, len(readSteps))
-				for _, rs := range readSteps {
-					readStepIDs[rs.ID] = true
-				}
-				writeSteps := planResult.Steps[confResult.ConfirmBeforeStep:]
-				for _, ws := range writeSteps {
-					var remaining []string
-					for _, dep := range ws.DependsOn {
-						if !readStepIDs[dep] {
-							remaining = append(remaining, dep)
-						}
-					}
-					ws.DependsOn = remaining
-				}
-				p := pipeline.NewPipeline(writeSteps, o.pipelineConfig)
-				p.Context = readPipeline.Context
-				// Narrate only the write steps for confirmation.
-				var planText string
-				if narrated, narrateErr := o.planner.NarratePlan(ctx, writeSteps, content); narrateErr != nil {
-					planText = p.FormatForConfirmation()
-				} else {
-					planText = narrated
-				}
-				pipelineMeta := speakAsIs(ctx, planText, pipelineConfirmationFrameMetadata(p.ID))
-				_ = sessions.AddMessageWithMetadata(sessionID, provider.Message{Role: provider.RoleAssistant, Content: planText}, pipelineMeta)
-				log.Debug("pipeline stored, awaiting confirmation for write steps",
-					"pipeline_id", p.ID, "session", sessionID, "write_steps", len(writeSteps))
-				confID := emit.EmitConfirmationRequested(ctx, o.eventSink, emit.ConfirmationRequestedArgs{
-					Prompt:  planText,
-					Choices: []string{"approve", "reject"},
-				})
-				o.pendingMu.Lock()
-				o.pendingPipelines[sessionID] = pendingPipeline{plan: p, confID: confID, spoken: actor.SpokenReply(ctx)}
-				o.pendingMu.Unlock()
-				return &RunResult{
-					Response: planText,
-					Metadata: pipelineMeta,
-				}, nil
-			}
-			// ConfirmBeforeStep == 0: confirm entire pipeline (original behavior).
-			p := pipeline.NewPipeline(planResult.Steps, o.pipelineConfig)
-			var planText string
-			if narrated, narrateErr := o.planner.NarratePlan(ctx, planResult.Steps, content); narrateErr != nil {
-				log.Warn("plan narration failed, using fallback", "error", narrateErr)
-				planText = p.FormatForConfirmation()
-			} else {
-				planText = narrated
-			}
-			pipelineMeta := speakAsIs(ctx, planText, pipelineConfirmationFrameMetadata(p.ID))
-			_ = sessions.AddMessageWithMetadata(sessionID, provider.Message{Role: provider.RoleAssistant, Content: planText}, pipelineMeta)
-			log.Debug("pipeline stored, awaiting confirmation", "pipeline_id", p.ID, "session", sessionID, "steps", len(p.Steps))
-			confID := emit.EmitConfirmationRequested(ctx, o.eventSink, emit.ConfirmationRequestedArgs{
-				Prompt:  planText,
-				Choices: []string{"approve", "reject"},
-			})
-			o.pendingMu.Lock()
-			o.pendingPipelines[sessionID] = pendingPipeline{plan: p, confID: confID, spoken: actor.SpokenReply(ctx)}
-			o.pendingMu.Unlock()
-			return &RunResult{
-				Response: planText,
-				Metadata: pipelineMeta,
-			}, nil
-		}
-		// Single-step pipeline: execute the tool call server-side and seed the
-		// agent loop with the result so the LLM only needs one round to summarize.
-		// This avoids the common failure where the LLM narrates instead of calling
-		// the tool, saving ~20s on the first attempt.
-		if err == nil && planResult != nil && len(planResult.Steps) == 1 {
-			step := planResult.Steps[0]
-			if step.Command != nil && step.Command.Plugin != "" && step.Command.Action != "" {
-				log.Debug("single-step pipeline: executing server-side",
-					"plugin", step.Command.Plugin, "action", step.Command.Action)
-				call := ToolCall{
-					ID:     fmt.Sprintf("planner-%s-%s", step.Command.Plugin, step.Command.Action),
-					Plugin: step.Command.Plugin,
-					Action: step.Command.Action,
-					Args:   pipelineArgsToWire(step.Command.Args),
-				}
-				// UNIFORM GATE: a single-step privileged write must confirm just
-				// like the agent-loop path (same helper). Without this the
-				// server-side single-step path would execute a write — including
-				// an amend re-plan's corrected write — with no consent. Read-only
-				// / bypass calls fall straight through to execution. A call the
-				// gate answered (its check refused it) is not executed: its
-				// refusal seeds the history like a result, so the model reads it.
-				//
-				// The message is stored before the gate, as in the agent loop: a
-				// question ends the turn, and the turn answering it needs the
-				// request. The stores further down skip it.
-				if !inputStored {
-					if err := addUserMessage(ctx, sessions, sessionID, provider.Message{
-						Role:       provider.RoleUser,
-						Content:    content,
-						Files:      files,
-						Visibility: actor.Visibility(ctx),
-					}); err != nil {
-						return nil, fmt.Errorf("adding user message: %w", err)
-					}
-					inputStored = true
-				}
-				decision, gateErr := o.maybeRequireConfirmation(ctx, sessions, sessionID, call, userMessage, nil, false, nil)
-				if gateErr != nil {
-					return nil, gateErr
-				}
-				if decision.outcome == gateAwaitApproval {
-					return decision.question, nil
-				}
-				toolResult := decision.result
-				if decision.outcome == gateExecute {
-					toolResult = o.executeCall(ctx, call)
-				}
-				if toolResult.Error == "" || decision.outcome == gateAnswered {
-					// Seed session after the user message: assistant tool call, tool result.
-					if o.supportsNativeTools() {
-						// Native format: assistant with tool_calls + tool result with tool_call_id.
-						assistant, tool := nativeCallMessages(call, "", toolResult)
-						_ = sessions.AddMessage(sessionID, assistant)
-						_ = sessions.AddMessage(sessionID, tool)
-					} else {
-						// Text-based format: assistant + user with [plugin_output].
-						_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleAssistant, Content: formatToolCallMessage(call)})
-						_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleUser, Content: o.guard.WrapContent(toolResult)})
-					}
-					singleStepSeeded = true
-					log.Debug("single-step pipeline: tool result seeded, entering agent loop for summary")
-				} else {
-					log.Warn("single-step pipeline: tool call failed, falling through to agent loop",
-						"plugin", step.Command.Plugin, "action", step.Command.Action, "error", toolResult.Error)
-				}
-			}
-		}
-		// If "direct" or error, fall through to normal agent loop.
-		// Store the planner's expected tools so the agent loop can retry if the
-		// LLM fails to call them (language-independent tool-call detection).
-		// For "direct" with no steps, use a sentinel step — the planner decided
-		// this needs a tool call even though it didn't name a specific one.
-		// Skip hint storage when we already executed the single step above.
-		retryEnabled := o.retryToolCallsEnabled()
-		if retryEnabled && planResult != nil && !singleStepSeeded {
-			log.Debug("planner hint storage check", "retry_enabled", retryEnabled,
-				"plan_type", planResult.Type, "plan_steps", len(planResult.Steps))
-			if len(planResult.Steps) > 0 {
-				log.Debug("planner expected tools stored in context", "steps", len(planResult.Steps))
-				ctx = withExpectedTools(ctx, planResult.Steps)
-			} else if planResult.Type == "direct" {
-				log.Debug("planner returned direct (tool call expected), storing sentinel")
-				ctx = withExpectedTools(ctx, []*pipeline.Step{{ID: "direct"}})
-			}
-		}
-	}
-
 	// Guard: never send empty user content to the LLM (would cause API errors).
 	// Channels with media rules should always produce non-empty content, but this
 	// catches misconfigured channels or unexpected message types.
-	// Skip when single-step pipeline already seeded the session with messages.
-	if !singleStepSeeded {
+	// Skip when a confirmed tool call already seeded the session with messages.
+	if !toolCallSeeded {
 		if content == "" && len(files) == 0 {
 			log.Debug("empty content and no files, returning fallback")
 			return emptyContentResult(), nil
@@ -2238,15 +1817,13 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			content = fileOnlyContent
 		}
 
-		if !inputStored {
-			if err := addUserMessage(ctx, sessions, sessionID, provider.Message{
-				Role:       provider.RoleUser,
-				Content:    content,
-				Files:      files,
-				Visibility: actor.Visibility(ctx),
-			}); err != nil {
-				return nil, fmt.Errorf("adding user message: %w", err)
-			}
+		if err := addUserMessage(ctx, sessions, sessionID, provider.Message{
+			Role:       provider.RoleUser,
+			Content:    content,
+			Files:      files,
+			Visibility: actor.Visibility(ctx),
+		}); err != nil {
+			return nil, fmt.Errorf("adding user message: %w", err)
 		}
 	}
 	// Title generation runs in the background and spawns on Run return: it
@@ -2316,20 +1893,19 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	// leave out the output-format section, which doesn't change tool
 	// selection.
 	//
-	// Early-exit paths above (pending pipeline / pending tool-call
-	// confirmation) intentionally bypass this emission: the LLM is not
+	// Early-exit paths above (pending tool-call confirmation)
+	// intentionally bypass this emission: the LLM is not
 	// driving those decisions, so there's no "turn" to start. They still
 	// emit user_message (above) because the user did send input.
 	turnStartID := emit.EmitTurnStart(ctx, o.eventSink, o.prepareTurnStart(ctx, requests.turnStartPrompt(), profileModel, requests.tools.callable))
 	// Root every subsequent event in this turn under turn_start by
-	// stamping it as the default parent on ctx. Specific spans (planner,
-	// llm_response, tool_call_extracted) overwrite this slot with their
+	// stamping it as the default parent on ctx. Specific spans
+	// (llm_response, tool_call_extracted) overwrite this slot with their
 	// own id before nested emits so the analytics tree has tight scopes
 	// — turn_start is the fallback root, not a flat list of children.
 	ctx = emit.WithParent(ctx, turnStartID)
 
 	var stripRetries int
-	var toolRetries int // retries when planner expected tools but LLM didn't call any
 	var transientMessages []provider.Message
 	var lastCallSig string // "plugin__action\x00arg1=val1\x00..." for loop detection
 	var repeatCount int
@@ -2535,64 +2111,6 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				continue
 			}
 
-			// Planner-informed retry: the planner expected tool calls but the
-			// LLM returned plain text. Retry up to 2 times with a nudge.
-			// This is language-independent — no regex needed.
-			steps := expectedToolsFromContext(ctx)
-			log.Debug("planner retry check", "expected_steps", len(steps), "tool_retries", toolRetries, "will_retry", len(steps) > 0 && toolRetries < 2)
-			if len(steps) > 0 && toolRetries < 2 {
-				toolRetries++
-				emit.EmitRetry(ctx, o.eventSink, emit.RetryArgs{
-					Phase:     "llm_call",
-					Attempt:   toolRetries,
-					LastError: "planner expected tool call but LLM returned plain text",
-				})
-				log.Warn("planner expected tool calls but LLM returned plain text, retrying",
-					"round", i+1, "retry", toolRetries, "expected_steps", len(steps))
-				nudge := buildToolCallNudge(steps, nativeMode)
-				transientMessages = []provider.Message{
-					{Role: provider.RoleAssistant, Content: resp.Content},
-					{Role: provider.RoleUser, Content: nudge},
-				}
-				continue
-			}
-
-			// Fallback: retries exhausted but planner has concrete steps.
-			// Execute them server-side and feed results to the LLM for
-			// summarisation. This rescues weak models that understand the
-			// task but cannot produce [tool_call] format output.
-			if invokeSteps := plannerStepsToInvoke(steps); len(invokeSteps) > 0 {
-				log.Warn("retries exhausted, executing planner steps server-side",
-					"round", i+1, "steps", len(invokeSteps))
-				invokeResult, invokeErr := o.runInvokeSteps(ctx, invokeSteps)
-				if invokeErr != nil {
-					return nil, fmt.Errorf("server-side invoke: %w", invokeErr)
-				}
-				// Record tool calls in session so the LLM sees real data
-				// on the next iteration and can produce a natural-language
-				// summary.
-				for j, call := range invokeResult.ToolCalls {
-					result.ToolCalls = append(result.ToolCalls, call)
-					if j < len(invokeResult.Results) {
-						tr := invokeResult.Results[j]
-						result.Results = append(result.Results, tr)
-						_ = sessions.AddMessage(sessionID, provider.Message{
-							Role:    provider.RoleAssistant,
-							Content: formatToolCallMessage(call),
-						})
-						_ = sessions.AddMessage(sessionID, provider.Message{
-							Role:    provider.RoleUser,
-							Content: o.guard.WrapContent(tr),
-						})
-					}
-				}
-				// Clear expected tools so the next LLM round doesn't
-				// retry again — it should just summarise.
-				ctx = withExpectedTools(ctx, nil)
-				transientMessages = nil
-				continue
-			}
-
 			spokenMeta := spokenMetadata(ctx, turnSpoken)
 			result.Response = stripped
 			mergeMetadata(result, spokenMeta)
@@ -2667,13 +2185,6 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			continue
 		}
 
-		// LLM called tools — planner expectation satisfied, clear the hint
-		// so the final answer (no tool calls) is not retried.
-		if len(expectedToolsFromContext(ctx)) > 0 {
-			log.Debug("planner tool expectation satisfied, clearing hint")
-			ctx = withExpectedTools(ctx, nil)
-		}
-
 		// Attribute this LLM round's tokens evenly across the tool calls it produced.
 		perCallInput := resp.Usage.InputTokens / max(len(calls), 1)
 		perCallOutput := resp.Usage.OutputTokens / max(len(calls), 1)
@@ -2715,12 +2226,10 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			// `read_only = true`. Pure queries don't need user approval
 			// and asking would be noise — both to the user (a yes/no
 			// prompt for a list/show call) and to the LLM budget (a
-			// planner-narration round-trip per call). The flag originates
+			// narration round-trip per call). The flag originates
 			// from the plugin's manifest (for MCP-sourced tools, propagated
 			// from `annotations.readOnlyHint`).
-			// Same gate as the server-side single-step path (shared helper) so
-			// the two sites can't drift. Narrates the prompt in the user's
-			// language, stores + persists the pending call, and returns the
+			// The gate narrates the prompt in the user's language, stores + persists the pending call, and returns the
 			// confirmation; read-only / bypass calls fall through to execution.
 			// A call the gate answered (its check refused it) is not executed:
 			// its result takes the place of the execution's below, and the
@@ -2984,19 +2493,6 @@ func (o *Orchestrator) upsertSnapshot(ctx context.Context, sha256, kind, content
 	}
 }
 
-// retryToolCallsEnabled returns true if the model opts in to planner-informed
-// tool-call retries (for weak models that intermittently skip [tool_call] blocks).
-func (o *Orchestrator) retryToolCallsEnabled() bool {
-	rp, ok := o.llm.(ReasoningProvider)
-	if !ok {
-		slog.Debug("retry_tool_calls: LLM does not implement SupportsFeature interface")
-		return false
-	}
-	enabled := rp.SupportsFeature(provider.FeatureRetryToolCalls)
-	slog.Debug("retry_tool_calls feature check", "enabled", enabled)
-	return enabled
-}
-
 func (o *Orchestrator) resolveStreamCallback(ctx context.Context) StreamChunkCallback {
 	if sw := pkgchannel.StreamWriterFromContext(ctx); sw != nil {
 		return sw.OnChunk
@@ -3030,16 +2526,16 @@ func (o *Orchestrator) classifyConfirmationReply(
 	// 1. Deterministic structured signal from a confirmation button. Normalize
 	//    case and surrounding whitespace so a button reply approves regardless of
 	//    how a client happened to case it, mirroring the classifier-side
-	//    normalization in Planner.ClassifyConfirmation.
+	//    normalization in classifyConfirmation.
 	switch explicit := strings.ToLower(strings.TrimSpace(actor.ConfirmationDecision(ctx))); explicit {
-	case pipeline.DecisionApprove:
-		return pipeline.DecisionApprove, "", resolvedByFrontendButton
-	case pipeline.DecisionReject:
-		return pipeline.DecisionReject, "", resolvedByFrontendButton
+	case decisionApprove:
+		return decisionApprove, "", resolvedByFrontendButton
+	case decisionReject:
+		return decisionReject, "", resolvedByFrontendButton
 	}
 	// 2. No classifier configured → reject (safe default), never word-match.
-	if o.classifier == nil {
-		return pipeline.DecisionReject, confirmationUninterpretableReply, resolvedByFallback
+	if !o.classifierEnabled {
+		return decisionReject, confirmationUninterpretableReply, resolvedByFallback
 	}
 	// 3. LLM classifier. Emit a parent sentinel first so the classifier's
 	//    nested llm_request/llm_response are visible+grouped in the nerd-log.
@@ -3047,16 +2543,16 @@ func (o *Orchestrator) classifyConfirmationReply(
 	if invokedID := emit.EmitConfirmationClassificationInvoked(ctx, o.eventSink); invokedID != "" {
 		classifyCtx = emit.WithParent(ctx, invokedID)
 	}
-	res, err := o.classifier.ClassifyConfirmation(classifyCtx, userMessage, action, args)
+	res, err := classifyConfirmation(classifyCtx, o.llm, confirmationClassifierTimeout, userMessage, action, args)
 	if err != nil {
 		logger.FromContext(ctx).Warn("confirmation classification failed; answering the reply as a new message", "error", err)
-		return pipeline.DecisionAmend, "classifier failed: " + err.Error(), resolvedByFallback
+		return decisionAmend, "classifier failed: " + err.Error(), resolvedByFallback
 	}
 	// 4. Hardening: a self-contradicting "approve" that also flags a requested
 	//    change is downgraded to amend — never execute frozen args when the
 	//    user actually asked for something different.
-	if res.Decision == pipeline.DecisionApprove && res.RequestsChange {
-		return pipeline.DecisionAmend, res.Reason, resolvedByClassifier
+	if res.Decision == decisionApprove && res.RequestsChange {
+		return decisionAmend, res.Reason, resolvedByClassifier
 	}
 	return res.Decision, res.Reason, resolvedByClassifier
 }
@@ -3080,36 +2576,12 @@ func toolConfirmationFrameMetadata(toolCallID string) map[string]string {
 	return m
 }
 
-// pendingPipeline is a planned multi-step pipeline parked for the user's
-// approve/reject, together with the confirmation_requested event id it was
-// raised with (stamped as parent on the matching confirmation_resolved emit;
-// empty when no sink was attached at request time).
-type pendingPipeline struct {
-	plan   *pipeline.Pipeline
-	confID string
-	spoken bool // raised in a spoken turn (resumedSpoken)
-}
-
-// pipelineConfirmationFrameMetadata is toolConfirmationFrameMetadata for a
-// multi-step plan: the client keys the prompt on pipeline_id. pendingPipelines
-// is in-memory only, so after a pod restart this id refers to nothing — a
-// reloaded client must render such a row as already-resolved, never clickable
-// (the live re-emit is the only trustworthy "still active" signal).
-func pipelineConfirmationFrameMetadata(pipelineID string) map[string]string {
-	return map[string]string{
-		"type":        "confirmation",
-		"prompt_type": "confirmation",
-		"pipeline_id": pipelineID,
-		"options":     "approve,reject",
-	}
-}
-
 // confirmationReplyMetadata marks a user reply row that resolved a pending
 // confirmation. It lets a reloaded client pair the answered prompt with its
 // reply structurally — by prompt_type/action, not by comparing localized button
 // labels — and highlight the chosen action. action is the decision string
-// ("approve"/"reject"). Single tool calls persist only approve replies (rejects
-// are deliberately kept out of history); pipelines persist both outcomes.
+// ("approve"). Only approve replies are persisted (rejects are deliberately
+// kept out of history).
 func confirmationReplyMetadata(action string) map[string]string {
 	return map[string]string{
 		"prompt_type": provider.PromptTypeConfirmationResponse,
@@ -3118,18 +2590,18 @@ func confirmationReplyMetadata(action string) map[string]string {
 }
 
 // PendingConfirmationFrame reports whether the session currently has a tool call
-// (or pipeline plan) awaiting the user's approval and, if so, returns the prompt
-// text plus the confirmation-frame metadata to re-emit. It is READ-ONLY: it
-// never consumes or clears pending state — the decision still flows through
-// Run's Block A/A2. The channel handler calls it on a resume handshake so a
-// reconnected client can redraw the Approve/Reject buttons.
+// awaiting the user's approval and, if so, returns the prompt text plus the
+// confirmation-frame metadata to re-emit. It is READ-ONLY: it never consumes or
+// clears pending state — the decision still flows through Run's Block A. The
+// channel handler calls it on a resume handshake so a reconnected client can
+// redraw the Approve/Reject buttons.
 //
-// Why the transcript alone is not enough: a pending pipeline lives in this
-// pod's memory and a pending tool call in the persisted pending_tool_call
-// blob, so after a restart a transcript prompt can reference a call nothing
-// can act on. This method answers from the authoritative live state — a
-// client should treat its result, not the transcript, as the only signal to
-// render *active* buttons; history rebuilds answered rows only. A confirmation
+// Why the transcript alone is not enough: a pending tool call lives in the
+// persisted pending_tool_call blob, so a transcript prompt can reference a call
+// that was already resolved and that nothing can act on. This method answers
+// from the authoritative live state — a client should treat its result, not
+// the transcript, as the only signal to render *active* buttons; history
+// rebuilds answered rows only. A confirmation
 // raised in a spoken turn comes back with reply=spoken (resumedSpoken).
 func (o *Orchestrator) PendingConfirmationFrame(sessionID string) (content string, metadata map[string]string, ok bool) {
 	// Tool call: the persisted blob is the single source of pending tool-call
@@ -3137,17 +2609,6 @@ func (o *Orchestrator) PendingConfirmationFrame(sessionID string) (content strin
 	// approved-intent prompt it was stored with.
 	if pending, found, _ := readPendingToolCall(o.sessions, sessionID); found {
 		return pending.Prompt, resumedSpoken(toolConfirmationFrameMetadata(pending.frameID()), pending.Spoken), true
-	}
-
-	// Pipeline plan: in-memory only (no persistence), so this covers a live
-	// reconnect but not a post-restart resume. Prompt text is re-derived
-	// deterministically (no LLM); the client dedupes by pipeline_id, so a slight
-	// wording difference from the narrated history bubble is harmless.
-	o.pendingMu.Lock()
-	pendingPlan := o.pendingPipelines[sessionID]
-	o.pendingMu.Unlock()
-	if p := pendingPlan.plan; p != nil {
-		return p.FormatForConfirmation(), resumedSpoken(pipelineConfirmationFrameMetadata(p.ID), pendingPlan.spoken), true
 	}
 	return "", nil, false
 }
@@ -3179,10 +2640,8 @@ type gateDecision struct {
 }
 
 // maybeRequireConfirmation raises a confirmation_requested for a privileged
-// write call and records the pending state, mirroring the agent-loop gate. It is
-// the single place that decides "does this call need confirmation?" and is used
-// by BOTH the agent loop and the server-side single-step path so the two can
-// never drift into a write-without-consent gap. Its decision is one of three
+// write call and records the pending state. It is the single place that
+// decides "does this call need confirmation?". Its decision is one of three
 // outcomes (gateOutcome): execute the call now, wait for the user's approval
 // (the caller returns the question and executes nothing), or answered with a
 // result (the caller records the result and executes nothing). A call to an
@@ -3273,9 +2732,9 @@ func (o *Orchestrator) decideConfirmation(ctx context.Context, call ToolCall) (g
 	// an unapproved call that would require one, so the corrected re-plan
 	// always re-enters this gate.
 	//
-	// Gated on o.repairer != nil so orchestrator.repair.enabled=false leaves
-	// this gate exactly as it was before the repair feature existed.
-	if o.repairer != nil && call.FromLLM && len(call.Args) > 0 {
+	// Gated on repair being enabled so orchestrator.repair.enabled=false
+	// leaves this gate exactly as it was before the repair feature existed.
+	if o.repairConfig.Enabled && call.FromLLM && len(call.Args) > 0 {
 		if action := o.resolveAction(call.Plugin, call.Action); action != nil {
 			if err := rejectUnknownArgs(call, action); err != nil {
 				logger.FromContext(ctx).Debug("skipping confirmation for call with unknown args; executeCall will reject it",
@@ -3511,14 +2970,10 @@ func confirmationNarrateSystemPrompt(ctx context.Context, hint string) string {
 	return base
 }
 
-// confirmationRejectedReply and pipelineCancelledReply answer a rejected
-// confirmation. A client words the notice in the user's language by the
-// result's action (confirmation_rejected, pipeline_cancelled); this English line
-// is what a client without its own wording shows.
-const (
-	confirmationRejectedReply = "OK, action cancelled."
-	pipelineCancelledReply    = "Pipeline cancelled."
-)
+// confirmationRejectedReply answers a rejected confirmation. A client words the
+// notice in the user's language by the result's action (confirmation_rejected);
+// this English line is what a client without its own wording shows.
+const confirmationRejectedReply = "OK, action cancelled."
 
 // notApprovedResult answers a confirmation that was not approved: the fixed
 // notice for a reject, or, when the reply could not be read at all
@@ -3980,128 +3435,43 @@ func (o *Orchestrator) runGuardPlugins(ctx context.Context, messages []provider.
 	return result, nil, nil
 }
 
-// confirmationResult holds the parsed response from the confirmation plugin.
-type confirmationResult struct {
-	RequiresConfirmation bool `json:"requires_confirmation"`
-	ConfirmBeforeStep    int  `json:"confirm_before_step"` // index of first write step; -1 if none
-}
-
 // checkConfirmationPlugin asks the configured confirmation plugin whether a
-// pipeline requires user confirmation. Returns confirm=true on any error (fail-safe).
-func (o *Orchestrator) checkConfirmationPlugin(ctx context.Context, steps []*pipeline.Step) confirmationResult {
+// call requires user confirmation. Returns true on any error (fail-safe).
+func (o *Orchestrator) checkConfirmationPlugin(ctx context.Context, call ToolCall) bool {
 	log := logger.FromContext(ctx)
-	failSafe := confirmationResult{RequiresConfirmation: true, ConfirmBeforeStep: 0}
-
 	type stepInfo struct {
 		Plugin string `json:"plugin"`
 		Action string `json:"action"`
 		Name   string `json:"name"`
 	}
-	infos := make([]stepInfo, len(steps))
-	for i, s := range steps {
-		infos[i] = stepInfo{Plugin: s.Command.Plugin, Action: s.Command.Action, Name: s.Name}
-	}
-	stepsJSON, err := json.Marshal(infos)
+	stepsJSON, err := json.Marshal([]stepInfo{{Plugin: call.Plugin, Action: call.Action, Name: call.Action}})
 	if err != nil {
 		log.Warn("confirmation plugin: marshal error, requiring confirmation", "error", err)
-		return failSafe
+		return true
 	}
-	call := ToolCall{
+	result := o.executeCall(ctx, ToolCall{
 		ID:     "confirmation-check",
 		Plugin: o.confirmationPlugin,
 		Action: o.confirmationAction,
 		Args:   map[string]string{"steps": string(stepsJSON)},
-	}
-	result := o.executeCall(ctx, call)
+	})
 	if result.Error != "" {
 		log.Warn("confirmation plugin error, requiring confirmation", "error", result.Error)
-		return failSafe
+		return true
 	}
-	var resp confirmationResult
+	var resp struct {
+		RequiresConfirmation bool `json:"requires_confirmation"`
+	}
 	content := result.StructuredContent
 	if content == "" {
 		content = result.Content
 	}
 	if err := json.Unmarshal([]byte(content), &resp); err != nil {
 		log.Warn("confirmation plugin: invalid response, requiring confirmation", "error", err, "content", content)
-		return failSafe
+		return true
 	}
-	log.Debug("confirmation plugin result",
-		"requires_confirmation", resp.RequiresConfirmation,
-		"confirm_before_step", resp.ConfirmBeforeStep)
-	return resp
-}
-
-func (o *Orchestrator) executePipeline(ctx context.Context, sessionID string, p *pipeline.Pipeline) (*RunResult, error) {
-	log := logger.FromContext(ctx)
-	runner := func(ctx context.Context, pluginName, action string, args map[string]any) pipeline.StepRunResult {
-		// Stringify typed args at the wire boundary; ToolCall.Args is
-		// map[string]string by gRPC contract. The downstream plugin re-
-		// coerces per its declared input schema.
-		wireArgs := pipelineArgsToWire(args)
-		log.Debug("pipeline executing step", "plugin", pluginName, "action", action, "args", wireArgs)
-		call := ToolCall{
-			ID:     fmt.Sprintf("pipeline-%s-%s", pluginName, action),
-			Plugin: pluginName,
-			Action: action,
-			Args:   wireArgs,
-		}
-		result := o.executeCall(ctx, call)
-		if result.Error != "" {
-			log.Warn("pipeline step failed", "plugin", pluginName, "action", action, "error", result.Error)
-		} else {
-			preview := result.Content
-			if len(preview) > 500 {
-				preview = preview[:500] + "... [truncated]"
-			}
-			log.Debug("pipeline step succeeded", "plugin", pluginName, "action", action, "result", preview)
-		}
-		return pipeline.StepRunResult{
-			Content:           result.Content,
-			StructuredContent: result.StructuredContent,
-			Error:             result.Error,
-		}
-	}
-	executor := pipeline.NewExecutor(runner, p.Config)
-	execResult, err := executor.Run(ctx, p)
-	if err != nil {
-		return nil, fmt.Errorf("pipeline execution: %w", err)
-	}
-
-	log.Debug("pipeline execution done", "success", execResult.Success, "steps_executed", len(execResult.Steps))
-
-	// Record step results in session history. Args are stringified at the
-	// recording boundary so the trace mirrors what hit the wire.
-	var toolCalls []ToolCall
-	var toolResults []ToolResult
-	for _, es := range execResult.Steps {
-		tc := ToolCall{
-			ID:     fmt.Sprintf("pipeline-%s-%s", es.Plugin, es.Action),
-			Plugin: es.Plugin,
-			Action: es.Action,
-			Args:   pipelineArgsToWire(es.Args),
-		}
-		tr := ToolResult{CallID: tc.ID, Content: es.Content, Error: es.Error}
-		toolCalls = append(toolCalls, tc)
-		toolResults = append(toolResults, tr)
-		if o.supportsNativeTools() {
-			assistant, tool := nativeCallMessages(tc, "", tr)
-			_ = o.sessions.AddMessage(sessionID, assistant)
-			_ = o.sessions.AddMessage(sessionID, tool)
-		} else {
-			_ = o.sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleAssistant, Content: formatToolCallMessage(tc)})
-			_ = o.sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleUser, Content: o.guard.WrapContent(tr)})
-		}
-	}
-	summaryMeta := speakAsIs(ctx, execResult.Summary, nil)
-	_ = o.sessions.AddMessageWithMetadata(sessionID, provider.Message{Role: provider.RoleAssistant, Content: execResult.Summary}, summaryMeta)
-
-	return &RunResult{
-		Response:  execResult.Summary,
-		ToolCalls: toolCalls,
-		Results:   toolResults,
-		Metadata:  summaryMeta,
-	}, nil
+	log.Debug("confirmation plugin result", "requires_confirmation", resp.RequiresConfirmation)
+	return resp.RequiresConfirmation
 }
 
 // sanitizeHistory removes ONLY genuinely poisoned assistant turns from the
@@ -4148,8 +3518,7 @@ func sanitizeHistory(msgs []provider.Message) []provider.Message {
 // followed by its reply row. A prompt WITHOUT a reply row stays: single-call
 // rejects never persist a reply, an amend reply arrives as a plain user
 // message, and the re-planning paths need the proposed action for context.
-// Pipeline plan confirmations (prompt_type=confirmation) are untouched. The
-// user-facing transcript is untouched too — this filters only what the LLM
+// The user-facing transcript is untouched — this filters only what the LLM
 // sees.
 func stripApprovedConfirmationExchanges(msgs []provider.Message) []provider.Message {
 	out := make([]provider.Message, 0, len(msgs))
@@ -4608,7 +3977,7 @@ func (o *Orchestrator) executeCall(ctx context.Context, call ToolCall) ToolResul
 	// Emit tool_call_extracted at the very top for LLM-originated calls
 	// so the raw decoded view is captured before any validation,
 	// normalization, policy gating, or context-arg injection mutates it
-	// (raw-capture rule). Internal calls (preparers, guards, pipelines)
+	// (raw-capture rule). Internal calls (preparers, guards)
 	// are host-orchestrated, not part of the LLM reasoning trace, and are
 	// not emitted. CallID joins the matching tool_call_result emitted
 	// further down; tool_call_extracted's event id is also stamped onto
@@ -4686,7 +4055,7 @@ func (o *Orchestrator) emitCallResult(ctx context.Context, callID string, result
 // validation, normalization, policy gating, or context-arg injection mutates
 // it (raw-capture rule; admitCall injects into a new map). It returns ctx with
 // that event as the parent of the call's outcome event. Internal calls
-// (preparers, guards, pipelines) are host-orchestrated, not part of the LLM
+// (preparers, guards) are host-orchestrated, not part of the LLM
 // reasoning trace, and emit nothing.
 func (o *Orchestrator) emitToolCallExtracted(ctx context.Context, call ToolCall) context.Context {
 	if !call.FromLLM {
@@ -4776,7 +4145,7 @@ func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchSta
 	actorID := actor.Actor(ctx)
 	// permission_plugin gates LLM-originated plugin actions (including e.g.
 	// install_skill); configure it for team deployments.  Internal calls
-	// (guards, preparers, formatters, pipelines) are exempt — they are
+	// (guards, preparers, formatters) are exempt — they are
 	// constructed programmatically by the host, not by the LLM.
 	if call.FromLLM && actorID != "" && o.permissionChecker != nil && call.Plugin != o.permissionPluginName {
 		allowed, err := o.permissionChecker.Allowed(ctx, actorID, call.Plugin)
@@ -4806,7 +4175,7 @@ func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchSta
 	// In strict mode (WhoAmI plugins list) every plugin is checked; in non-strict
 	// mode only capabilities with AllowedGroups set are gated (pluginAllowed handles both).
 	// This mirrors buildSystemPrompt and protects against crafted tool calls.
-	// Internal calls (guards, preparers, pipelines) are exempt: they are constructed
+	// Internal calls (guards, preparers) are exempt: they are constructed
 	// programmatically by the host, not by the LLM, so they are trusted. This matches
 	// the exemptions already in place for UserOnly and rejectUnknownArgs below.
 	if call.FromLLM {
@@ -4863,7 +4232,7 @@ func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchSta
 	// (e.g. Haiku emitting `message=` at top level instead of inside `args`)
 	// are silently dropped; the call reaches the plugin with empty args and
 	// fails later with an error the LLM can't trace back to its own mistake.
-	// Internal callers (pipelines, permission checks, context preparers) are
+	// Internal callers (permission checks, context preparers) are
 	// exempt — they construct calls programmatically and may legitimately use
 	// names outside the declared Parameters set. InjectContextArgs are not
 	// accepted from the LLM; the host injects them below.
@@ -5007,7 +4376,7 @@ const maxSessionTitleChars = 120
 // Parent-id wiring: emits session_title_invoked first, then wraps ctx so
 // the provider's auto-emitted llm_request / llm_response (and the final
 // session_title_generated) all land under that parent. Mirrors the
-// planner_invoked and compaction_started spans.
+// compaction_started span.
 //
 // Cost attribution: no profile_usage row is written here. Title
 // generation is system overhead; per-customer cost remains visible via the
@@ -5527,19 +4896,6 @@ func withAllowedPlugins(ctx context.Context, c cachedAllowedPlugins) context.Con
 	return context.WithValue(ctx, allowedPluginsKey{}, c)
 }
 
-// expectedToolsKey stores the planner's expected tool steps in context so the
-// agent loop can detect when the LLM fails to call tools that were expected.
-type expectedToolsKey struct{}
-
-func withExpectedTools(ctx context.Context, steps []*pipeline.Step) context.Context {
-	return context.WithValue(ctx, expectedToolsKey{}, steps)
-}
-
-func expectedToolsFromContext(ctx context.Context) []*pipeline.Step {
-	steps, _ := ctx.Value(expectedToolsKey{}).([]*pipeline.Step)
-	return steps
-}
-
 // sentNativeToolsKey carries the fully-qualified names of the tools that were
 // actually put in the native tools array for the current request. It is the
 // source of truth the tool-load gate checks against: a model-originated call is
@@ -5603,64 +4959,6 @@ func recoveryHint(native bool, nativeText, text string) string {
 		return nativeText
 	}
 	return text
-}
-
-// buildToolCallNudge creates a retry nudge message that names the tool and
-// arguments from the planner's expected steps. Weak LLMs that ignore the
-// generic nudge are much more likely to comply when they see the exact call
-// they need to produce: in text mode the JSON [tool_call] block, in native
-// mode the tool's exact native name and its arguments.
-func buildToolCallNudge(steps []*pipeline.Step, native bool) string {
-	// Find the first step with a concrete command to use as the example.
-	for _, s := range steps {
-		if s.Command == nil || s.Command.Plugin == "" || s.Command.Action == "" {
-			continue
-		}
-		tool := toolFQN(s.Command.Plugin, s.Command.Action)
-		// Marshal typed args directly — JSON preserves number/bool/array
-		// shape exactly as the LLM should re-emit them in its call.
-		// Stringification (used for the gRPC wire) would force the
-		// LLM to read "2037838" and decide whether to quote it; better to
-		// hand the JSON form straight back.
-		args := s.Command.Args
-		if args == nil {
-			args = map[string]any{}
-		}
-		argsJSON, err := json.Marshal(args)
-		if err != nil {
-			break
-		}
-		const preamble = "[system] You answered without calling a tool — your answer may be fabricated. " +
-			"You MUST call the tool first, then answer with real data. "
-		if native {
-			return preamble + "Call " + tool + " now as a native tool call, using exactly this name, " +
-				"with these arguments:\n\n" + string(argsJSON)
-		}
-		return preamble +
-			"Output ONLY a [tool_call] block like this:\n\n" +
-			"[tool_call]\n{\"tool\": \"" + tool + "\", \"args\": " + string(argsJSON) + "}\n[/tool_call]"
-	}
-	// Fallback: no concrete step available (sentinel "direct" step).
-	return recoveryHint(native, nativeNarratedCallHint, textNarratedCallHint)
-}
-
-// plannerStepsToInvoke converts planner pipeline steps to InvokeSteps for
-// server-side execution. Steps without a concrete command (e.g. sentinel
-// "direct" steps) are skipped. Typed args are stringified at this boundary
-// — InvokeStep is a wire-shaped value passed to the websocket / hint layer.
-func plannerStepsToInvoke(steps []*pipeline.Step) []InvokeStep {
-	var out []InvokeStep
-	for _, s := range steps {
-		if s.Command == nil || s.Command.Plugin == "" || s.Command.Action == "" {
-			continue
-		}
-		out = append(out, InvokeStep{
-			Plugin: s.Command.Plugin,
-			Action: s.Command.Action,
-			Args:   pipelineArgsToWire(s.Command.Args),
-		})
-	}
-	return out
 }
 
 // resolveAllowedPlugins returns the set of plugin IDs allowed for the current profile.
@@ -5766,29 +5064,6 @@ func mapKeys(m map[string]bool) []string {
 	return keys
 }
 
-// plannerLLMAdapter adapts orchestrator.LLMClient to pipeline.LLMClient.
-type plannerLLMAdapter struct {
-	llm LLMClient
-}
-
-func (a *plannerLLMAdapter) Complete(ctx context.Context, req *pipeline.CompletionRequest) (*pipeline.CompletionResponse, error) {
-	msgs := make([]provider.Message, len(req.Messages))
-	for i, m := range req.Messages {
-		msgs[i] = provider.Message{Role: provider.Role(m.Role), Content: m.Content}
-	}
-	resp, err := a.llm.Complete(ctx, onSessionModel(ctx, &provider.CompletionRequest{
-		Model:           req.Model,
-		Messages:        msgs,
-		MaxTokens:       req.MaxTokens,
-		ReasoningEffort: req.ReasoningEffort,
-	}))
-	if err != nil {
-		return nil, err
-	}
-	return &pipeline.CompletionResponse{Content: resp.Content}, nil
-}
-
-// capabilitiesToPlannerInfo converts orchestrator PluginCapability to pipeline CapabilityInfo.
 // appendStrippingHistoricalKC appends session messages to dst, stripping
 // [knowledge_context] blocks from historical user messages. The current
 // turn (the last user message in the slice) is exempted from the strip,
@@ -5908,7 +5183,7 @@ func deduplicateKnowledgeOutput(m provider.Message, seen map[uint64]bool) provid
 // summary. Hidden notes (e.g. a background job's completion status delivered
 // via the inject path) are stored as role=user but are model-only; a summary is
 // stored as role=user but written by a model. Every derivation of "what the
-// user actually said" — reply-language detection, planner intent, RAG query
+// user actually said" — reply-language detection, RAG query
 // enrichment — must exclude them through this one predicate, or a
 // machine-authored (often English) text would be mistaken for the user's words.
 // Only the model-facing prompt includes them.
@@ -5991,54 +5266,6 @@ func lastAssistantMessage(messages []provider.Message) string {
 	return ""
 }
 
-// buildPlannerConversationContext extracts a compact summary of recent
-// conversation turns so the planner can interpret follow-up messages.
-// Only includes user and assistant text messages (no tool results or system
-// messages) and caps at the last 6 turns to keep the planner prompt small.
-func buildPlannerConversationContext(sess *state.Session) string {
-	if sess == nil || len(sess.Messages) == 0 {
-		return ""
-	}
-	var parts []string
-	// Walk backwards to find the last few user/assistant exchanges.
-	for i := len(sess.Messages) - 1; i >= 0 && len(parts) < 6; i-- {
-		m := sess.Messages[i]
-		// Keep visible user turns and assistant turns; skip tool results, system
-		// messages, and hidden system-injected notes (stored as role=user but not
-		// the user's own words — see isVisibleUserMessage). Assistant turns are
-		// always visible.
-		if m.Role != provider.RoleAssistant && !isVisibleUserMessage(m) {
-			continue
-		}
-		text := m.Content
-		if text == "" {
-			continue
-		}
-		// Strip knowledge context blocks — they're huge and not useful for the planner.
-		text = stripKnowledgeContext(text)
-		if text == "" {
-			continue
-		}
-		// Truncate long messages to keep context compact.
-		if len(text) > 300 {
-			text = text[:300] + "..."
-		}
-		prefix := "User"
-		if m.Role == provider.RoleAssistant {
-			prefix = "Assistant"
-		}
-		parts = append(parts, prefix+": "+text)
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	// Reverse to chronological order.
-	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
-		parts[i], parts[j] = parts[j], parts[i]
-	}
-	return "Previous conversation:\n" + strings.Join(parts, "\n")
-}
-
 // fnv64a computes a fast FNV-1a hash for deduplication.
 func fnv64a(s string) uint64 {
 	const offset64 = 14695981039346656037
@@ -6049,33 +5276,6 @@ func fnv64a(s string) uint64 {
 		h *= prime64
 	}
 	return h
-}
-
-func capabilitiesToPlannerInfo(caps []PluginCapability) []pipeline.CapabilityInfo {
-	result := make([]pipeline.CapabilityInfo, 0, len(caps))
-	for _, cap := range caps {
-		var filteredActions []Action
-		for _, a := range cap.Actions {
-			if !a.UserOnly {
-				filteredActions = append(filteredActions, a)
-			}
-		}
-		// A plugin with only UserOnly actions (_notify, _escalate, a decider) has
-		// nothing the planner may plan; listing its bare name would only leak it.
-		if len(filteredActions) == 0 && len(cap.Actions) > 0 {
-			continue
-		}
-		actions := make([]pipeline.ActionInfo, len(filteredActions))
-		for j, a := range filteredActions {
-			params := make([]pipeline.ParamInfo, len(a.Parameters))
-			for k, p := range a.Parameters {
-				params[k] = pipeline.ParamInfo{Name: p.Name, Description: p.Description, Required: p.Required}
-			}
-			actions[j] = pipeline.ActionInfo{Name: a.Name, Description: a.Description, Parameters: params}
-		}
-		result = append(result, pipeline.CapabilityInfo{Name: cap.Name, Description: cap.Description, Actions: actions, SystemPromptAddition: cap.SystemPromptAddition})
-	}
-	return result
 }
 
 // permissionCheckerImpl invokes the permission plugin with action "check" and args actor, plugin.

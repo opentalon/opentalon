@@ -35,27 +35,6 @@ func Hash() string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-//go:embed planner_preamble.txt
-var PlannerPreamble string
-
-//go:embed planner_suffix.txt
-var plannerSuffixRaw string
-
-// PlannerSuffix has no trailing newline; callers control the preceding separator.
-var PlannerSuffix = strings.TrimRight(plannerSuffixRaw, "\n")
-
-//go:embed planner_narrate.txt
-var plannerNarrateRaw string
-
-// PlannerNarrate has no trailing newline; callers append language suffix when needed.
-var PlannerNarrate = strings.TrimRight(plannerNarrateRaw, "\n")
-
-//go:embed planner_narrate_tool.txt
-var plannerNarrateToolRaw string
-
-// PlannerNarrateTool has no trailing newline; callers append language suffix when needed.
-var PlannerNarrateTool = strings.TrimRight(plannerNarrateToolRaw, "\n")
-
 //go:embed orchestrator_preamble.txt
 var OrchestratorPreamble string
 
@@ -110,6 +89,17 @@ var ConfirmationSpokenQuestion string
 var confirmationSubagentTaskRaw string
 
 var ConfirmationSubagentTask = strings.TrimRight(confirmationSubagentTaskRaw, "\n")
+
+//go:embed confirmation_classify.txt
+var confirmationClassifyRaw string
+
+// ConfirmationClassify has the placeholders {{action}}, {{args}} and {{reply}}.
+var ConfirmationClassify = strings.TrimRight(confirmationClassifyRaw, "\n")
+
+//go:embed tool_call_repair.txt
+var toolCallRepairRaw string
+
+var ToolCallRepair = strings.TrimRight(toolCallRepairRaw, "\n")
 
 //go:embed orchestrator_tool_catalog_inline.txt
 var orchestratorToolCatalogInlineRaw string
@@ -196,16 +186,14 @@ var promptSetters = map[string]func(string){
 		OrchestratorToolCatalogInline = strings.TrimRight(s, "\n")
 	},
 	"subprocess_preamble":           func(s string) { SubprocessPreamble = s },
-	"planner_preamble":              func(s string) { PlannerPreamble = s },
-	"planner_suffix":                func(s string) { PlannerSuffix = strings.TrimRight(s, "\n") },
-	"planner_narrate":               func(s string) { PlannerNarrate = strings.TrimRight(s, "\n") },
-	"planner_narrate_tool":          func(s string) { PlannerNarrateTool = strings.TrimRight(s, "\n") },
 	"orchestrator_compaction":       func(s string) { Compaction = strings.TrimRight(s, "\n") },
 	"orchestrator_compaction_tools": func(s string) { CompactionTools = strings.TrimRight(s, "\n") },
 	"orchestrator_session_title":    func(s string) { SessionTitle = strings.TrimRight(s, "\n") },
 	"orchestrator_spoken_reply":     func(s string) { OrchestratorSpokenReply = s },
 	"confirmation_spoken_question":  func(s string) { ConfirmationSpokenQuestion = s },
 	"confirmation_subagent_task":    func(s string) { ConfirmationSubagentTask = strings.TrimRight(s, "\n") },
+	"confirmation_classify":         func(s string) { ConfirmationClassify = strings.TrimRight(s, "\n") },
+	"tool_call_repair":              func(s string) { ToolCallRepair = strings.TrimRight(s, "\n") },
 	"rules_default":                 func(s string) { DefaultRules = splitLines(s) },
 	"rules_scheduling":              func(s string) { SchedulingRules = splitLines(s) },
 	"format_slack":                  func(s string) { FormatSlack = strings.TrimRight(s, "\n") },

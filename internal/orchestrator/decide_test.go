@@ -308,18 +308,6 @@ func TestCheckDeciderNames(t *testing.T) {
 	}
 }
 
-// The planner must not see a plugin whose every action is UserOnly (a decider,
-// _notify, _escalate): it can plan nothing with it.
-func TestPlannerSkipsUserOnlyPlugins(t *testing.T) {
-	got := capabilitiesToPlannerInfo([]PluginCapability{
-		{Name: "jev", Actions: []Action{{Name: "decide", UserOnly: true}}},
-		{Name: "github", Actions: []Action{{Name: "list"}, {Name: "admin", UserOnly: true}}},
-	})
-	if len(got) != 1 || got[0].Name != "github" || len(got[0].Actions) != 1 {
-		t.Errorf("planner capabilities = %+v, want only github with its one LLM-visible action", got)
-	}
-}
-
 type fakeMultiDecider struct {
 	fakeDecider
 	many  int

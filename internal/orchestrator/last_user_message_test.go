@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/opentalon/opentalon/internal/actor"
-	"github.com/opentalon/opentalon/internal/pipeline"
 	"github.com/opentalon/opentalon/internal/profile"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
@@ -417,32 +416,6 @@ func TestLastUserMessageID_ExpiredClickKeepsID(t *testing.T) {
 	}
 	if got := h.stored(); got != a {
 		t.Errorf("stored id after an expired click = %q, want it unchanged at %q", got, a)
-	}
-}
-
-// An approved pipeline runs its steps with the stored id, and a value the
-// planner wrote under the reserved name is replaced by the host's.
-func TestLastUserMessageID_PipelineApproveCarriesStoredID(t *testing.T) {
-	h := newLUMHarness(t, false)
-	h.run(context.Background(), "clean up the old records")
-	a := h.lastUserMessageEventID()
-
-	plan := pipeline.NewPipeline([]*pipeline.Step{{
-		ID: "1", Name: "purge", MaxRetries: -1,
-		Command: &pipeline.PluginCommand{Plugin: "store", Action: "purge",
-			Args: map[string]any{contextargs.LastUserMessageID: "written-by-planner"}},
-	}}, pipeline.DefaultConfig())
-	h.orch.pendingMu.Lock()
-	h.orch.pendingPipelines[lumSession] = pendingPipeline{plan: plan}
-	h.orch.pendingMu.Unlock()
-
-	h.run(actor.WithConfirmationDecision(context.Background(), "approve"), "approve")
-
-	if got := h.idsFor("purge"); len(got) != 1 || got[0] != a {
-		t.Fatalf("pipeline purge ids = %v, want [%s]", got, a)
-	}
-	if got := h.stored(); got != a {
-		t.Errorf("stored id after the pipeline approval = %q, want %q", got, a)
 	}
 }
 

@@ -1533,7 +1533,8 @@ func TestAnthropicUsageAndCost(t *testing.T) {
 // provider path: true when the request carried segments and is no compaction's
 // summary call, absent otherwise. Only the chat loop sets segments;
 // TestNonChatLoopRequestsCarryNoSegments in the orchestrator covers session
-// titles, confirmation narration, subprocesses and the planner.
+// titles, confirmation narration, subprocesses, the confirmation classifier
+// and the tool-call repair.
 func TestLLMResponseChatLoop(t *testing.T) {
 	segs := SystemSegments{Fixed: "Fixed.\n", Conversation: "Conversation.\n", Round: "Round."}
 	paths := []struct {

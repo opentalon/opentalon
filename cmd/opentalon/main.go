@@ -33,7 +33,6 @@ import (
 	"github.com/opentalon/opentalon/internal/logger"
 	"github.com/opentalon/opentalon/internal/metrics"
 	"github.com/opentalon/opentalon/internal/orchestrator"
-	"github.com/opentalon/opentalon/internal/pipeline"
 	"github.com/opentalon/opentalon/internal/plugin"
 	"github.com/opentalon/opentalon/internal/profile"
 	"github.com/opentalon/opentalon/internal/prompts"
@@ -668,21 +667,6 @@ func main() {
 	if permPluginName != "" {
 		permChecker = orchestrator.NewPermissionChecker(toolRegistry, orchestrator.NewGuard(), permPluginName)
 	}
-	pipelineCfg := pipeline.DefaultConfig()
-	if cfg.Orchestrator.Pipeline.MaxStepRetries > 0 {
-		pipelineCfg.MaxStepRetries = cfg.Orchestrator.Pipeline.MaxStepRetries
-	}
-	if cfg.Orchestrator.Pipeline.StepTimeout != "" {
-		if d, err := time.ParseDuration(cfg.Orchestrator.Pipeline.StepTimeout); err == nil {
-			pipelineCfg.StepTimeout = d
-		}
-	}
-	var planTimeout time.Duration
-	if cfg.Orchestrator.Pipeline.PlanTimeout != "" {
-		if d, err := time.ParseDuration(cfg.Orchestrator.Pipeline.PlanTimeout); err == nil {
-			planTimeout = d
-		}
-	}
 	// Build profile verifier (nil when profiles.who_am_i.url is not configured).
 	var profileVerifier channel.ProfileVerifier
 	if cfg.Profiles.WhoAmI.URL != "" {
@@ -777,14 +761,6 @@ func main() {
 		sessionLocker = sessionlock.Noop()
 	}
 
-	// Pending pipeline plans (multi-step plans awaiting the user's approval)
-	// are held in pod memory only. That is fine on one pod, but with several
-	// pods a confirmation reply routed to a different pod cannot resume the
-	// plan. Surface the combination loudly instead of failing silently.
-	if cfg.Cluster.Enabled && cfg.Orchestrator.Pipeline.Enabled {
-		slog.Warn("cluster mode with orchestrator.pipeline.enabled: pending pipeline plans are per-pod in-memory state and are NOT multi-pod safe; a confirmation reply landing on another pod cannot resume the plan")
-	}
-
 	// Apply built-in prompt overrides from config before the orchestrator is
 	// built (NewWithRules reads the default/scheduling rules). Unknown keys are
 	// surfaced as a warning rather than a hard failure so a typo doesn't block
@@ -836,9 +812,6 @@ func main() {
 		PermissionPluginName:          permPluginName,
 		RuntimePromptPath:             runtimePromptPath,
 		SessionTitlePrompt:            cfg.State.Session.SessionTitlePrompt,
-		PipelineEnabled:               cfg.Orchestrator.Pipeline.Enabled,
-		PlanTimeout:                   planTimeout,
-		PipelineConfig:                pipelineCfg,
 		ConfirmationPlugin:            cfg.Orchestrator.Confirmation.Plugin,
 		ConfirmationAction:            cfg.Orchestrator.Confirmation.Action,
 		ConfirmationClassifierEnabled: cfg.Orchestrator.Confirmation.ClassifierEnabled,

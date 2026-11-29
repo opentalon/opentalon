@@ -88,7 +88,7 @@ type TurnFinishedArgs struct {
 // EmitTurnFinished writes the turn_finished event that closes the turn
 // opened by EmitUserMessage. The orchestrator registers it as a deferred
 // emit right after user_message so it fires on every return path — normal
-// answer, pending confirmation, pipeline cancel, and error alike. The row
+// answer, pending confirmation, and error alike. The row
 // duration column mirrors LatencyMS so latency queries index it directly.
 func EmitTurnFinished(ctx context.Context, sink Sink, args TurnFinishedArgs) string {
 	return send(ctx, sink, events.TypeTurnFinished, events.TurnFinishedPayload{

@@ -7,7 +7,7 @@ import (
 )
 
 // TestArgToWireString covers the type-aware stringification used at the
-// pipeline → ToolCall.Args boundary. Every case where the previous default
+// typed args → ToolCall.Args boundary. Every case where the previous default
 // (fmt.Sprintf("%v", v)) lost information OR introduced surprises is
 // captured here as a regression test.
 func TestArgToWireString(t *testing.T) {
@@ -36,7 +36,7 @@ func TestArgToWireString(t *testing.T) {
 		{"float64 fractional", 1.5, "1.5"},
 		{"float64 small", 0.001, "0.001"},
 
-		// JSON-flavoured numerics (when planner uses json.Number, e.g. via
+		// JSON-flavoured numerics (the corrector's reply is decoded with
 		// UseNumber()). Pass-through unchanged.
 		{"json.Number int", json.Number("99"), "99"},
 		{"json.Number float", json.Number("3.14"), "3.14"},
@@ -71,20 +71,20 @@ func TestArgToWireStringSpecialFloats(t *testing.T) {
 	}
 }
 
-func TestPipelineArgsToWireMixed(t *testing.T) {
-	// Mirrors a realistic post-substitution pipeline arg set: integer id
-	// (from a list-* lookup), string query, array, optional bool flag.
+func TestTypedArgsToWireMixed(t *testing.T) {
+	// Mirrors a realistic repaired arg set: integer id (from a list-*
+	// lookup), string query, array, optional bool flag.
 	in := map[string]any{
 		"item_id":        float64(2037838),
-		"query":          "name:Tesla",
+		"query":          "name:Forklift",
 		"include_fields": []any{"id", "name", "type"},
 		"published":      true,
 	}
-	out := pipelineArgsToWire(in)
+	out := typedArgsToWire(in)
 	if out["item_id"] != "2037838" {
 		t.Errorf("item_id = %q, want 2037838", out["item_id"])
 	}
-	if out["query"] != "name:Tesla" {
+	if out["query"] != "name:Forklift" {
 		t.Errorf("query = %q", out["query"])
 	}
 	if out["include_fields"] != `["id","name","type"]` {

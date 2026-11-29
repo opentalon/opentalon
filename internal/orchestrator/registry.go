@@ -246,7 +246,7 @@ func (r *ToolRegistry) ListCapabilities() []PluginCapability {
 // as a potential write).
 //
 // Used by the per-call confirmation path in orchestrator.Run to skip
-// the "I'm about to execute X" prompt + planner-narration LLM round-
+// the "I'm about to execute X" prompt + narration LLM round-
 // trip for pure-query actions. The metadata originates from the plugin
 // manifest (e.g. an MCP tool with `annotations.readOnlyHint = true`)
 // and flows through pluginpb.Action.ReadOnly into Action.ReadOnly.

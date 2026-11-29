@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/opentalon/opentalon/internal/actor"
-	"github.com/opentalon/opentalon/internal/pipeline"
 	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
@@ -151,24 +150,6 @@ func TestASpokenTurnsErrorIsNotRead(t *testing.T) {
 	_, missing := result.Metadata[SpokenMissingMetadataKey]
 	if result.Metadata["error_code"] != "empty_content" || spoken || missing {
 		t.Errorf("error result metadata = %v, want the error without spoken or spoken_missing", result.Metadata)
-	}
-}
-
-func TestARejectedPlanIsStoredWithWhatIsRead(t *testing.T) {
-	orch, sessionID := setupOrchestrator(&fakeLLM{}, DefaultParser)
-	rec := &metadataRecorder{SessionStoreInterface: orch.sessions}
-	orch.sessions = rec
-	orch.pendingPipelines[sessionID] = pendingPipeline{plan: pipeline.NewPipeline(nil, pipeline.PipelineConfig{}), spoken: true}
-
-	ctx := actor.WithConfirmationDecision(actor.WithSpokenReply(context.Background()), pipeline.DecisionReject)
-	result, err := orch.Run(ctx, sessionID, "Nein")
-	if err != nil {
-		t.Fatal(err)
-	}
-	stored := rec.last(provider.RoleAssistant)
-	if result.Metadata[SpokenMetadataKey] == "" || stored.msg.Content != result.Response ||
-		stored.meta[SpokenMetadataKey] != result.Metadata[SpokenMetadataKey] {
-		t.Errorf("result %q %v, stored %q %v; want the stored reply read as the live one", result.Response, result.Metadata, stored.msg.Content, stored.meta)
 	}
 }
 

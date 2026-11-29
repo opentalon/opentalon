@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/opentalon/opentalon/internal/actor"
-	"github.com/opentalon/opentalon/internal/pipeline"
 	"github.com/opentalon/opentalon/internal/profile"
 	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
@@ -599,12 +598,11 @@ func TestNonChatLoopRequestsCarryNoSegments(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{"planner", func(t *testing.T, llm *segmentsTestLLM) {
-			if _, err := (&plannerLLMAdapter{llm: llm}).Complete(context.Background(), &pipeline.CompletionRequest{
-				Messages: []pipeline.Message{{Role: "system", Content: "plan"}, {Role: "user", Content: "list items"}},
-			}); err != nil {
-				t.Fatal(err)
-			}
+		{"confirmation classifier", func(_ *testing.T, llm *segmentsTestLLM) {
+			_, _ = classifyConfirmation(context.Background(), llm, time.Second, "yes", "delete-item", nil)
+		}},
+		{"tool call repair", func(_ *testing.T, llm *segmentsTestLLM) {
+			_, _ = repairToolCall(context.Background(), llm, time.Second, repairToolCallRequest{ErrorText: "unknown argument"})
 		}},
 	}
 	for _, tc := range cases {
