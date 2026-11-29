@@ -207,13 +207,7 @@ type OrchestratorOpts struct {
 	MaxResponseBytes int
 }
 
-// RepairConfig tunes the post-failure tool-call repair phase (see
-// tool_call_repair.go). Enabled is the master switch (default false → ship
-// dark). Model optionally routes the corrector side-call to a dedicated —
-// typically stronger — model; empty uses the turn's model. Prompt
-// overrides the built-in corrector instructions. MaxAttempts bounds repair
-// attempts per failed call (<= 0 → default 2); Timeout bounds each corrector
-// LLM call (<= 0 → defaultRepairTimeout).
+// RepairConfig is orchestrator.repair; MaxAttempts and Timeout <= 0 take their defaults, an empty Model the turn's model.
 type RepairConfig struct {
 	Enabled     bool
 	Model       string
@@ -1278,13 +1272,7 @@ func (o *Orchestrator) lockSessionTurn(ctx context.Context, sessionID string) (u
 	}, nil
 }
 
-// turnFinishedArgs derives the terminal turn_finished payload from a Run
-// outcome. Outcome is "error" when Run returned an error, else
-// "awaiting_confirmation" when the turn paused for an explicit user yes/no
-// (the RunResult.Metadata["type"] == "confirmation" contract of the
-// tool-call confirmation path), else "answered". The message
-// fields are read straight off the RunResult so a consumer can drive an
-// unread indicator without re-reading the transcript.
+// turnFinishedArgs carries the reply's message fields so a client can mark it unread without reading the transcript.
 func turnFinishedArgs(result *RunResult, runErr error, startedAt time.Time) emit.TurnFinishedArgs {
 	args := emit.TurnFinishedArgs{
 		Outcome:   events.TurnOutcomeAnswered,
@@ -1347,33 +1335,11 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	traceID := logger.TraceIDFromSessionKey(sessionID)
 	ctx = logger.WithTraceID(ctx, traceID)
 
-	// Emit user_message exactly as the orchestrator received it, before any
-	// preparer mutates it. Fires on every Run — including paths that exit
-	// without reaching the agent loop (pending tool-call confirmation),
-	// because the user did send a message regardless of how
-	// the orchestrator routes it.
-	//
-	// Parent-chain: capture the returned event_id and wrap ctx so the
-	// preparer-phase events (knowledge_retrieval / glossary_retrieval /
-	// tool_retrieval / preparer_decision) and turn_start emitted later
-	// in this turn surface as children of user_message — matching the
-	// tree shape consumers (api-plugin aggregations, a review UI)
-	// rely on per RFC #249.
+	// user_message goes out before any preparer changes the message, also on turns that end before the agent loop.
 	userMessageID := emit.EmitUserMessage(ctx, o.eventSink, userMessage)
 	ctx = emit.WithParent(ctx, userMessageID)
 
-	// turn_finished closes the bracket opened by user_message on EVERY
-	// return path below — the normal agent-loop answer, the pending-
-	// confirmation early exits, and every error path. A deferred emit is
-	// the only placement that covers all the returns without threading the
-	// emit through each one (and without missing the early exits the way a
-	// bottom-of-function call would).
-	//
-	// finishCtx is pinned to the turn root here so turn_finished parents to
-	// user_message — a sibling of turn_start — rather than to whatever
-	// deeper parent (a confirmation id, a tool result) ctx has been rebased
-	// onto by the time the function returns. turnStartedAt is captured
-	// before any turn work so LatencyMS spans the whole turn.
+	// Deferred so turn_finished goes out on every return; finishCtx is pinned to the turn root so it parents to user_message.
 	turnStartedAt := time.Now()
 	finishCtx := ctx
 	defer func() {
@@ -1422,10 +1388,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		msgCountAtStart = len(sess.Messages)
 	}
 
-	// Carry the session's stored latest-user-message id from here on, so a
-	// call the user approves below (Block A) runs with the id of the
-	// message that led to the proposal, not with one minted for this reply.
-	// A fresh message the user wrote replaces it further down.
+	// An approved call runs with the id of the message that led to its proposal; a message the user writes replaces it below.
 	ctx = o.withStoredLastUserMessageID(ctx, sessions, sess, sessionID)
 
 	if timing != nil {
@@ -1440,13 +1403,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	// model-only turn.
 	hidden := actor.Visibility(ctx) == provider.VisibilityHidden
 
-	// Block A: Check for pending tool call confirmation. The persisted
-	// pending_tool_call session-metadata blob is the single source of pending
-	// tool-call state: it survives restarts, is shared across pods, and
-	// carries the confirmation_requested event id so the resolved event
-	// still links to the request that started the pending state. (An
-	// in-memory copy would go stale when another pod resolves the call and
-	// could route a later message into a second execution.)
+	// Block A: the persisted pending_tool_call blob is the only pending state, so a call another pod resolved never runs twice.
 	var pending pendingToolCallMeta
 	if !hidden {
 		pending = loadPendingRecord(sessions, sessionID)
@@ -1527,21 +1484,10 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleAssistant, Content: formatToolCallMessage(execCall)})
 				_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleUser, Content: o.guard.WrapContent(tr)})
 			}
-			// The tool result is now in session history. Skip preparers and
-			// user-message addition — jump straight to the agent loop so the
-			// LLM summarizes the result for the user.
 			toolCallConfirmed = true
 
 		case decisionAmend:
-			// The user replied with neither a yes nor a no: a correction,
-			// another instruction or a question, or a reply the classifier
-			// failed on. The pending call
-			// is already torn down (in-memory maps + persisted metadata cleared
-			// above). Do NOT execute and do NOT roll back: fall through to the
-			// normal turn so the agent loop re-plans from history + the
-			// correction and raises a FRESH confirmation with corrected args.
-			// The correction is added to history exactly once by the normal path
-			// (the user-message AddMessage further below), so we don't add it here.
+			// Neither yes nor no: the call is cleared, not run; the normal turn adds the reply to history once and re-plans.
 			emit.EmitConfirmationResolved(resolvedCtx, o.eventSink, emit.ConfirmationResolvedArgs{
 				Choice:     decisionAmend,
 				ToolCallID: tc.ID,
@@ -1600,13 +1546,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		}
 	}
 
-	// Expired confirmation: a deterministic button decision arrived (an
-	// Approve/Reject click sets actor.ConfirmationDecision), but nothing is
-	// pending — the call was already resolved/cleared. Block A handles any
-	// pending tool call, so reaching here with a decision set means the
-	// prompt is gone. Tell the client instead of letting the literal
-	// "approve" fall through as a normal chat turn; add no history rows (mirrors
-	// the reject rule) so the transcript stays clean.
+	// A button click for a prompt that is gone answers as expired and adds no history rows.
 	if pendingCall == nil && actor.ConfirmationDecision(ctx) != "" {
 		log.Info("confirmation decision with nothing pending — prompt expired",
 			"session", sessionID, "decision", actor.ConfirmationDecision(ctx))
@@ -1619,20 +1559,12 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		}, nil
 	}
 
-	// A message the user wrote while nothing was waiting for their approval
-	// gets a new latest-user-message id. Every other turn keeps the stored
-	// one: Block A returned for a rejected call and left pendingCall set for an
-	// approved or corrected one, the check above returned for a click on an
-	// expired prompt, and neither a hidden turn nor a backend-opened (system)
-	// run is text the user wrote — a system run may be visible.
+	// Only a message the user wrote while nothing awaited approval gets a new latest-user-message id.
 	if !hidden && pendingCall == nil && !isSystemRun(ctx) {
 		ctx = o.rotateLastUserMessageID(ctx, sessions, sessionID, userMessageID)
 	}
 
 	content := userMessage
-	// When a tool call was just confirmed and executed, the result is already
-	// in session history. Skip preparers and user-message addition — the
-	// LLM only needs to summarize the result.
 	toolCallSeeded := toolCallConfirmed
 
 	// Transcribe any audio files using STT-flagged preparers before the main preparer loop.
@@ -1733,9 +1665,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				return outcome.Blocked, nil
 			}
 			if len(outcome.Invoke) > 0 {
-				// The steps answer the turn. A claimed turn stores its input
-				// first: the store settles the claim, or refuses a run that
-				// lost it before any step acts.
+				// A claimed turn stores its input before any step acts, so a run that lost the claim is refused first.
 				if _, claimed := TurnClaimFrom(ctx); claimed {
 					if err := addUserMessage(ctx, sessions, sessionID, provider.Message{
 						Role:       provider.RoleUser,
@@ -1789,10 +1719,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		}
 	}
 
-	// Guard: never send empty user content to the LLM (would cause API errors).
-	// Channels with media rules should always produce non-empty content, but this
-	// catches misconfigured channels or unexpected message types.
-	// Skip when a confirmed tool call already seeded the session with messages.
+	// Empty user content makes the provider APIs fail; a confirmed call has already seeded the messages.
 	if !toolCallSeeded {
 		if content == "" && len(files) == 0 {
 			log.Debug("empty content and no files, returning fallback")
@@ -1866,28 +1793,9 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		return nil, err
 	}
 
-	// Emit turn_start once per Run — captures the static request shape
-	// (system prompt digest, tool catalogue, model intent) that all agent
-	// rounds in this turn share. prepareTurnStart also upserts the
-	// underlying prompt bodies into prompt_snapshots when a store is
-	// configured, so a consumer reading the event can resolve every
-	// sha256 reference to content. Per-round mutations (e.g.
-	// reasoning-effort downgrade on summary rounds) are NOT reflected
-	// here; they remain on the individual llm_request events. The prompt
-	// as built is canonical: rounds before the first tool result only
-	// leave out the output-format section, which doesn't change tool
-	// selection.
-	//
-	// Early-exit paths above (pending tool-call confirmation)
-	// intentionally bypass this emission: the LLM is not
-	// driving those decisions, so there's no "turn" to start. They still
-	// emit user_message (above) because the user did send input.
+	// turn_start goes out once per Run, not on the confirmation early exits; per-round changes stay on each llm_request.
 	turnStartID := emit.EmitTurnStart(ctx, o.eventSink, o.prepareTurnStart(ctx, requests.turnStartPrompt(), profileModel, requests.tools.callable))
-	// Root every subsequent event in this turn under turn_start by
-	// stamping it as the default parent on ctx. Specific spans
-	// (llm_response, tool_call_extracted) overwrite this slot with their
-	// own id before nested emits so the analytics tree has tight scopes
-	// — turn_start is the fallback root, not a flat list of children.
+	// turn_start is the default parent; llm_response and tool_call_extracted set their own for nested events.
 	ctx = emit.WithParent(ctx, turnStartID)
 
 	var stripRetries int
@@ -2202,23 +2110,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				}
 			}
 
-			// Tool-level confirmation: if the confirmation plugin says this
-			// action needs confirmation, pause the agent loop and return a
-			// confirmation prompt to the user. The pending call is stored
-			// and executed on the next message if approved.
-			//
-			// Skip the entire gate for actions whose manifest declares
-			// `read_only = true`. Pure queries don't need user approval
-			// and asking would be noise — both to the user (a yes/no
-			// prompt for a list/show call) and to the LLM budget (a
-			// narration round-trip per call). The flag originates
-			// from the plugin's manifest (for MCP-sourced tools, propagated
-			// from `annotations.readOnlyHint`).
-			// The gate narrates the prompt in the user's language, stores + persists the pending call, and returns the
-			// confirmation; read-only / bypass calls fall through to execution.
-			// A call the gate answered (its check refused it) is not executed:
-			// its result takes the place of the execution's below, and the
-			// response's later calls go on, since no confirmation was raised.
+			// read_only actions (MCP readOnlyHint) skip the gate; a call it answered is not run, and the response's later calls go on.
 			decision, gateErr := o.maybeRequireConfirmation(ctx, sessions, sessionID, calls[i], userMessage, calls[i+1:], nativeToolCalls, &thinking)
 			if gateErr != nil {
 				return nil, gateErr
@@ -2485,10 +2377,7 @@ func (o *Orchestrator) resolveStreamCallback(ctx context.Context) StreamChunkCal
 	return o.onStreamChunk
 }
 
-// confirmationUninterpretableReply answers, and is logged as the reason, when no
-// classifier is configured or the pending call could not be cleared — the
-// "im Zweifel reject" branch: the user's reply was not read, so they are asked
-// to repeat it rather than told it was a no (confirmationRejectedResult).
+// confirmationUninterpretableReply asks the user to repeat a reply nobody read, rather than treating it as a no.
 const confirmationUninterpretableReply = "I couldn't reliably interpret your reply, so I cancelled the pending action to be safe. Please tell me again — confirm, change, or cancel?"
 
 // Confirmation resolution provenance (confirmation_resolved.resolved_by).
@@ -2508,10 +2397,7 @@ const (
 func (o *Orchestrator) classifyConfirmationReply(
 	ctx context.Context, userMessage, action string, args map[string]string,
 ) (decision, reason, resolvedBy string) {
-	// 1. Deterministic structured signal from a confirmation button. Normalize
-	//    case and surrounding whitespace so a button reply approves regardless of
-	//    how a client happened to case it, mirroring the classifier-side
-	//    normalization in parseConfirmationClassification.
+	// Button replies compare case-insensitively, as the classifier's do.
 	switch explicit := strings.ToLower(strings.TrimSpace(actor.ConfirmationDecision(ctx))); explicit {
 	case decisionApprove:
 		return decisionApprove, "", resolvedByFrontendButton
@@ -2555,11 +2441,7 @@ func toolConfirmationFrameMetadata(toolCallID string) map[string]string {
 	return m
 }
 
-// confirmationApprovalMetadata marks the user reply row that approved a pending
-// confirmation. It lets a reloaded client pair the answered prompt with its
-// reply structurally — by prompt_type/action, not by comparing localized button
-// labels — and highlight the chosen action. Only approve replies are persisted
-// (rejects are deliberately kept out of history).
+// confirmationApprovalMetadata pairs an approve reply with its prompt by prompt_type, not by button label; rejects are not stored.
 func confirmationApprovalMetadata() map[string]string {
 	return map[string]string{
 		"prompt_type": provider.PromptTypeConfirmationResponse,
@@ -2567,20 +2449,7 @@ func confirmationApprovalMetadata() map[string]string {
 	}
 }
 
-// PendingConfirmationFrame reports whether the session currently has a tool call
-// awaiting the user's approval and, if so, returns the prompt text plus the
-// confirmation-frame metadata to re-emit. It is READ-ONLY: it never consumes or
-// clears pending state — the decision still flows through Run's Block A. The
-// channel handler calls it on a resume handshake so a reconnected client can
-// redraw the Approve/Reject buttons.
-//
-// Why the transcript alone is not enough: a pending tool call lives in the
-// persisted pending_tool_call blob, so a transcript prompt can reference a call
-// that was already resolved and that nothing can act on. This method answers
-// from the authoritative live state — a client should treat its result, not
-// the transcript, as the only signal to render *active* buttons; history
-// rebuilds answered rows only. A confirmation
-// raised in a spoken turn comes back with reply=spoken (resumedSpoken).
+// PendingConfirmationFrame returns the pending prompt from live state, read-only: the only source for active buttons after a reconnect.
 func (o *Orchestrator) PendingConfirmationFrame(sessionID string) (content string, metadata map[string]string, ok bool) {
 	// Tool call: the persisted blob is the single source of pending tool-call
 	// state (survives restart / failover, shared across pods) and carries the
@@ -2617,31 +2486,7 @@ type gateDecision struct {
 	result   ToolResult
 }
 
-// maybeRequireConfirmation raises a confirmation_requested for a privileged
-// write call and records the pending state. It is the single place that
-// decides "does this call need confirmation?". Its decision is one of three
-// outcomes (gateOutcome): execute the call now, wait for the user's approval
-// (the caller returns the question and executes nothing), or answered with a
-// result (the caller records the result and executes nothing). A call to an
-// action that declares a check is sent for one before the question is worded
-// (checkBeforeConfirmation). A non-nil error is the turn's ctx error when the
-// turn ended while the call was checked: the caller returns it; nothing was
-// stored or emitted for the call.
-//
-// interrupted carries the not-yet-executed calls from the SAME model response
-// that this confirmation abandons (the agent loop stops at the gated call and
-// returns). Each one is recorded into history as an explicit "not executed"
-// exchange BEFORE the confirmation prompt row — without that trace the model
-// later treats its own issued-but-dropped calls as done and reports phantom
-// results (observed: structure/create_category_and_container_type — the second
-// create of a two-call batch vanished and the model announced both as created,
-// inventing an id). The pairs sit before the prompt row so the resolved
-// prompt+reply pair stays adjacent for stripApprovedConfirmationExchanges.
-// interruptedNative says how THIS response's calls are being recorded (the
-// loop's per-response native flag), so the pairs match the surrounding format.
-// thinking holds the response's thinking blocks no stored message has taken
-// yet: a raised confirmation hands them to the first interrupted call's
-// message, else to the pending call (takeThinking). nil holds none.
+// Interrupted calls are stored as "not executed" before the prompt; without them the model reported dropped calls as done.
 func (o *Orchestrator) maybeRequireConfirmation(
 	ctx context.Context, sessions SessionStoreInterface, sessionID string, call ToolCall, userMessage string,
 	interrupted []ToolCall, interruptedNative bool, thinking *responseThinking,
@@ -2695,23 +2540,7 @@ func (o *Orchestrator) decideConfirmation(ctx context.Context, call ToolCall) (g
 			"plugin", call.Plugin, "action", call.Action)
 		return gateDecision{outcome: gateExecute}, nil
 	}
-	// Validate argument names BEFORE narrating and storing the pending call.
-	// A call that executeCall's rejectUnknownArgs would refuse anyway must
-	// not cost the user an approval: skip the gate and let the caller
-	// proceed to executeCall, which rejects it with the usual
-	// tool_call_args_invalid event + error ToolResult so the model corrects
-	// silently. Emission stays in executeCall — no double-emit. Same
-	// call.FromLLM guard as executeCall (internal callers may legitimately
-	// use undeclared arg names).
-	//
-	// This skip makes an UNAPPROVED privileged write reach executeCall; the
-	// repair phase honors that boundary — maybeRepairToolCall re-checks the
-	// confirmation decision (callRequiresConfirmation) and never re-executes
-	// an unapproved call that would require one, so the corrected re-plan
-	// always re-enters this gate.
-	//
-	// Gated on repair being enabled so orchestrator.repair.enabled=false
-	// leaves this gate exactly as it was before the repair feature existed.
+	// A call with unknown argument names skips the gate so executeCall rejects it; repair never re-runs an unapproved write.
 	if o.repairConfig.Enabled && call.FromLLM && len(call.Args) > 0 {
 		if action := o.resolveAction(call.Plugin, call.Action); action != nil {
 			if err := rejectUnknownArgs(call, action); err != nil {
@@ -2948,15 +2777,10 @@ func confirmationNarrateSystemPrompt(ctx context.Context, hint string) string {
 	return base
 }
 
-// confirmationRejectedReply answers a rejected confirmation. A client words the
-// notice in the user's language by the result's action (confirmation_rejected);
-// this English line is what a client without its own wording shows.
+// confirmationRejectedReply is the English fallback; clients word the notice by the action confirmation_rejected.
 const confirmationRejectedReply = "OK, action cancelled."
 
-// confirmationRejectedResult answers a confirmation that was not approved: the
-// fixed notice for a reject, or, when the reply could not be read at all
-// (resolvedByFallback), confirmationUninterpretableReply with the action
-// confirmation_uninterpretable, so the user repeats it.
+// A reply nobody could read (resolvedByFallback) is answered as confirmation_uninterpretable, so the user repeats it.
 func confirmationRejectedResult(resolvedBy string) *RunResult {
 	reply, action := confirmationRejectedReply, "confirmation_rejected"
 	if resolvedBy == resolvedByFallback {
@@ -3438,27 +3262,7 @@ func sanitizeHistory(msgs []provider.Message) []provider.Message {
 	return out
 }
 
-// stripApprovedConfirmationExchanges drops RESOLVED tool-call confirmation
-// exchanges from the history fed to the model: the narrated "Shall I
-// proceed?" assistant row (metadata prompt_type=tool_confirmation) together
-// with the button reply row (prompt_type=confirmation_response) that
-// follows it, hidden note rows possibly between. Both rows are platform artifacts — the prompt was
-// written by narrateConfirmation during the gate pause, not by the model, and
-// the reply is a pressed button, not something the user typed. Replayed
-// verbatim they teach the model a false protocol: after two approved creates
-// in one turn the model starts IMITATING the pattern and asks "Shall I go
-// ahead?" in plain text instead of calling the tool, which strands the turn
-// with the remaining work undone (observed identically on gpt-oss, GLM-4.7
-// and Kimi K3 — ai_eval multi/container_creation_keeps_context). What remains
-// after stripping is user request → tool call → tool result: exactly the
-// protocol the model must continue.
-//
-// Only APPROVED-and-executed exchanges are stripped — a prompt row, with only hidden notes (they stay) before it is
-// followed by its reply row. A prompt WITHOUT a reply row stays: single-call
-// rejects never persist a reply, an amend reply arrives as a plain user
-// message, and the re-planning paths need the proposed action for context.
-// The user-facing transcript is untouched — this filters only what the LLM
-// sees.
+// Replayed approved confirmations made models ask in plain text instead of calling the tool (gpt-oss, GLM-4.7, Kimi K3).
 func stripApprovedConfirmationExchanges(msgs []provider.Message) []provider.Message {
 	out := make([]provider.Message, 0, len(msgs))
 	for i := 0; i < len(msgs); i++ {
@@ -3913,20 +3717,7 @@ func rejectUnknownArgs(call ToolCall, action *Action) error {
 }
 
 func (o *Orchestrator) executeCall(ctx context.Context, call ToolCall) ToolResult {
-	// Emit tool_call_extracted at the very top for LLM-originated calls
-	// so the raw decoded view is captured before any validation,
-	// normalization, policy gating, or context-arg injection mutates it
-	// (raw-capture rule). Internal calls (preparers, guards)
-	// are host-orchestrated, not part of the LLM reasoning trace, and are
-	// not emitted. CallID joins the matching tool_call_result emitted
-	// further down; tool_call_extracted's event id is also stamped onto
-	// ctx via WithParent so the eventual tool_call_result and any
-	// refusal/not-found emits in between link back via parent_id.
-	//
-	// dispatchStart is initialized unconditionally so emitRefusalResult
-	// can compute a meaningful LatencyMS regardless of where the policy
-	// gate fires. Even non-FromLLM calls pay one time.Now() — cheap and
-	// keeps the contract simple.
+	// dispatchStart is set for every call so a refusal has a latency wherever the policy refuses.
 	dispatchStart := time.Now()
 	ctx = o.emitToolCallExtracted(ctx, call)
 
@@ -3989,13 +3780,7 @@ func (o *Orchestrator) emitCallResult(ctx context.Context, callID string, result
 	})
 }
 
-// emitToolCallExtracted emits tool_call_extracted for a model's call, with the
-// call as the model issued it, so the raw decoded view is captured before any
-// validation, normalization, policy gating, or context-arg injection mutates
-// it (raw-capture rule; admitCall injects into a new map). It returns ctx with
-// that event as the parent of the call's outcome event. Internal calls
-// (preparers, guards) are host-orchestrated, not part of the LLM
-// reasoning trace, and emit nothing.
+// emitToolCallExtracted records a model's call before anything changes it; internal calls emit nothing.
 func (o *Orchestrator) emitToolCallExtracted(ctx context.Context, call ToolCall) context.Context {
 	if !call.FromLLM {
 		return ctx
@@ -4082,10 +3867,7 @@ func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchSta
 	}
 
 	actorID := actor.Actor(ctx)
-	// permission_plugin gates LLM-originated plugin actions (including e.g.
-	// install_skill); configure it for team deployments.  Internal calls
-	// (guards, preparers, formatters) are exempt — they are
-	// constructed programmatically by the host, not by the LLM.
+	// Internal calls (guards, preparers, formatters) are built by the host and skip the permission check.
 	if call.FromLLM && actorID != "" && o.permissionChecker != nil && call.Plugin != o.permissionPluginName {
 		allowed, err := o.permissionChecker.Allowed(ctx, actorID, call.Plugin)
 		if err != nil {
@@ -4110,13 +3892,7 @@ func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchSta
 		}
 	}
 
-	// Defense-in-depth: block plugins that are not allowed for this profile.
-	// In strict mode (WhoAmI plugins list) every plugin is checked; in non-strict
-	// mode only capabilities with AllowedGroups set are gated (pluginAllowed handles both).
-	// This mirrors buildSystemPrompt and protects against crafted tool calls.
-	// Internal calls (guards, preparers) are exempt: they are constructed
-	// programmatically by the host, not by the LLM, so they are trusted. This matches
-	// the exemptions already in place for UserOnly and rejectUnknownArgs below.
+	// Defense in depth against crafted calls: the plugin filter of buildSystemPrompt; internal calls are trusted.
 	if call.FromLLM {
 		if allowed := o.resolveAllowedPlugins(ctx); !o.pluginAllowed(capForCheck, allowed) {
 			slog.Warn("BLOCKED tool call for restricted plugin",
@@ -4167,21 +3943,7 @@ func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchSta
 			return o.answerUnloadedCall(ctx, unloaded, dispatchStart)
 		}, false
 	}
-	// Reject unknown args from LLM-originated calls. Without this, stray keys
-	// (e.g. Haiku emitting `message=` at top level instead of inside `args`)
-	// are silently dropped; the call reaches the plugin with empty args and
-	// fails later with an error the LLM can't trace back to its own mistake.
-	// Internal callers (permission checks, context preparers) are
-	// exempt — they construct calls programmatically and may legitimately use
-	// names outside the declared Parameters set. InjectContextArgs are not
-	// accepted from the LLM; the host injects them below.
-	// rejectUnknownArgs is pre-dispatch validation: emit
-	// tool_call_args_invalid (its own typed failure event) and return
-	// early. Unlike the policy refusals further up, no tool_call_result
-	// fires here — the dispatcher never ran, so there is no "result" to
-	// record. Consumer-side analytics count
-	//   extracted == not_found + args_invalid + result
-	// for orthogonality.
+	// Without this check stray keys are dropped and the call fails later; analytics rely on extracted = not_found + args_invalid + result.
 	if call.FromLLM && action != nil && len(call.Args) > 0 {
 		if err := rejectUnknownArgs(call, action); err != nil {
 			slog.Warn("BLOCKED LLM call with unknown args", "plugin", call.Plugin, "action", call.Action, "error", err.Error())
@@ -4300,26 +4062,7 @@ func (o *Orchestrator) emitRefusalResult(ctx context.Context, call ToolCall, err
 // don't drag KB-scale strings into the sessions row.
 const maxSessionTitleChars = 120
 
-// maybeGenerateTitle runs the background title-generation pass for a
-// session. Self-gating: no-op when the session already has a title, when
-// the session has no assistant message yet, when no LLM is wired, or when
-// the session has been deleted between Run spawning this goroutine and
-// it running. Spawned from Run via a deferred goroutine launch so the
-// first assistant message is durably stored by the time the goroutine
-// reads session state.
-//
-// Concurrency: uses the dedicated titleMux, NOT sessionMux. Title
-// generation must run in parallel with the next user turn — see the
-// titleMuxes comment on Orchestrator.
-//
-// Parent-id wiring: emits session_title_invoked first, then wraps ctx so
-// the provider's auto-emitted llm_request / llm_response (and the final
-// session_title_generated) all land under that parent. Mirrors the
-// compaction_started span.
-//
-// Cost attribution: no profile_usage row is written here. Title
-// generation is system overhead; per-customer cost remains visible via the
-// nested llm_response in session_events.
+// maybeGenerateTitle runs on titleMux, not sessionMux, so it overlaps the next turn; it writes no profile_usage row.
 func (o *Orchestrator) maybeGenerateTitle(ctx context.Context, sessionID string) {
 	if !o.sessionTitlesEnabled || o.llm == nil {
 		return
@@ -5117,15 +4860,7 @@ func deduplicateKnowledgeOutput(m provider.Message, seen map[uint64]bool) provid
 	return m
 }
 
-// isVisibleUserMessage reports whether m is the user's own visible turn: a real
-// user message, not a hidden system-injected note and not a compaction's
-// summary. Hidden notes (e.g. a background job's completion status delivered
-// via the inject path) are stored as role=user but are model-only; a summary is
-// stored as role=user but written by a model. Every derivation of "what the
-// user actually said" — reply-language detection, RAG query
-// enrichment — must exclude them through this one predicate, or a
-// machine-authored (often English) text would be mistaken for the user's words.
-// Only the model-facing prompt includes them.
+// Hidden notes and compaction summaries are stored as role=user but are not the user's words.
 func isVisibleUserMessage(m provider.Message) bool {
 	return m.Role == provider.RoleUser && m.Visibility != provider.VisibilityHidden && m.PromptType != provider.PromptTypeCompaction
 }
