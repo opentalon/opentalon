@@ -10,8 +10,8 @@ import (
 // confirmation exchanges — a narrated prompt row (prompt_type=tool_confirmation)
 // followed directly by its button reply row (prompt_type=confirmation_response) —
 // from the history fed to the model. Everything else survives untouched: prompts
-// still pending or amended (no reply row follows), pipeline plan confirmations
-// (prompt_type=confirmation), and every ordinary message. The regression this
+// still pending or amended (no reply row follows), exchanges whose prompt row
+// carries another prompt type, and every ordinary message. The regression this
 // guards: replayed prompt+reply pairs teach the model to imitate the gate and
 // ask "Shall I go ahead?" in plain text instead of calling the tool, stranding
 // multi-write turns (ai_eval multi/container_creation_keeps_context — identical
@@ -71,10 +71,10 @@ func TestStrip_UnresolvedPromptKept(t *testing.T) {
 	}
 }
 
-// TestStrip_PipelineExchangeKept: multi-step plan confirmations persist their
-// prompt with prompt_type=confirmation (not tool_confirmation), so the pair —
-// plan text AND its reply — stays in model history.
-func TestStrip_PipelineExchangeKept(t *testing.T) {
+// TestStrip_OtherPromptTypeExchangeKept: a prompt row of another prompt type
+// (here "confirmation", which stored history may still hold) is not a tool-call
+// confirmation, so the pair — prompt AND its reply — stays in model history.
+func TestStrip_OtherPromptTypeExchangeKept(t *testing.T) {
 	msgs := []provider.Message{
 		{Role: provider.RoleUser, Content: "Set up the new branch"},
 		{Role: provider.RoleAssistant, Content: "Plan: 1) create org-unit 2) create rooms. OK?", PromptType: "confirmation"},
@@ -84,7 +84,7 @@ func TestStrip_PipelineExchangeKept(t *testing.T) {
 	got := stripApprovedConfirmationExchanges(msgs)
 
 	if len(got) != 3 {
-		t.Fatalf("pipeline exchanges must stay intact, got %d: %+v", len(got), got)
+		t.Fatalf("an exchange of another prompt type must stay intact, got %d: %+v", len(got), got)
 	}
 }
 
