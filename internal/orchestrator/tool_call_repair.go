@@ -104,10 +104,10 @@ type repairToolCallRequest struct {
 }
 
 // repairResult is the corrector's structured verdict: either repaired
-// arguments (typed, as decoded from the model's JSON — numbers arrive as
-// json.Number so large ids survive) or an explicit abort with a reason.
+// arguments, as the wire strings of a ToolCall, or an explicit abort with a
+// reason.
 type repairResult struct {
-	RepairedArgs map[string]any
+	RepairedArgs map[string]string
 	Aborted      bool
 	AbortReason  string
 }
@@ -146,14 +146,18 @@ func repairToolCall(ctx context.Context, llm LLMClient, timeout time.Duration, r
 	if err != nil {
 		return repairResult{}, fmt.Errorf("repair tool call: %w", err)
 	}
+	return parseRepairResponse(resp.Content)
+}
+
+// parseRepairResponse reads the corrector's JSON verdict. UseNumber keeps a
+// numeric argument as written, so a large record id keeps its spelling.
+func parseRepairResponse(content string) (repairResult, error) {
 	var result struct {
 		RepairedArgs map[string]any `json:"repaired_args"`
 		Abort        bool           `json:"abort"`
 		Reason       string         `json:"reason"`
 	}
-	// UseNumber keeps numeric arg values as json.Number so large record ids
-	// don't collapse into float64 scientific notation on the way back out.
-	dec := json.NewDecoder(strings.NewReader(extractJSON(resp.Content)))
+	dec := json.NewDecoder(strings.NewReader(extractJSON(content)))
 	dec.UseNumber()
 	if err := dec.Decode(&result); err != nil {
 		return repairResult{}, fmt.Errorf("repair tool call parse: %w", err)
@@ -164,7 +168,34 @@ func repairToolCall(ctx context.Context, llm LLMClient, timeout time.Duration, r
 	if len(result.RepairedArgs) == 0 {
 		return repairResult{}, fmt.Errorf("repair tool call: corrector returned neither repaired_args nor abort")
 	}
-	return repairResult{RepairedArgs: result.RepairedArgs}, nil
+	args, err := repairArgsToWire(result.RepairedArgs)
+	if err != nil {
+		return repairResult{}, fmt.Errorf("repair tool call parse: %w", err)
+	}
+	return repairResult{RepairedArgs: args}, nil
+}
+
+// repairArgsToWire converts the decoded arguments to the wire strings the
+// plugin protocol carries: a string as is, any other value as JSON, so a
+// number keeps its spelling and an array or object keeps its structure. A
+// null value or an empty key is left out.
+func repairArgsToWire(args map[string]any) (map[string]string, error) {
+	out := make(map[string]string, len(args))
+	for k, v := range args {
+		if k == "" || v == nil {
+			continue
+		}
+		if s, ok := v.(string); ok {
+			out[k] = s
+			continue
+		}
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = string(b)
+	}
+	return out, nil
 }
 
 // isRepairableToolResult reports whether a failed tool result may enter the
@@ -269,7 +300,7 @@ func (o *Orchestrator) maybeRepairToolCall(
 				"plugin", call.Plugin, "action", call.Action, "attempt", attempt, "reason", res.AbortReason)
 			return call, failed, false
 		}
-		repairedArgs := typedArgsToWire(res.RepairedArgs)
+		repairedArgs := res.RepairedArgs
 		// Mechanical form-only guard: unknown-key renames and restructures
 		// pass, any changed/added/removed value — or a value moved away
 		// from a key that keeps its name — fails. This is the safety core:

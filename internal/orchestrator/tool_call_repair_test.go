@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -1031,7 +1032,7 @@ func TestRepairToolCallRequestAndResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Aborted || got.RepairedArgs["responsible_user_id"] != "131349" ||
-		got.RepairedArgs["item_id"] != json.Number("12345678901234567") {
+		got.RepairedArgs["item_id"] != "12345678901234567" {
 		t.Errorf("result = %+v, want the repaired args with the id as written", got)
 	}
 	req := llm.requests[0]
@@ -1067,6 +1068,27 @@ func TestRepairToolCallMarkdownWrapped(t *testing.T) {
 		time.Second, repairToolCallRequest{ErrorText: "Invalid params"})
 	if err != nil || got.Aborted || got.RepairedArgs["a"] != "1" {
 		t.Errorf("result = %+v, %v; want repaired_args a=1", got, err)
+	}
+}
+
+// The corrector's decoded arguments reach the wire as strings: a string as
+// is, a number as written, a boolean, array or object as JSON; a null value
+// and an empty key are left out.
+func TestParseRepairResponseArgsToWire(t *testing.T) {
+	got, err := parseRepairResponse(`{"repaired_args": {
+		"query": "name:Forklift", "blank": "", "item_id": 2037838, "big_id": 12345678901234567,
+		"ratio": 1.50, "scaled": 1e3, "published": true, "draft": false,
+		"fields": ["id", 2, null], "filter": {"k": "v", "n": 1.0}, "optional": null, "": "x"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"query": "name:Forklift", "blank": "", "item_id": "2037838", "big_id": "12345678901234567",
+		"ratio": "1.50", "scaled": "1e3", "published": "true", "draft": "false",
+		"fields": `["id",2,null]`, "filter": `{"k":"v","n":1.0}`,
+	}
+	if !maps.Equal(got.RepairedArgs, want) {
+		t.Errorf("RepairedArgs = %v, want %v", got.RepairedArgs, want)
 	}
 }
 
