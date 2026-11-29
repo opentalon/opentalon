@@ -94,40 +94,13 @@ type redisLocker struct {
 	disableHeartbeat bool
 }
 
-// Option adjusts a Redis-backed Locker.
-type Option func(*redisLocker)
-
-// WithTTL sets the lease TTL (default 30s). The heartbeat renews every
-// ttl/3, so this is also the upper bound on how long a crashed holder can
-// block a session.
-func WithTTL(d time.Duration) Option {
-	return func(r *redisLocker) {
-		if d > 0 {
-			r.ttl = d
-		}
-	}
-}
-
-// WithPollInterval sets how often a waiter retries acquisition (default 250ms).
-func WithPollInterval(d time.Duration) Option {
-	return func(r *redisLocker) {
-		if d > 0 {
-			r.pollInterval = d
-		}
-	}
-}
-
 // NewRedis creates a Locker backed by Redis for multi-pod deployments.
-func NewRedis(client redis.UniversalClient, opts ...Option) Locker {
-	r := &redisLocker{
+func NewRedis(client redis.UniversalClient) Locker {
+	return &redisLocker{
 		client:       client,
 		ttl:          defaultTTL,
 		pollInterval: defaultPollInterval,
 	}
-	for _, opt := range opts {
-		opt(r)
-	}
-	return r
 }
 
 func (r *redisLocker) Lock(ctx context.Context, sessionKey string) (func(), error) {

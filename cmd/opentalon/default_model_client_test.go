@@ -175,7 +175,7 @@ func TestDefaultModelClient_FallbackSendsItsOwnEffortAndMaxTokens(t *testing.T) 
 			hg := provider.NewHealthGatedProvider(context.Background(), []provider.ProviderEntry{
 				{Prov: primary, Model: "primary-model"},
 				{Prov: fallback, Model: "claude-x"},
-			}, nil, provider.HealthGateConfig{}, nil)
+			}, nil, provider.HealthGateConfig{}, nil, nil)
 			c := &defaultModelClient{provider: hg, model: "primary-model"}
 
 			_, err := c.Complete(context.Background(), &provider.CompletionRequest{
@@ -240,7 +240,7 @@ func TestDefaultModelClient_StreamFallbackSendsItsOwnMaxTokens(t *testing.T) {
 			hg := provider.NewHealthGatedProvider(context.Background(), []provider.ProviderEntry{
 				{Prov: primary, Model: "primary-model"},
 				{Prov: fallback, Model: "gpt-oss-120b"},
-			}, nil, provider.HealthGateConfig{}, nil)
+			}, nil, provider.HealthGateConfig{}, nil, nil)
 			c := &defaultModelClient{provider: hg, model: "primary-model"}
 
 			stream, err := c.Stream(context.Background(), &provider.CompletionRequest{

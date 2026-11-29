@@ -187,14 +187,6 @@ func (m *Manager) registerChannelTools(channelID string, tools []pkg.ToolDefinit
 	return requestpkg.Register(m.toolRegistry, sets)
 }
 
-// Unload deregisters a channel and stops its process.
-func (m *Manager) Unload(name string) error {
-	if err := m.registry.Deregister(name); err != nil {
-		return err
-	}
-	return m.connector.StopProcess(name)
-}
-
 // StopAll shuts down all channels and their subprocesses.
 func (m *Manager) StopAll() {
 	m.registry.StopAll()

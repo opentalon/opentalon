@@ -257,7 +257,7 @@ func TestStoreNote_WaitsForATurnOnAnotherPod(t *testing.T) {
 		client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
 		t.Cleanup(func() { _ = client.Close() })
 		lease := func() sessionlock.Locker {
-			return sessionlock.NewRedis(client, sessionlock.WithPollInterval(10*time.Millisecond))
+			return sessionlock.NewRedis(client)
 		}
 		paused := &pausingStore{noteSessions: shared, paused: make(chan struct{}), resume: make(chan struct{})}
 		registry := NewToolRegistry()

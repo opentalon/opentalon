@@ -94,7 +94,6 @@ const (
 	TypeToolCallNotFound    = "tool_call_not_found"
 	TypeLLMRefused          = "llm_refused"
 	TypeLLMError            = "llm_error"
-	TypeError               = "error"
 
 	// Closing.
 	// turn_finished is the turn's terminal bracket, paired with the
@@ -104,8 +103,7 @@ const (
 	// the single event a consumer can watch to know "the assistant is done
 	// with this turn" without reconstructing turn boundaries from the
 	// interior event stream.
-	TypeTurnFinished  = "turn_finished"
-	TypeScoreComputed = "score_computed"
+	TypeTurnFinished = "turn_finished"
 )
 
 // AllEventTypes is the canonical list of every Type* constant above. It is
@@ -151,9 +149,7 @@ var AllEventTypes = []string{
 	TypeToolCallNotFound,
 	TypeLLMRefused,
 	TypeLLMError,
-	TypeError,
 	TypeTurnFinished,
-	TypeScoreComputed,
 }
 
 // knownEventTypes is the set form of AllEventTypes, built once.
@@ -173,29 +169,11 @@ func IsKnownEventType(t string) bool {
 	return ok
 }
 
-// PromptSnapshotKind values for prompt_snapshots.kind. knowledge_article
-// is added by RFC #249: per-turn-injected knowledge bodies are stored
-// content-addressed alongside the existing system_prompt / tool_description
-// entries, so consumers resolve them through the same /prompt-snapshots
-// endpoint.
+// PromptSnapshotKind values for prompt_snapshots.kind.
 const (
 	PromptKindSystemPrompt       = "system_prompt"
 	PromptKindServerInstructions = "server_instructions"
 	PromptKindToolDescription    = "tool_description"
-	// PromptKindKnowledgeArticle is reserved for the content-addressed
-	// body of one [knowledge_context] block. The constant + payload
-	// kind value ship now so consumers can resolve the SHA carried in
-	// TurnStartPayload.InjectedKnowledge[].ContentSHA256 via the
-	// /prompt-snapshots endpoint once a producer exists. No orchestrator-
-	// side producer ships in RFC #249's initial scope — the bodies
-	// still live inline in the user message's [knowledge_context]
-	// envelope (parseable via internal/orchestrator's KC helpers), and
-	// reviewer-side rendering today resolves bodies that way. A
-	// snapshot-writer (orchestrator-side at dedup-injection time OR
-	// plugin-side at retrieval time) is tracked as a follow-up so
-	// existing call-sites don't pay a write per turn before consumers
-	// actually need it.
-	PromptKindKnowledgeArticle = "knowledge_article"
 )
 
 // PreparerDecisionMode values for PreparerDecisionPayload.Mode.
@@ -324,15 +302,8 @@ type ToolRef struct {
 }
 
 // KnowledgeRef is the turn_start reference back to one knowledge article
-// injected into this turn's [knowledge_context] envelope. ContentSHA256
-// participates in the same content-addressed prompt_snapshots store as
-// SystemPromptSHA256 / DescSHA256 — once a producer writes a
-// PromptKindKnowledgeArticle snapshot, consumers can resolve the body
-// via /prompt-snapshots?sha=… without re-running RAG retrieval. Today
-// the snapshot writer for that kind is deferred (see the comment on
-// PromptKindKnowledgeArticle); the reference itself is durable
-// regardless, and the bodies remain readable inline in the user
-// message's [knowledge_context] block.
+// injected into this turn's [knowledge_context] envelope. The bodies stay
+// readable inline in the user message's [knowledge_context] block.
 type KnowledgeRef struct {
 	ArticleID     string `json:"article_id"`
 	ContentSHA256 string `json:"content_sha256"`
@@ -573,9 +544,7 @@ type ToolRetrievalHit struct {
 // compatibility step.
 const ToolRetrievalVersion = 2
 
-// KnowledgeRetrievalPayload — Weaviate-backed knowledge-base RAG. Each
-// hit carries a content_sha256 so consumers can resolve the body via the
-// prompt_snapshots store (kind=knowledge_article). RFC #249.
+// KnowledgeRetrievalPayload — Weaviate-backed knowledge-base RAG. RFC #249.
 type KnowledgeRetrievalPayload struct {
 	Header
 	Query            string                  `json:"query"`
@@ -949,25 +918,3 @@ type LLMErrorPayload struct {
 }
 
 const LLMErrorVersion = 1
-
-// ErrorPayload — generic catch-all. Prefer a typed variant above when one
-// exists; use Error only when none fits.
-type ErrorPayload struct {
-	Header
-	Where   string `json:"where"`
-	Message string `json:"message"`
-}
-
-const ErrorVersion = 1
-
-// ScoreComputedPayload — written by the score worker (separate ticket).
-// Reasoning is informational free text; the numeric score plus
-// rubric_version are the analytics fields.
-type ScoreComputedPayload struct {
-	Header
-	Score         float64 `json:"score"`
-	RubricVersion string  `json:"rubric_version"`
-	Reasoning     string  `json:"reasoning,omitempty"`
-}
-
-const ScoreComputedVersion = 1

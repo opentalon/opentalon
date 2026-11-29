@@ -13,7 +13,7 @@ import (
 func newTestTool(t *testing.T) *SchedulerTool {
 	t.Helper()
 	runner := &fakeRunner{}
-	sched := New(runner, nil, "")
+	sched := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := sched.Start(nil); err != nil {
 		t.Fatal(err)
 	}

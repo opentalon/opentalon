@@ -21,11 +21,6 @@ func FromContext(ctx context.Context) *Logger {
 	return &Logger{traceID: TraceID(ctx)}
 }
 
-// New returns a Logger with an explicit trace_id.
-func New(traceID string) *Logger {
-	return &Logger{traceID: traceID}
-}
-
 func (l *Logger) attrs() []any {
 	if l.traceID != "" {
 		return []any{"trace_id", l.traceID}

@@ -415,7 +415,7 @@ Model fields:
 | `input` | no | Supported input types (`[text]`, `[text, image]`) |
 | `context_window` | no | Max context size in tokens |
 | `max_tokens` | no | Max output tokens |
-| `cost.input` | no | Cost per 1M input tokens, in the provider's [`currency`](#currency). Used by smart router |
+| `cost.input` | no | Cost per 1M input tokens, in the provider's [`currency`](#currency) |
 | `cost.output` | no | Cost per 1M output tokens, in the provider's `currency` |
 | `cost.cache_write` | no | Cost per 1M tokens written to the prompt cache, in the provider's `currency`. Required with `prompt_cache: true` when the model has a cost |
 | `cost.cache_read` | no | Cost per 1M tokens read from the prompt cache, in the provider's `currency`. Required like `cache_write` |
@@ -485,42 +485,12 @@ models:
   other than the five levels on such a model fails loading the config with
   an error naming the model.
 
-## Smart Routing
+## Routing
 
-The catalog assigns **weights** to models. Higher weight = cheaper = tried first:
-
-```yaml
-models:
-  catalog:
-    anthropic/claude-haiku-4:
-      alias: haiku
-      weight: 90          # cheapest, tried first
-    anthropic/claude-sonnet-4:
-      alias: sonnet
-      weight: 50          # mid-tier
-    anthropic/claude-opus-4-6:
-      alias: opus
-      weight: 10          # most expensive, last resort
-    openai/gpt-5.2:
-      alias: gpt52
-      weight: 40
-```
-
-How it works:
-1. Cheap models (high weight) are tried first
-2. If the user rejects the response (regenerates, says "try again"), OpenTalon escalates to the next model
-3. Over time, the router learns which model works best for which task type
-
-### Pinning models to task types
-
-If you already know what works best:
-
-```yaml
-routing:
-  pin:
-    code: anthropic/claude-sonnet-4     # always use Sonnet for code
-    chat: anthropic/claude-haiku-4      # Haiku is fine for chat
-```
+`models.catalog` lists models as `<provider>/<model>: {}`. A routing
+reference without a model part (`routing.primary: deepseek`) takes the
+provider's first `models` entry, or, when the provider lists no models, one
+of its catalog entries.
 
 ### Failover chain
 
@@ -534,6 +504,8 @@ routing:
     - openai/gpt-5.2
     - anthropic/claude-opus-4-6
 ```
+
+A request a fallback serves records one `model_switch` event in its session: `from` is the primary and `to` the fallback that served it, both as `<provider>/<model>`; `reason` is `primary_failed` when the primary failed during that request and `primary_unhealthy` when it was already marked unhealthy and not tried first.
 
 ### Model from the profile
 
@@ -620,18 +592,6 @@ While a provider is marked unhealthy:
 - A provider that cannot stream (`anthropic-messages`) is not marked for it;
   its non-streaming call serves the round.
 
-### Affinity learning
-
-Enable this to let the router learn from user feedback:
-
-```yaml
-routing:
-  affinity:
-    enabled: true
-    store: ~/.opentalon/affinity.json
-    decay_days: 30        # forget old preferences after 30 days
-```
-
 ## API Keys & Secrets
 
 **Never hardcode secrets.** Always use environment variables:
@@ -651,29 +611,9 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 export OPENAI_API_KEY="sk-..."
 ```
 
-For multiple keys per provider (round-robin on rate limits):
-
-```bash
-export ANTHROPIC_API_KEY_1="sk-ant-key1..."
-export ANTHROPIC_API_KEY_2="sk-ant-key2..."
-```
-
-## Auth Cooldowns
-
-When a provider returns rate limit errors, OpenTalon backs off automatically:
-
-```yaml
-auth:
-  cooldowns:
-    initial: 1m           # first cooldown: 1 minute
-    max: 1h               # max cooldown: 1 hour
-    multiplier: 5          # each consecutive failure: 5x longer
-    billing_max_hours: 24  # billing/credit errors: up to 24h
-```
-
 ## State Directory
 
-All runtime data (sessions, affinity, scheduler jobs) is stored here:
+All runtime data (sessions, scheduler jobs) is stored here:
 
 ```yaml
 state:
@@ -886,34 +826,15 @@ models:
             output: 0
 
   catalog:
-    anthropic/claude-haiku-4:
-      alias: haiku
-      weight: 90
-    anthropic/claude-sonnet-4:
-      alias: sonnet
-      weight: 50
-    openai/gpt-5.2:
-      alias: gpt52
-      weight: 40
+    anthropic/claude-haiku-4: {}
+    anthropic/claude-sonnet-4: {}
+    openai/gpt-5.2: {}
 
 routing:
   primary: anthropic/claude-haiku-4
   fallbacks:
     - anthropic/claude-sonnet-4
     - openai/gpt-5.2
-  pin:
-    code: anthropic/claude-sonnet-4
-  affinity:
-    enabled: true
-    store: ~/.opentalon/affinity.json
-    decay_days: 30
-
-auth:
-  cooldowns:
-    initial: 1m
-    max: 1h
-    multiplier: 5
-    billing_max_hours: 24
 
 state:
   data_dir: ~/.opentalon

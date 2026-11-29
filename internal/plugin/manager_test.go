@@ -158,7 +158,7 @@ func TestWatchProcessStopsGatewayOnExit(t *testing.T) {
 		t.Fatalf("startGateway: %v", err)
 	}
 	gw.startServing()
-	addr := gw.addr()
+	addr := gw.lis.Addr().String()
 
 	proc := &Process{exited: make(chan struct{})}
 
@@ -222,14 +222,14 @@ func TestManagerDefersGatewayServingUntilCallbackHandlerSet(t *testing.T) {
 
 	earlyCtx, earlyCancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer earlyCancel()
-	early := dialGateway(t, gw.addr())
+	early := dialGateway(t, gw.lis.Addr().String())
 	if _, err := early.Execute(earlyCtx, &pluginpb.ToolCallRequest{Id: "early"}); err == nil {
 		t.Fatal("Execute succeeded before SetCallbackHandler; gateway must not accept connections yet")
 	}
 
 	m.SetCallbackHandler(&recordingCallbackHandler{})
 
-	rpc := dialGateway(t, gw.addr())
+	rpc := dialGateway(t, gw.lis.Addr().String())
 	resp, err := rpc.Execute(ctx, &pluginpb.ToolCallRequest{Id: "g1", Args: map[string]string{"text": "hi"}})
 	if err != nil {
 		t.Fatalf("Execute after SetCallbackHandler: %v", err)

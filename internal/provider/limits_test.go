@@ -113,7 +113,7 @@ func TestLLMResponseOfAFallbackCarriesTheFallbacksLimits(t *testing.T) {
 	hg := NewHealthGatedProvider(context.Background(), []ProviderEntry{
 		{Prov: primary, Model: "m"},
 		{Prov: fallback, Model: "claude-x"},
-	}, nil, HealthGateConfig{}, nil)
+	}, nil, HealthGateConfig{}, nil, nil)
 
 	call(t, hg, false)
 

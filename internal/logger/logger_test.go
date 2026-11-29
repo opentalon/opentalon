@@ -60,13 +60,13 @@ func TestFromContext(t *testing.T) {
 }
 
 func TestLoggerAttrs(t *testing.T) {
-	l := New("abc")
+	l := FromContext(WithTraceID(context.Background(), "abc"))
 	attrs := l.attrs()
 	if len(attrs) != 2 || attrs[0] != "trace_id" || attrs[1] != "abc" {
 		t.Errorf("unexpected attrs: %v", attrs)
 	}
 
-	l2 := New("")
+	l2 := FromContext(context.Background())
 	if l2.attrs() != nil {
 		t.Error("empty trace_id should return nil attrs")
 	}
@@ -99,7 +99,7 @@ func TestLoggerOutputIncludesTraceID(t *testing.T) {
 	handler := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
 	slog.SetDefault(slog.New(handler))
 
-	l := New("trace-xyz")
+	l := FromContext(WithTraceID(context.Background(), "trace-xyz"))
 	l.Info("hello", "key", "val")
 
 	out := buf.String()

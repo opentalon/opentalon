@@ -157,15 +157,3 @@ type CheckResult struct {
 	Kind    string
 	Message string
 }
-
-type WorkflowStep struct {
-	Plugin string `yaml:"plugin"`
-	Action string `yaml:"action"`
-	Order  int    `yaml:"order"`
-}
-
-type Workflow struct {
-	Trigger string         `yaml:"trigger"`
-	Steps   []WorkflowStep `yaml:"steps"`
-	Outcome string         `yaml:"outcome"`
-}

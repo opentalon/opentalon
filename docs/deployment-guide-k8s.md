@@ -124,9 +124,7 @@ models:
             output: 4.00
 
   catalog:
-    anthropic/claude-haiku-4-5-20251001:
-      alias: haiku
-      weight: 100
+    anthropic/claude-haiku-4-5-20251001: {}
 
 routing:
   primary: anthropic/claude-haiku-4-5-20251001
@@ -672,16 +670,12 @@ Point `base_url` at the Ollama service in your cluster. No API key needed.
 
 #### Model Catalog and Routing
 
-After defining providers, set up the catalog (aliases, weights) and routing (primary, fallback chain):
+After defining providers, set up the catalog and routing (primary, fallback chain):
 
 ```yaml
   catalog:
-    anthropic/claude-haiku-4-5-20251001:
-      alias: haiku
-      weight: 100
-    deepseek/deepseek-chat:
-      alias: deepseek
-      weight: 80
+    anthropic/claude-haiku-4-5-20251001: {}
+    deepseek/deepseek-chat: {}
 
 routing:
   primary: anthropic/claude-haiku-4-5-20251001
