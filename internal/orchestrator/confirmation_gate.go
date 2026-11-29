@@ -17,7 +17,6 @@ type ConfirmationConfig struct {
 	ClassifierEnabled bool
 }
 
-// enabled reports whether the confirmation check is configured.
 func (c ConfirmationConfig) enabled() bool {
 	return c.Plugin != "" && c.Action != ""
 }

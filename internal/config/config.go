@@ -595,9 +595,6 @@ func (p *ProviderConfig) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-// decodeConfig decodes data into cfg and rejects, with its line, every key
-// that the configuration types do not declare, together with the decoder's
-// own type errors.
 func decodeConfig(data []byte, cfg *Config) error {
 	var root yaml.Node
 	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&root); err != nil {
@@ -621,14 +618,12 @@ func decodeConfig(data []byte, cfg *Config) error {
 	return &yaml.TypeError{Errors: unknown}
 }
 
-// unknownKeys lists the keys of the document root that t does not declare,
-// as yaml.v3's KnownFields reports them. That option does not reach
-// yaml.Node.Decode, which every section that decodes itself calls, so the
-// whole tree is walked here instead.
+// yaml.v3's KnownFields does not reach yaml.Node.Decode, which every section
+// that decodes itself calls, so the whole tree is walked instead.
 func unknownKeys(root *yaml.Node, t reflect.Type) []string {
 	w := keyWalk{active: map[walkStep]bool{}}
 	if len(root.Content) == 1 {
-		w.walk(root.Content[0], t, nil)
+		w.walk(root.Content[0], t)
 	}
 	return w.unknown
 }
@@ -648,9 +643,7 @@ type walkStep struct {
 // A StrictBool reads any node as its value and reports a wrong one itself.
 var strictBoolType = reflect.TypeOf(StrictBool{})
 
-// walk follows n into t as the decoder does; seen holds the keys a merge may
-// no longer set.
-func (w *keyWalk) walk(n *yaml.Node, t reflect.Type, seen map[string]bool) {
+func (w *keyWalk) walk(n *yaml.Node, t reflect.Type) {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -666,39 +659,33 @@ func (w *keyWalk) walk(n *yaml.Node, t reflect.Type, seen map[string]bool) {
 	switch {
 	case n.Kind == yaml.SequenceNode && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array):
 		for _, item := range n.Content {
-			w.walk(item, t.Elem(), nil)
+			w.walk(item, t.Elem())
 		}
 	case n.Kind == yaml.MappingNode && (t.Kind() == reflect.Struct || t.Kind() == reflect.Map) && !hasDuplicateKeys(n):
-		w.mapping(n, t, seen)
+		w.mapping(n, t)
 	}
 }
 
-// mapping checks the keys of n against the struct t, or the values of n
-// against the element type of the map t, then walks what n merges in.
-func (w *keyWalk) mapping(n *yaml.Node, t reflect.Type, seen map[string]bool) {
+// Unlike yaml.v3, a key a merge brings in is checked also where the mapping
+// sets that key itself, so a misspelt merged key always stops the start.
+func (w *keyWalk) mapping(n *yaml.Node, t reflect.Type) {
 	var fields map[string]reflect.Type
 	if t.Kind() == reflect.Struct {
 		fields = yamlFields(t)
 	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k, v := n.Content[i], n.Content[i+1]
-		name, ok := keyName(k)
-		if isMergeKey(k) || !ok || seen[name] {
-			continue
+		if isMergeKey(k) {
+			w.merge(v, t)
+		} else if name, ok := keyName(k); ok {
+			w.entry(k, v, name, t, fields)
 		}
-		if seen != nil {
-			seen[name] = true
-		}
-		w.entry(k, v, name, t, fields)
-	}
-	if merge := mergeValue(n); merge != nil {
-		w.merge(n, merge, t, seen)
 	}
 }
 
 func (w *keyWalk) entry(k, v *yaml.Node, name string, t reflect.Type, fields map[string]reflect.Type) {
 	if t.Kind() == reflect.Map {
-		w.walk(v, t.Elem(), nil)
+		w.walk(v, t.Elem())
 		return
 	}
 	ft, ok := fields[name]
@@ -706,26 +693,16 @@ func (w *keyWalk) entry(k, v *yaml.Node, name string, t reflect.Type, fields map
 		w.unknown = append(w.unknown, fmt.Sprintf("line %d: field %s not found in type %s", k.Line, name, t))
 		return
 	}
-	w.walk(v, ft, nil)
+	w.walk(v, ft)
 }
 
-// merge walks the mappings that parent merges in. As in yaml.v3, a key of
-// parent or of an earlier merged mapping is not read again further down.
-func (w *keyWalk) merge(parent, merge *yaml.Node, t reflect.Type, seen map[string]bool) {
-	if seen == nil {
-		seen = map[string]bool{}
-		for i := 0; i+1 < len(parent.Content); i += 2 {
-			if name, ok := keyName(parent.Content[i]); ok {
-				seen[name] = true
-			}
-		}
-	}
+func (w *keyWalk) merge(merge *yaml.Node, t reflect.Type) {
 	sources := []*yaml.Node{merge}
 	if merge.Kind == yaml.SequenceNode {
 		sources = merge.Content
 	}
 	for _, m := range sources {
-		w.walk(m, t, seen)
+		w.walk(m, t)
 	}
 }
 
@@ -741,15 +718,6 @@ func keyName(k *yaml.Node) (string, bool) {
 
 func isMergeKey(k *yaml.Node) bool {
 	return k.Kind == yaml.ScalarNode && k.Value == "<<" && (k.Tag == "" || k.Tag == "!" || k.ShortTag() == "!!merge")
-}
-
-func mergeValue(n *yaml.Node) *yaml.Node {
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		if isMergeKey(n.Content[i]) {
-			return n.Content[i+1]
-		}
-	}
-	return nil
 }
 
 // hasDuplicateKeys reports a mapping that yaml.v3 rejects before it reads

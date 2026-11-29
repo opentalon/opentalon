@@ -1158,6 +1158,20 @@ func TestParseChecksTheKeysAMergeBringsIn(t *testing.T) {
 		{"merge sequence", `orchestrator:
   <<: [{max_concurrent_sessions: 2}, {max_sessions: 3}]
 `, "line 2: field max_sessions not found in type config.OrchestratorConfig"},
+		{"merged map entry under a numeric name the map also sets", `plugins:
+  1: {}
+  <<: {1: {enabld: true}}
+`, "line 3: field enabld not found in type config.PluginConfig"},
+		{"merged provider setting the provider also sets", `models:
+  providers:
+    p:
+      retry: {max_attempts: 3}
+      <<: {retry: {max_attempt: 2}}
+`, "line 5: field max_attempt not found in type config.RetryConfig"},
+		{"merged setting the block also sets", `orchestrator:
+  repair: {enabled: true}
+  <<: {repair: {enabeld: true}}
+`, "line 3: field enabeld not found in type config.RepairOrchestratorConfig"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := Parse([]byte(c.yaml))
