@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 )
@@ -73,7 +74,7 @@ func assertNudgedAfter(t *testing.T, llm *scriptedLLM, round int, answer string)
 		t.Errorf("round %d: second-to-last message = %s %q, want the rejected assistant answer %q",
 			round, prev.Role, prev.Content, answer)
 	}
-	if last.Role != provider.RoleUser || last.Content != phantomCompletionNudge {
+	if last.Role != provider.RoleUser || last.Content != prompts.OrchestratorPhantomCompletion {
 		t.Errorf("round %d: last message = %s %q, want the phantom-completion nudge", round, last.Role, last.Content)
 	}
 }
@@ -134,8 +135,8 @@ func TestPhantomGuard_NudgesAnnouncedAction(t *testing.T) {
 		"Your answer ends the turn",                    // why an announcement is false
 		"only if it neither claims nor announces an action",
 	} {
-		if !strings.Contains(phantomCompletionNudge, want) {
-			t.Errorf("nudge must contain %q, got %q", want, phantomCompletionNudge)
+		if !strings.Contains(prompts.OrchestratorPhantomCompletion, want) {
+			t.Errorf("nudge must contain %q, got %q", want, prompts.OrchestratorPhantomCompletion)
 		}
 	}
 }

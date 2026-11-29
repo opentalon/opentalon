@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/opentalon/opentalon/internal/prompts"
 )
 
 // load_tools is the orchestrator-owned discovery meta-tool. The system
@@ -62,33 +64,6 @@ type loadToolsResult struct {
 	Failed      []string `json:"failed,omitempty"`
 	Instruction string   `json:"instruction,omitempty"`
 }
-
-// loadToolsContinueInstruction rides along in every successful load_tools
-// result (see loadToolsResult.Instruction). Wording matters: "call the
-// loaded tool next" alone only moved the premature stop one hop later (the
-// model resolved an id via a lookup, then quit) — so it explicitly demands
-// completion of the whole request.
-const loadToolsContinueInstruction = "Loaded tools are callable NOW. Keep executing the user's ORIGINAL " +
-	"request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) " +
-	"is not done: follow it with the call the request actually asked for. Never end the turn to report " +
-	"loaded tools or to ask in free text whether to proceed; write tools trigger the system's own " +
-	"confirmation when called."
-
-// phantomCompletionNudge is injected once per turn when the model loaded a
-// write tool, never attempted any write, and tried to end the turn in plain
-// text (see the guard in Run's calls==nil branch). Three legitimate ways out,
-// one illegitimate: reporting the action as done — or announcing it as under
-// way or imminent ("I will now run the deletion"), which is just as false
-// because the plain-text answer ends the turn and nothing runs after it. The
-// last sentence keeps an honest clarifying question cheap — the model just
-// repeats it — but only when the answer neither claims nor announces an action.
-const phantomCompletionNudge = "[system] Re-check your answer before it is sent: you prepared a write " +
-	"action this turn but no write was executed — nothing has been created, changed, assigned or deleted. " +
-	"Your answer ends the turn, so nothing more will run after it. If it reports such an action as done, " +
-	"or says it is being done or is about to be done, that is false. Either perform the action now by " +
-	"calling the tool (the system will ask the user to confirm it), or correct your answer to say what is " +
-	"still open. If something is unclear or missing, ask the user. Send your answer again unchanged only " +
-	"if it neither claims nor announces an action, for example when it is just a question."
 
 // loadedAnyWriteTool reports whether a successful load_tools result payload
 // loaded at least one non-read-only action. Feeds the phantom-completion
@@ -155,7 +130,7 @@ func (e *loadToolsExecutor) Execute(ctx context.Context, call ToolCall) ToolResu
 		Failed: failed,
 	}
 	if payload.Ready {
-		payload.Instruction = loadToolsContinueInstruction
+		payload.Instruction = prompts.LoadToolsContinue
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {

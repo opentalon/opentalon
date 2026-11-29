@@ -47,6 +47,64 @@ var OrchestratorOutputFormat string
 //go:embed orchestrator_subprocess.txt
 var OrchestratorSubprocess string
 
+//go:embed orchestrator_answer_latest.txt
+var orchestratorAnswerLatestRaw string
+
+// OrchestratorAnswerLatest joins the per-round system segment once the
+// conversation has earlier turns: answer only the latest message.
+var OrchestratorAnswerLatest = strings.TrimRight(orchestratorAnswerLatestRaw, "\n")
+
+//go:embed orchestrator_empty_reply.txt
+var orchestratorEmptyReplyRaw string
+
+// OrchestratorEmptyReply is what the agent loop tells the model after a reply
+// with neither text nor a tool call. It also allows a plain answer: a model
+// whose task is already done must not be pushed into repeating a write.
+var OrchestratorEmptyReply = strings.TrimRight(orchestratorEmptyReplyRaw, "\n")
+
+//go:embed orchestrator_wrong_tool_name.txt
+var orchestratorWrongToolNameRaw string
+
+// OrchestratorWrongToolName answers a model's call whose tool name is not
+// plugin__action.
+var OrchestratorWrongToolName = strings.TrimRight(orchestratorWrongToolNameRaw, "\n")
+
+//go:embed orchestrator_repeated_call.txt
+var orchestratorRepeatedCallRaw string
+
+// OrchestratorRepeatedCall stops a model that repeats a tool call it already
+// made: it asks for an answer from what the turn already has.
+var OrchestratorRepeatedCall = strings.TrimRight(orchestratorRepeatedCallRaw, "\n")
+
+//go:embed orchestrator_phantom_completion.txt
+var orchestratorPhantomCompletionRaw string
+
+// OrchestratorPhantomCompletion is injected once per turn when the model
+// loaded a write tool, never attempted any write, and tried to end the turn in
+// plain text. Three legitimate ways out, one illegitimate: reporting the
+// action as done — or announcing it as under way or imminent ("I will now run
+// the deletion"), which is just as false because the plain-text answer ends
+// the turn and nothing runs after it. The last sentence keeps an honest
+// clarifying question cheap — the model just repeats it — but only when the
+// answer neither claims nor announces an action.
+var OrchestratorPhantomCompletion = strings.TrimRight(orchestratorPhantomCompletionRaw, "\n")
+
+//go:embed orchestrator_tool_catalog.txt
+var orchestratorToolCatalogRaw string
+
+// OrchestratorToolCatalog heads the system prompt's catalog of tools that are
+// not loaded yet; the placeholder {{load_tools}} takes the load tool's name.
+var OrchestratorToolCatalog = strings.TrimRight(orchestratorToolCatalogRaw, "\n")
+
+//go:embed load_tools_continue.txt
+var loadToolsContinueRaw string
+
+// LoadToolsContinue rides along in every successful load_tools result.
+// Wording matters: "call the loaded tool next" alone only moved the premature
+// stop one hop later (the model resolved an id via a lookup, then quit) — so
+// it explicitly demands completion of the whole request.
+var LoadToolsContinue = strings.TrimRight(loadToolsContinueRaw, "\n")
+
 //go:embed orchestrator_knowledge_instructions.txt
 var orchestratorKnowledgeInstructionsRaw string
 
@@ -88,6 +146,34 @@ var OrchestratorSpokenReply string
 //go:embed confirmation_spoken_question.txt
 var ConfirmationSpokenQuestion string
 
+//go:embed confirmation_narrate.txt
+var confirmationNarrateRaw string
+
+// ConfirmationNarrate steers the pre-write confirmation: it must be in the
+// user's language and make explicit WHAT will be affected.
+//
+// Rule 3 is the expensive lesson. The prompt used to ask only for the COUNT,
+// which is the right question for a batch and the wrong one for a single record:
+// a change to one machine was confirmed as "all the specified detail attributes"
+// and went through, overwriting a serial number, an inventory number and a
+// driver with a sister machine's. A count the user can check tells them nothing
+// about values they cannot see, so the fields are now named one by one. A new
+// record has no previous values: written in the change form, its fields read as
+// "name: new -> Drill" under the tool's argument names, so a creation lists the
+// values it gets, under the names the user sees in the application. The rules
+// alone left the name as a field line under its argument name; the two examples
+// show the form. They speak as the one who would act: copied from a passive
+// ("would be created"), a German narration opened "Es würde ein neues Ticket …
+// angelegt".
+var ConfirmationNarrate = strings.TrimRight(confirmationNarrateRaw, "\n")
+
+//go:embed confirmation_hint.txt
+var confirmationHintRaw string
+
+// ConfirmationHint frames a tool's own instruction for its confirmation
+// question; the placeholder {{hint}} takes the instruction.
+var ConfirmationHint = strings.TrimRight(confirmationHintRaw, "\n")
+
 //go:embed confirmation_subagent_task.txt
 var confirmationSubagentTaskRaw string
 
@@ -103,6 +189,21 @@ var ConfirmationClassify = strings.TrimRight(confirmationClassifyRaw, "\n")
 var toolCallRepairRaw string
 
 var ToolCallRepair = strings.TrimRight(toolCallRepairRaw, "\n")
+
+//go:embed tool_call_repair_request.txt
+var toolCallRepairRequestRaw string
+
+// ToolCallRepairRequest is the corrector's message: the placeholders {{tool}},
+// {{args}} and {{error}} take the tool definition, the failed arguments and
+// the error.
+var ToolCallRepairRequest = strings.TrimRight(toolCallRepairRequestRaw, "\n")
+
+//go:embed tool_call_repair_approved.txt
+var toolCallRepairApprovedRaw string
+
+// ToolCallRepairApproved follows ToolCallRepairRequest when the user approved
+// the call; the placeholder {{prompt}} takes the approved question.
+var ToolCallRepairApproved = strings.TrimRight(toolCallRepairApprovedRaw, "\n")
 
 //go:embed orchestrator_tool_catalog_inline.txt
 var orchestratorToolCatalogInlineRaw string
@@ -182,6 +283,21 @@ var promptSetters = map[string]func(string){
 	"orchestrator_preamble":      func(s string) { OrchestratorPreamble = s },
 	"orchestrator_output_format": func(s string) { OrchestratorOutputFormat = s },
 	"orchestrator_subprocess":    func(s string) { OrchestratorSubprocess = s },
+	"orchestrator_answer_latest": func(s string) { OrchestratorAnswerLatest = strings.TrimRight(s, "\n") },
+	"orchestrator_empty_reply":   func(s string) { OrchestratorEmptyReply = strings.TrimRight(s, "\n") },
+	"orchestrator_wrong_tool_name": func(s string) {
+		OrchestratorWrongToolName = strings.TrimRight(s, "\n")
+	},
+	"orchestrator_repeated_call": func(s string) { OrchestratorRepeatedCall = strings.TrimRight(s, "\n") },
+	"orchestrator_phantom_completion": func(s string) {
+		OrchestratorPhantomCompletion = strings.TrimRight(s, "\n")
+	},
+	"orchestrator_tool_catalog": func(s string) { OrchestratorToolCatalog = strings.TrimRight(s, "\n") },
+	"load_tools_continue":       func(s string) { LoadToolsContinue = strings.TrimRight(s, "\n") },
+	"confirmation_narrate":      func(s string) { ConfirmationNarrate = strings.TrimRight(s, "\n") },
+	"confirmation_hint":         func(s string) { ConfirmationHint = strings.TrimRight(s, "\n") },
+	"tool_call_repair_request":  func(s string) { ToolCallRepairRequest = strings.TrimRight(s, "\n") },
+	"tool_call_repair_approved": func(s string) { ToolCallRepairApproved = strings.TrimRight(s, "\n") },
 	"orchestrator_knowledge_instructions": func(s string) {
 		OrchestratorKnowledgeInstructions = strings.TrimRight(s, "\n")
 	},

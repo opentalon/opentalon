@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/opentalon/opentalon/internal/actor"
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 	"github.com/opentalon/opentalon/internal/state/store/events"
@@ -397,7 +398,7 @@ func TestCheckGate_RefusedCheckLeavesTheCompletionGuardQuiet(t *testing.T) {
 			}
 			for _, req := range llm.requests {
 				for _, m := range req.Messages {
-					if m.Content == phantomCompletionNudge {
+					if m.Content == prompts.OrchestratorPhantomCompletion {
 						t.Fatal("the completion guard must not nudge after a refused check")
 					}
 				}

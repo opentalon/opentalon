@@ -436,7 +436,7 @@ func TestAnEmptyReplyIsAskedForAgainWithTheHint(t *testing.T) {
 				t.Fatalf("model asked %d time(s), calls run %d; want the model asked twice and no call", llm.calls, executor.count)
 			}
 			retry := llm.requests[1].Messages
-			if last := retry[len(retry)-1]; last.Role != provider.RoleUser || last.Content != emptyReplyHint {
+			if last := retry[len(retry)-1]; last.Role != provider.RoleUser || last.Content != prompts.OrchestratorEmptyReply {
 				t.Errorf("the second request ends on %s %q, want the empty-reply hint", last.Role, last.Content)
 			}
 			if result.Response != c.shown {
@@ -450,7 +450,7 @@ func TestAnEmptyReplyIsAskedForAgainWithTheHint(t *testing.T) {
 				t.Errorf("read %q, want %q", read, c.read)
 			}
 			sess, _ := orch.sessions.Get(sessionID)
-			if countContent(sess.Messages, emptyReplyHint) != 0 {
+			if countContent(sess.Messages, prompts.OrchestratorEmptyReply) != 0 {
 				t.Errorf("the hint was stored: %+v", sess.Messages)
 			}
 		})

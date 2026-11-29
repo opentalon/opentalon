@@ -243,13 +243,8 @@ func (o *Orchestrator) renderToolCatalog(loaded map[string]bool, allowedPlugins 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].fqn < entries[j].fqn })
 
 	var sb strings.Builder
-	sb.WriteString("## Tool catalog — name + one-line summary\n")
-	fmt.Fprintf(&sb, "These tools are available but NOT yet loaded — they are separate from the tools already in your available tools list, "+
-		"which you call directly. Each line is a name + a one-line summary with NO parameter schema. "+
-		"You MUST call `%s(names=\"plugin__action,plugin__action2\")` to load a tool's full schema BEFORE you call it, "+
-		"then call it on your next step. Calling a catalog tool you have not loaded is REJECTED — you cannot see its "+
-		"parameters, so never guess them from the summary.\n",
-		toolFQN(metaPluginName, metaLoadTools))
+	sb.WriteString(strings.ReplaceAll(prompts.OrchestratorToolCatalog, "{{load_tools}}", toolFQN(metaPluginName, metaLoadTools)))
+	sb.WriteString("\n")
 	writeCatalogEntries(&sb, entries)
 	return sb.String()
 }

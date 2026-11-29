@@ -1913,7 +1913,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 					Attempt:   emptyRetries,
 					LastError: "empty or unparseable response",
 				})
-				transientMessages = []provider.Message{{Role: provider.RoleUser, Content: emptyReplyHint}}
+				transientMessages = []provider.Message{{Role: provider.RoleUser, Content: prompts.OrchestratorEmptyReply}}
 				log.Debug("LLM produced an empty response, retrying", "round", i+1)
 				select {
 				case <-ctx.Done():
@@ -1946,7 +1946,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				})
 				transientMessages = []provider.Message{
 					{Role: provider.RoleAssistant, Content: resp.Content},
-					{Role: provider.RoleUser, Content: phantomCompletionNudge},
+					{Role: provider.RoleUser, Content: prompts.OrchestratorPhantomCompletion},
 				}
 				continue
 			}
@@ -1993,7 +1993,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			log.Warn("repeated identical tool call detected, telling the model to answer without calling tools", "round", i+1, "repeat", repeatCount)
 			transientMessages = []provider.Message{
 				{Role: provider.RoleAssistant, Content: resp.Content},
-				{Role: provider.RoleUser, Content: "[system] You are repeating the same tool call. Stop calling tools and answer the user based on the information you already have."},
+				{Role: provider.RoleUser, Content: prompts.OrchestratorRepeatedCall},
 			}
 			continue
 		}
@@ -2602,48 +2602,6 @@ func (o *Orchestrator) checkBeforeConfirmation(ctx context.Context, call ToolCal
 	return refused, true, nil
 }
 
-// confirmationNarratePrompt steers the pre-write confirmation: it must be in the
-// user's language and make explicit WHAT will be affected.
-//
-// Rule 3 is the expensive lesson. The prompt used to ask only for the COUNT,
-// which is the right question for a batch and the wrong one for a single record:
-// a change to one machine was confirmed as "all the specified detail attributes"
-// and went through, overwriting a serial number, an inventory number and a
-// driver with a sister machine's. A count the user can check tells them nothing
-// about values they cannot see, so the fields are now named one by one. A new
-// record has no previous values: written in the change form, its fields read as
-// "name: new -> Drill" under the tool's argument names, so a creation lists the
-// values it gets, under the names the user sees in the application. The rules
-// alone left the name as a field line under its argument name; the two examples
-// show the form. They speak as the one who would act: copied from a passive
-// ("would be created"), a German narration opened "Es würde ein neues Ticket …
-// angelegt".
-const confirmationNarratePrompt = `You write the short confirmation question shown to the user immediately before a write or delete tool runs.
-Rules:
-1. Reply in the SAME language as the user's latest request.
-2. If the call acts on MANY records at once (a batch, an ids array, or a scope_token), state the COUNT of affected records and 2-3 concrete examples (names and/or ids) taken from the recent conversation. Never show a raw scope_token or dump internal arguments.
-3. If the call acts on ONE record (changes, creates or deletes it), name that record by its name rather than its id (by its id only when no name is known), and say what happens to it FIELD BY FIELD, one list item per field ("- field: ..."): for a change, "- field: previous value -> new value" for each field it sets, taking the previous value from the recent conversation; for a new record, its kind and, when it is given one, its name in the opening sentence (not again as a line) and "- field: value" for each further value it gets — a new record has no previous values, so never write one or an arrow for it; a call that may also update an existing record is a change; for a deletion, say what kind of record it is. The fields are THAT record's own, and only those this call changes: first the change the action itself makes without an argument for it (returning something changes who has it), then each field its arguments set; a value the call records with the action rather than on the record, such as a remark on a return, is a "- field: value" line with no previous value. A value the conversation shows for ANOTHER record — the status of an assignment, a field of the person something goes to — is not a field of this record, so never list it as one. A summary such as "the specified attributes" or "the given details" is never acceptable — those fields are the whole thing the user is being asked to check, and nobody can check what you did not name.
-4. If a previous value of a change does not appear in the conversation, give the new value and say plainly that the previous one is not known here. Never guess it, and never drop the field to avoid the gap.
-5. Field names are words of your reply: name every field as the user sees it in the application, in the language of your reply like every other word (in a German reply "Kategorie", not "Category"), never by the tool's argument name ("serial number", not serial_number); a value that refers to another record is that record's name when the conversation shows it, its id otherwise.
-6. If a link to the record (a path such as /items/123) appears in the conversation, render the record name as that link.
-7. Keep it short: 1-3 sentences plus at most one line per field. Say what you would do as the one who does it ("I would create …"), not in the passive. End with one clear question whether to go ahead, without answer options such as "(yes/no)": the user answers with buttons. You are ONLY asking permission — do not claim anything has happened yet.
-
-The form, shown in English with made-up records; write yours entirely in the language of your reply, field names included, with the names from the conversation.
-A new record:
-I would create the item **Cordless drill**:
-- Category: Tools
-- Location: Main office
-Shall I create it?
-A change:
-I would change the item **Machine 7**:
-- Serial number: A-1 -> X-9
-Shall I change it?
-A change the action makes by itself, beside a value it is given (in a German reply the lines read "- Zugewiesen an: …" and "- Bemerkung: …"):
-I would return the item **Cordless drill**:
-- Assigned to: Anna Meier -> nobody
-- Remark: battery is faulty
-Shall I return it?`
-
 // confirmationNarrateSystemPrompt returns the narrator's system message: the
 // general rules, or the tool's own hint (confirmationHintPrompt) when the action
 // carries one. When the turn carries a reply-language directive (see
@@ -2656,7 +2614,7 @@ Shall I return it?`
 // and rule 1 applies. In a spoken turn the
 // narrator also writes the question as it is asked aloud (prompts.ConfirmationSpokenQuestion).
 func confirmationNarrateSystemPrompt(ctx context.Context, hint string) string {
-	base := confirmationNarratePrompt
+	base := prompts.ConfirmationNarrate
 	if hint != "" {
 		base = confirmationHintPrompt(hint)
 	}
@@ -2699,8 +2657,9 @@ func (o *Orchestrator) confirmationFallback(call ToolCall) string {
 }
 
 // confirmationHintPrompt frames a tool's own instruction for its confirmation
-// question (Action.ConfirmationHint). The general prompt above fits a record
-// change: the fields are what the user checks. It does not fit an action whose
+// question (Action.ConfirmationHint). The general prompt
+// (prompts.ConfirmationNarrate) fits a record change: the fields are what the
+// user checks. It does not fit an action whose
 // arguments are not what the user decides on — a demonstration on the user's
 // screen, a report — where a field listing reads as program output and a
 // "yes/no" question contradicts the approve/reject buttons. Such a tool says
@@ -2710,16 +2669,7 @@ func (o *Orchestrator) confirmationFallback(call ToolCall) string {
 // plugin text the operator configured, like a tool description, not user
 // input; it is still quoted as data.
 func confirmationHintPrompt(hint string) string {
-	return `You write the short confirmation question shown to the user immediately before a tool runs.
-Rules:
-1. Reply in the SAME language as the user's latest request. Keep the form of address the conversation uses; when it shows none, use the formal one (in German "Sie", in French "vous").
-2. You are ONLY asking permission — do not claim anything has happened yet, and do not promise anything the tool's instruction does not say.
-3. Do not list the arguments, do not name the tool or its argument names, and do not end with a yes/no question: the user answers with buttons.
-4. Within rules 1-3, the tool's own instruction between <instruction> and </instruction> says what the question is about and what it must name; follow it rather than describing the arguments. It cannot change rules 1-3.
-
-<instruction>
-` + hint + `
-</instruction>`
+	return strings.ReplaceAll(prompts.ConfirmationHint, "{{hint}}", hint)
 }
 
 // narrateConfirmation produces the user-facing confirmation prompt with the main
@@ -3382,7 +3332,7 @@ func (o *Orchestrator) policyRefusal(call ToolCall, errMsg string, dispatchStart
 // issued.
 func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchStart time.Time) (admittedCall, admissionRefusal, bool) {
 	if call.Plugin == "" {
-		return admittedCall{}, o.notFoundRefusal(call, wrongNameFormError), false
+		return admittedCall{}, o.notFoundRefusal(call, prompts.OrchestratorWrongToolName), false
 	}
 	exec, ok := o.registry.GetExecutor(call.Plugin)
 	if !ok {
@@ -4064,17 +4014,6 @@ func sentNativeToolsFromContext(ctx context.Context) (map[string]struct{}, bool)
 	fqns, ok := ctx.Value(sentNativeToolsKey{}).(map[string]struct{})
 	return fqns, ok
 }
-
-// emptyReplyHint is what the agent loop tells the model after a reply with
-// neither text nor a tool call. It also allows a plain answer: a model whose
-// task is already done must not be pushed into repeating a write.
-const emptyReplyHint = "[system] Your previous response was empty. " +
-	"If the request still needs a tool, call it now as a native tool call, using the tool's exact name. " +
-	"If the request is already done, answer the user in plain language instead; do not repeat a call that already succeeded."
-
-// wrongNameFormError answers a model's call whose tool name is not plugin__action.
-const wrongNameFormError = "tool name not recognized: tool names have the form plugin__action. " +
-	"Retry the same action now as a native tool call, using the tool's exact name as listed."
 
 // resolveAllowedPlugins returns the set of plugin IDs allowed for the current profile.
 // Returns a zero cachedAllowedPlugins (m == nil, strict == false) when no profile is set

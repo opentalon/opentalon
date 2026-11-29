@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 )
@@ -176,7 +177,7 @@ func TestNarrateConfirmation_ReplyLanguageDirectiveReachesNarrator(t *testing.T)
 	if !strings.Contains(sys, "does not apply to field names") {
 		t.Errorf("the directive's English technical terms must not reach the field names the user checks, got: %q", sys)
 	}
-	if !strings.HasPrefix(sys, confirmationNarratePrompt) {
+	if !strings.HasPrefix(sys, prompts.ConfirmationNarrate) {
 		t.Errorf("the standing narration rules must stay intact ahead of the directive, got: %q", sys)
 	}
 }
@@ -190,7 +191,7 @@ func TestNarrateConfirmation_NoDirectiveKeepsPromptUnchanged(t *testing.T) {
 		"empty directive": withReplyLanguageDirective(context.Background(), ""),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if sys := narratorSystemPrompt(t, ctx, "Approve"); sys != confirmationNarratePrompt {
+			if sys := narratorSystemPrompt(t, ctx, "Approve"); sys != prompts.ConfirmationNarrate {
 				t.Errorf("system prompt must be byte-for-byte the standing rules, got: %q", sys)
 			}
 		})

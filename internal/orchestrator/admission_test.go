@@ -12,6 +12,7 @@ import (
 
 	"github.com/opentalon/opentalon/internal/actor"
 	"github.com/opentalon/opentalon/internal/profile"
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 	"github.com/opentalon/opentalon/internal/state/store/events"
@@ -102,7 +103,7 @@ func TestExecuteCall_AdmissionRefusalEvents(t *testing.T) {
 		result  ToolResult
 	}{
 		{"no plugin", base, ToolCall{Action: "write"},
-			"tool_call_not_found __write", ToolResult{Error: wrongNameFormError}},
+			"tool_call_not_found __write", ToolResult{Error: prompts.OrchestratorWrongToolName}},
 		{"unknown plugin", base, ToolCall{Plugin: "ghost", Action: "write"},
 			"tool_call_not_found ghost__write", ToolResult{Error: `plugin "ghost" not found`}},
 		{"unknown action", base, ToolCall{Plugin: "p", Action: "nope"},

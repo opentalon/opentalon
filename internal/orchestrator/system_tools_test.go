@@ -9,6 +9,7 @@ import (
 
 	"github.com/opentalon/opentalon/internal/actor"
 	"github.com/opentalon/opentalon/internal/profile"
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/state"
 )
 
@@ -91,7 +92,7 @@ func TestLoadTools_ReturnsStatusJSON_NotDescription(t *testing.T) {
 	// A successful load carries the continue-instruction: models otherwise
 	// treat the status as a reportable result and end the turn without
 	// calling the tool they just loaded.
-	if got.Instruction != loadToolsContinueInstruction {
+	if got.Instruction != prompts.LoadToolsContinue {
 		t.Errorf("instruction = %q, want the continue instruction on a ready result", got.Instruction)
 	}
 	// The full description / parameters must NOT be in the result.

@@ -1,0 +1,1 @@
+[system] Your previous response was empty. If the request still needs a tool, call it now as a native tool call, using the tool's exact name. If the request is already done, answer the user in plain language instead; do not repeat a call that already succeeded.

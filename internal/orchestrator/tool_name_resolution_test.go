@@ -18,8 +18,8 @@ import "testing"
 //
 // toolfqn.Split turns each prefixed spelling into (plugin="depot",
 // action=<remainder>); a name with both prefixes dropped has no plugin part and
-// is answered with wrongNameFormError before any lookup. Only the canonical
-// action "depot__list-persons" is found; every other spelling is unknown and
+// is answered with the wrong-tool-name error before any lookup. Only the
+// canonical action "depot__list-persons" is found; every other spelling is unknown and
 // fails closed: never read-only, so it can never skip the confirmation gate.
 
 const (

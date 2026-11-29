@@ -31,7 +31,7 @@ func callKind(req *provider.CompletionRequest) string {
 	switch {
 	case len(req.Messages) == 1 && first.Role == provider.RoleUser:
 		return callClassify
-	case strings.HasPrefix(first.Content, confirmationNarratePrompt):
+	case strings.HasPrefix(first.Content, prompts.ConfirmationNarrate):
 		return callQuestion
 	case first.Content == prompts.SessionTitle:
 		return callTitle

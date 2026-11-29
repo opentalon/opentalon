@@ -124,7 +124,7 @@ func roundSystem(ctx context.Context, stored []provider.Message, system provider
 	// (buildSystemPrompt), carried in every round.
 	// Don't-repeat reminder, only with actual prior conversation.
 	if len(stored) > 2 {
-		system.Round += "\n\n[IMPORTANT] Answer ONLY the user's most recent message. Do NOT repeat or summarize any earlier answers from this conversation. Be concise."
+		system.Round += "\n\n" + prompts.OrchestratorAnswerLatest
 	}
 	// A spoken turn's instruction holds in every round, the first included
 	// (spoken_reply.go); the per-round segment sits after the cached prefix.

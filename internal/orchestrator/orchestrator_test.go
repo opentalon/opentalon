@@ -198,7 +198,7 @@ func TestEmptyReplyRetryBackoffDelay(t *testing.T) {
 		t.Fatalf("expected 2 LLM calls, got %d", len(llm.requests))
 	}
 	retry := llm.requests[1].Messages
-	if last := retry[len(retry)-1]; last.Role != provider.RoleUser || last.Content != emptyReplyHint {
+	if last := retry[len(retry)-1]; last.Role != provider.RoleUser || last.Content != prompts.OrchestratorEmptyReply {
 		t.Errorf("the retry must end on the empty-reply hint as a user message, got %s %q", last.Role, last.Content)
 	}
 }

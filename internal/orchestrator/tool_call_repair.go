@@ -125,12 +125,12 @@ func repairToolCall(ctx context.Context, llm LLMClient, timeout time.Duration, r
 	if req.PromptOverride != "" {
 		instructions = req.PromptOverride
 	}
-	var b strings.Builder
-	b.WriteString(req.ToolDefinition)
-	fmt.Fprintf(&b, "\nFailed arguments:\n%s\n", formatPendingArgs(req.FailedArgs))
-	fmt.Fprintf(&b, "\nError:\n%s\n", req.ErrorText)
+	// One pass over each template, so a value that reads like a placeholder
+	// is kept as written.
+	message := strings.NewReplacer("{{tool}}", req.ToolDefinition, "{{args}}", formatPendingArgs(req.FailedArgs),
+		"{{error}}", req.ErrorText).Replace(prompts.ToolCallRepairRequest) + "\n"
 	if req.ApprovedPrompt != "" {
-		fmt.Fprintf(&b, "\nThe user approved this action as:\n%s\n", req.ApprovedPrompt)
+		message += "\n" + strings.ReplaceAll(prompts.ToolCallRepairApproved, "{{prompt}}", req.ApprovedPrompt) + "\n"
 	}
 	// Keep this call FAST, mirroring classifyConfirmation: cap output and dial
 	// reasoning to low so a reasoning model can't blow the short repair timeout.
@@ -138,7 +138,7 @@ func repairToolCall(ctx context.Context, llm LLMClient, timeout time.Duration, r
 		Model: req.Model,
 		Messages: []provider.Message{
 			{Role: provider.RoleSystem, Content: instructions},
-			{Role: provider.RoleUser, Content: b.String()},
+			{Role: provider.RoleUser, Content: message},
 		},
 		MaxTokens:       repairMaxTokens,
 		ReasoningEffort: "low",

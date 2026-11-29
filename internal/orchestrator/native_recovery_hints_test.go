@@ -5,15 +5,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 )
 
 // A reply the agent loop cannot act on is answered with a recovery message the
-// model reads in the next request: an empty reply gets emptyReplyHint as the
-// last message, a call whose name has no plugin part gets wrongNameFormError
-// as its tool result. Both tell the model to call the tool natively by its
-// exact name.
+// model reads in the next request: an empty reply gets
+// prompts.OrchestratorEmptyReply as the last message, a call whose name has no
+// plugin part gets prompts.OrchestratorWrongToolName as its tool result. Both
+// tell the model to call the tool natively by its exact name.
 func TestRecoveryHints(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -23,7 +24,7 @@ func TestRecoveryHints(t *testing.T) {
 	}{
 		{"empty reply", provider.CompletionResponse{},
 			func(t *testing.T, last provider.Message) {
-				if last.Role != provider.RoleUser || last.Content != emptyReplyHint {
+				if last.Role != provider.RoleUser || last.Content != prompts.OrchestratorEmptyReply {
 					t.Errorf("last message = %s %q, want the empty-reply hint", last.Role, last.Content)
 				}
 			},
@@ -31,7 +32,7 @@ func TestRecoveryHints(t *testing.T) {
 		{"tool name in the wrong form",
 			provider.CompletionResponse{ToolCalls: []provider.ToolCall{{ID: "c1", Name: "lookup", Arguments: map[string]string{"q": "x"}}}},
 			func(t *testing.T, last provider.Message) {
-				if last.Role != provider.RoleTool || last.ToolCallID != "c1" || !strings.Contains(last.Content, wrongNameFormError) {
+				if last.Role != provider.RoleTool || last.ToolCallID != "c1" || !strings.Contains(last.Content, prompts.OrchestratorWrongToolName) {
 					t.Errorf("last message = %s (call %q) %q, want the tool result of c1 carrying the wrong-name error",
 						last.Role, last.ToolCallID, last.Content)
 				}
