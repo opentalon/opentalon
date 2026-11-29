@@ -1119,6 +1119,31 @@ extra: 1
 	}
 }
 
+func TestParseRejectsASecondDocument(t *testing.T) {
+	for name, input := range map[string]string{
+		"unknown key": "orchestrator: {}\n---\nextra: true\n",
+		"retired key": "orchestrator: {}\n---\norchestrator:\n  confirmation_classifier_enabled: true\n",
+		"known key":   "orchestrator: {}\n---\norchestrator: {}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse([]byte(input))
+			if err == nil || !strings.Contains(err.Error(), "line 2: a second YAML document") {
+				t.Errorf("err = %v, want the second document named at line 2", err)
+			}
+		})
+	}
+}
+
+func TestParseAcceptsADocumentStartMarker(t *testing.T) {
+	cfg, err := Parse([]byte("---\norchestrator:\n  confirmation:\n    plugin: p\n"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if cfg.Orchestrator.Confirmation.Plugin != "p" {
+		t.Errorf("confirmation plugin = %q, want p", cfg.Orchestrator.Confirmation.Plugin)
+	}
+}
+
 func TestParseRejectsAnAnchorThatMergesItself(t *testing.T) {
 	_, err := Parse([]byte(`models:
   providers:

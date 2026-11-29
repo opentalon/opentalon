@@ -596,11 +596,18 @@ func (p *ProviderConfig) UnmarshalYAML(n *yaml.Node) error {
 }
 
 func decodeConfig(data []byte, cfg *Config) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var root yaml.Node
-	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&root); err != nil {
+	if err := dec.Decode(&root); err != nil {
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
+		return err
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); err == nil {
+		return fmt.Errorf("line %d: a second YAML document; the configuration is one document", extra.Line)
+	} else if !errors.Is(err, io.EOF) {
 		return err
 	}
 	err := root.Decode(cfg)
@@ -633,8 +640,7 @@ type keyWalk struct {
 	active  map[walkStep]bool
 }
 
-// walkStep is a node being walked as a type; meeting it again below itself
-// means an anchor contains itself.
+// A walkStep met again below itself is an anchor that contains itself.
 type walkStep struct {
 	node *yaml.Node
 	typ  reflect.Type
