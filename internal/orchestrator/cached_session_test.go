@@ -247,7 +247,7 @@ func TestCachedStore_PromptTypeReachesCache(t *testing.T) {
 	}
 	err = c.AddMessageWithMetadata("s1",
 		provider.Message{Role: provider.RoleUser, Content: "y"},
-		confirmationReplyMetadata("approve"))
+		confirmationApprovalMetadata())
 	if err != nil {
 		t.Fatalf("AddMessageWithMetadata reply: %v", err)
 	}

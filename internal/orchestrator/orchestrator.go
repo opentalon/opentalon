@@ -1487,7 +1487,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			// kept out so the LLM doesn't avoid re-calling the tool later. Mark
 			// the reply so a reloaded transcript can pair it with the answered
 			// prompt and show the Approve button as the pressed one.
-			_ = sessions.AddMessageWithMetadata(sessionID, provider.Message{Role: provider.RoleUser, Content: userMessage}, voiceInputMetadata(ctx, confirmationReplyMetadata(decisionApprove)))
+			_ = sessions.AddMessageWithMetadata(sessionID, provider.Message{Role: provider.RoleUser, Content: userMessage}, voiceInputMetadata(ctx, confirmationApprovalMetadata()))
 			emit.EmitConfirmationResolved(resolvedCtx, o.eventSink, emit.ConfirmationResolvedArgs{
 				Choice:     decisionApprove,
 				ToolCallID: tc.ID,
@@ -1586,7 +1586,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			// The classifier's reason is written for the log and stays in the
 			// event; the user gets a fixed notice their client can word in
 			// their language by its action.
-			res := notApprovedResult(resolvedBy, confirmationRejectedReply, "confirmation_rejected")
+			res := confirmationRejectedResult(resolvedBy)
 			// A record not cleared keeps the sub-agent paused; the answer that clears it ends the outer call.
 			if c := paused; c != nil && pendingMetaClearErr == nil {
 				why := "the user rejected its call"
@@ -2488,7 +2488,7 @@ func (o *Orchestrator) resolveStreamCallback(ctx context.Context) StreamChunkCal
 // confirmationUninterpretableReply answers, and is logged as the reason, when no
 // classifier is configured or the pending call could not be cleared — the
 // "im Zweifel reject" branch: the user's reply was not read, so they are asked
-// to repeat it rather than told it was a no (notApprovedResult).
+// to repeat it rather than told it was a no (confirmationRejectedResult).
 const confirmationUninterpretableReply = "I couldn't reliably interpret your reply, so I cancelled the pending action to be safe. Please tell me again — confirm, change, or cancel?"
 
 // Confirmation resolution provenance (confirmation_resolved.resolved_by).
@@ -2555,16 +2555,15 @@ func toolConfirmationFrameMetadata(toolCallID string) map[string]string {
 	return m
 }
 
-// confirmationReplyMetadata marks a user reply row that resolved a pending
+// confirmationApprovalMetadata marks the user reply row that approved a pending
 // confirmation. It lets a reloaded client pair the answered prompt with its
 // reply structurally — by prompt_type/action, not by comparing localized button
-// labels — and highlight the chosen action. action is the decision string
-// ("approve"). Only approve replies are persisted (rejects are deliberately
-// kept out of history).
-func confirmationReplyMetadata(action string) map[string]string {
+// labels — and highlight the chosen action. Only approve replies are persisted
+// (rejects are deliberately kept out of history).
+func confirmationApprovalMetadata() map[string]string {
 	return map[string]string{
 		"prompt_type": provider.PromptTypeConfirmationResponse,
-		"action":      action,
+		"action":      decisionApprove,
 	}
 }
 
@@ -2954,12 +2953,12 @@ func confirmationNarrateSystemPrompt(ctx context.Context, hint string) string {
 // this English line is what a client without its own wording shows.
 const confirmationRejectedReply = "OK, action cancelled."
 
-// notApprovedResult answers a confirmation that was not approved: the fixed
-// notice for a reject, or, when the reply could not be read at all
+// confirmationRejectedResult answers a confirmation that was not approved: the
+// fixed notice for a reject, or, when the reply could not be read at all
 // (resolvedByFallback), confirmationUninterpretableReply with the action
 // confirmation_uninterpretable, so the user repeats it.
-func notApprovedResult(resolvedBy, cancelledReply, cancelledAction string) *RunResult {
-	reply, action := cancelledReply, cancelledAction
+func confirmationRejectedResult(resolvedBy string) *RunResult {
+	reply, action := confirmationRejectedReply, "confirmation_rejected"
 	if resolvedBy == resolvedByFallback {
 		reply, action = confirmationUninterpretableReply, "confirmation_uninterpretable"
 	}

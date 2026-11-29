@@ -35,7 +35,7 @@ func TestConfirmationFrameMetadata_KeyContract(t *testing.T) {
 		t.Error("empty tool_call_id must be omitted, not set to \"\"")
 	}
 
-	reply := confirmationReplyMetadata("approve")
+	reply := confirmationApprovalMetadata()
 	if reply["prompt_type"] != "confirmation_response" || reply["action"] != "approve" {
 		t.Errorf("confirmation reply metadata contract drift: %+v", reply)
 	}
