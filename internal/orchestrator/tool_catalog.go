@@ -78,21 +78,21 @@ func (o *Orchestrator) toolsLoadedBy(call provider.ToolCall, allowed map[string]
 	return out
 }
 
-// toolIsNative reports whether an allowed action belongs to the native tools
+// toolIsSent reports whether an allowed action belongs to the native tools
 // array the model receives: the always-include core plus
 // the tools the conversation has loaded (loadedTools). It is
 // the SINGLE predicate that decides native-vs-catalog — buildToolDefinitions
 // uses it to pick what to SEND the model, and renderToolCatalog uses its
 // negation to list the rest as catalog entries — so a tool is in exactly one of
 // the two surfaces. The tool-load gate then checks the actual SENT set (recorded
-// on ctx, see sentNativeToolsKey), so what the model saw and what the gate
+// on ctx, see sentToolsKey), so what the model saw and what the gate
 // admits are identical by construction, with no re-derivation.
 //
 // Profile / preparer / UserOnly filtering is orthogonal to "is native" and is
 // applied separately by every caller (buildToolDefinitions, renderToolCatalog,
 // and the plugin + user-only gates in executeCall), so it is deliberately NOT
 // folded in.
-func toolIsNative(action Action, fqn string, loaded map[string]bool) bool {
+func toolIsSent(action Action, fqn string, loaded map[string]bool) bool {
 	return action.AlwaysInclude || loaded[fqn]
 }
 
@@ -108,7 +108,7 @@ func toolIsNative(action Action, fqn string, loaded map[string]bool) bool {
 //     call executeCall will not run must not cost the user a confirmation, so an
 //     unloaded write never even reaches the approval question.
 //
-// It checks membership in the set actually sent this request (sentNativeTools on
+// It checks membership in the set actually sent this request (sentTools on
 // ctx), not a fresh derivation, so it cannot disagree with the array the model
 // saw: a tool loaded by an earlier call in the SAME response is not run until
 // its schema arrives on the next round.
@@ -120,7 +120,7 @@ func toolIsNative(action Action, fqn string, loaded map[string]bool) bool {
 //   - the action is unresolvable — executeCall's not-found path owns that error,
 //     so this gate must not mask it with a misleading "load it first".
 func (o *Orchestrator) callToUnloadedTool(ctx context.Context, call ToolCall) bool {
-	sent, ok := sentNativeToolsFromContext(ctx)
+	sent, ok := sentToolsFromContext(ctx)
 	if !ok {
 		return false
 	}
@@ -128,8 +128,8 @@ func (o *Orchestrator) callToUnloadedTool(ctx context.Context, call ToolCall) bo
 	if action == nil {
 		return false
 	}
-	_, isNative := sent[toolFQN(call.Plugin, action.Name)]
-	return !isNative
+	_, isSent := sent[toolFQN(call.Plugin, action.Name)]
+	return !isSent
 }
 
 // answerUnloadedCall answers a model-originated call to a tool that was not in
@@ -231,7 +231,7 @@ func (o *Orchestrator) renderToolCatalog(loaded map[string]bool, allowedPlugins 
 			// Already in the native tools array — no catalog entry needed.
 			// Same predicate buildToolDefinitions sends by, so a tool is in
 			// exactly one of the two surfaces (native array or catalog).
-			if toolIsNative(action, fqn, loaded) {
+			if toolIsSent(action, fqn, loaded) {
 				continue
 			}
 			entries = append(entries, catalogEntry{fqn: fqn, summary: firstLine(action.Description)})

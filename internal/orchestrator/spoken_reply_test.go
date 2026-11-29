@@ -351,7 +351,7 @@ func TestAnEmptySpokenVersionIsAnEmptyResponse(t *testing.T) {
 func lookupOrchestrator(t *testing.T, llm LLMClient, executor *countingExecutor) (*Orchestrator, string) {
 	t.Helper()
 	registry := NewToolRegistry()
-	if err := registry.Register(PluginCapability{Name: "p", Actions: []Action{native(Action{Name: "lookup", Description: "Looks up."})}}, executor); err != nil {
+	if err := registry.Register(PluginCapability{Name: "p", Actions: []Action{alwaysIncluded(Action{Name: "lookup", Description: "Looks up."})}}, executor); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	sessions := state.NewSessionStore("")
@@ -468,7 +468,7 @@ func (e *argsExecutor) Execute(_ context.Context, call ToolCall) ToolResult {
 func TestACallKeepsItsArgumentsInASpokenTurn(t *testing.T) {
 	registry := NewToolRegistry()
 	executor := &argsExecutor{}
-	if err := registry.Register(PluginCapability{Name: "p", Actions: []Action{native(Action{Name: "save", Parameters: []Parameter{{Name: "text"}}})}}, executor); err != nil {
+	if err := registry.Register(PluginCapability{Name: "p", Actions: []Action{alwaysIncluded(Action{Name: "save", Parameters: []Parameter{{Name: "text"}}})}}, executor); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	sessions := state.NewSessionStore("")

@@ -89,7 +89,7 @@ func TestAnthropicCachedPrefixIsStable(t *testing.T) {
 		Name: "inventory", Description: "Inventory tools",
 		SystemPromptAddition: "Count items with list-items.",
 		Actions: []Action{
-			native(Action{Name: "list-items", Description: "List items", ReadOnly: true}),
+			alwaysIncluded(Action{Name: "list-items", Description: "List items", ReadOnly: true}),
 			{Name: "add-to-stock", Description: "Add stock"},
 		},
 	}, &echoExecutor{}); err != nil {

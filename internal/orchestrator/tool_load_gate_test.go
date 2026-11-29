@@ -46,12 +46,12 @@ func sentCtx(fqns ...string) context.Context {
 	for _, f := range fqns {
 		set[f] = struct{}{}
 	}
-	return withSentNativeTools(actor.WithSessionID(context.Background(), "s1"), set)
+	return withSentTools(actor.WithSessionID(context.Background(), "s1"), set)
 }
 
-// TestToolIsNative pins the single predicate the builder splits native-vs-catalog
+// TestToolIsSent pins the single predicate the builder splits native-vs-catalog
 // by: always-include core OR loaded (promoted) — nothing else.
-func TestToolIsNative(t *testing.T) {
+func TestToolIsSent(t *testing.T) {
 	promoted := map[string]bool{"p__loaded": true}
 	cases := []struct {
 		name   string
@@ -64,8 +64,8 @@ func TestToolIsNative(t *testing.T) {
 		{"catalog tool, neither always-include nor loaded", Action{Name: "y"}, "p__y", false},
 	}
 	for _, tc := range cases {
-		if got := toolIsNative(tc.action, tc.fqn, promoted); got != tc.want {
-			t.Errorf("%s: toolIsNative = %v, want %v", tc.name, got, tc.want)
+		if got := toolIsSent(tc.action, tc.fqn, promoted); got != tc.want {
+			t.Errorf("%s: toolIsSent = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
@@ -145,7 +145,7 @@ func TestExecuteCall_UnloadableToolIsRefusedAndNotLoaded(t *testing.T) {
 		{"unknown action", "p", "nope", "not found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := withSentNativeTools(actor.WithSessionID(profile.WithProfile(context.Background(), prof), "s1"), map[string]struct{}{})
+			ctx := withSentTools(actor.WithSessionID(profile.WithProfile(context.Background(), prof), "s1"), map[string]struct{}{})
 
 			res := orch.executeCall(ctx, ToolCall{ID: "c1", Plugin: tc.plugin, Action: tc.action, FromLLM: true})
 			if !strings.Contains(res.Error, tc.want) || res.NotRun {
@@ -187,7 +187,7 @@ func TestExecuteCall_AlteredNameIsNotFound(t *testing.T) {
 // When no native array was sent for this request (a caller outside the agent
 // and sub-agent loops), the gate is a no-op: the tool runs regardless of
 // loadedness.
-func TestExecuteCall_NoNativeArraySent_NoGate(t *testing.T) {
+func TestExecuteCall_NoToolsArraySent_NoGate(t *testing.T) {
 	orch, exec := gateOrch(t)
 	ctx := actor.WithSessionID(context.Background(), "s1") // no sent-tools value
 

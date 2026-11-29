@@ -444,7 +444,7 @@ func TestEmitToolCallExtractedThenResult_ParentLinkage(t *testing.T) {
 // TestEmitToolCallResult_DualFieldCapture pins the contract that the
 // human-readable Response and the raw Structured payload are captured
 // as independent excerpt fields, not merged. A merge would couple the
-// audit log to nativeToolContent's wire formatting; this test fails the
+// audit log to toolContent's wire formatting; this test fails the
 // build if that boundary erodes.
 //
 // Empty-Structured shape is also asserted: omitempty must drop the

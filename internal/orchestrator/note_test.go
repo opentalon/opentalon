@@ -69,7 +69,7 @@ func (l *noteTurnLLM) Complete(ctx context.Context, req *provider.CompletionRequ
 // noteAnalyzeRegistry runs repo__analyze, which every request offers.
 func noteAnalyzeRegistry() *ToolRegistry {
 	registry := NewToolRegistry()
-	_ = registry.Register(PluginCapability{Name: "repo", Actions: []Action{native(Action{Name: "analyze"})}}, &echoExecutor{})
+	_ = registry.Register(PluginCapability{Name: "repo", Actions: []Action{alwaysIncluded(Action{Name: "analyze"})}}, &echoExecutor{})
 	return registry
 }
 

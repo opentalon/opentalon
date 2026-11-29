@@ -647,7 +647,7 @@ func TestCompaction_ToolResultCrossingTheTriggerCompactsBeforeTheNextRound(t *te
 	exec := &sizedResultExecutor{}
 	registry := NewToolRegistry()
 	if err := registry.Register(PluginCapability{Name: "inv", Actions: []Action{
-		native(Action{Name: "list", Description: "List items", ReadOnly: true}),
+		alwaysIncluded(Action{Name: "list", Description: "List items", ReadOnly: true}),
 	}}, exec); err != nil {
 		t.Fatal(err)
 	}

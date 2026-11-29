@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -168,7 +169,7 @@ func alwaysIncludePlugins(t *testing.T, o *Orchestrator, plugins ...string) {
 		}
 		c.Actions = slices.Clone(c.Actions)
 		for i := range c.Actions {
-			c.Actions[i] = native(c.Actions[i])
+			c.Actions[i] = alwaysIncluded(c.Actions[i])
 		}
 		o.registry.UpdateCapability(name, c)
 	}
@@ -604,7 +605,7 @@ func TestGuardRunsBeforeEachLLMCall(t *testing.T) {
 	}, counter)
 	_ = registry.Register(PluginCapability{
 		Name: "gitlab", Description: "GitLab",
-		Actions: []Action{native(Action{Name: "analyze_code", Description: "Analyze"})},
+		Actions: []Action{alwaysIncluded(Action{Name: "analyze_code", Description: "Analyze"})},
 	}, &echoExecutor{})
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
@@ -739,7 +740,7 @@ func TestPreparerAndGuardBothRun(t *testing.T) {
 	}, guardCounter)
 	_ = registry.Register(PluginCapability{
 		Name: "gitlab", Description: "GitLab",
-		Actions: []Action{native(Action{Name: "analyze_code", Description: "Analyze"})},
+		Actions: []Action{alwaysIncluded(Action{Name: "analyze_code", Description: "Analyze"})},
 	}, &echoExecutor{})
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
@@ -1181,7 +1182,7 @@ func TestUserOnlyFromLLMFlagSetOnModelCalls(t *testing.T) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name: "tools", Description: "Tools",
-		Actions: []Action{native(Action{Name: "normal_action", Description: "Normal"})},
+		Actions: []Action{alwaysIncluded(Action{Name: "normal_action", Description: "Normal"})},
 	}, captureExec)
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
@@ -1213,7 +1214,7 @@ func TestUnknownArgsRejectedForLLMCall(t *testing.T) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name: "tools", Description: "Tools",
-		Actions: []Action{native(Action{Name: "run", Description: "Run it", Parameters: []Parameter{
+		Actions: []Action{alwaysIncluded(Action{Name: "run", Description: "Run it", Parameters: []Parameter{
 			{Name: "name", Description: "Name", Required: true},
 		}})},
 	}, captureExec)
@@ -1254,7 +1255,7 @@ func TestDeclaredArgsAcceptedForLLMCall(t *testing.T) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name: "tools", Description: "Tools",
-		Actions: []Action{native(Action{Name: "run", Description: "Run it", Parameters: []Parameter{
+		Actions: []Action{alwaysIncluded(Action{Name: "run", Description: "Run it", Parameters: []Parameter{
 			{Name: "name", Description: "Name", Required: true},
 		}})},
 	}, captureExec)
@@ -1843,7 +1844,7 @@ func TestShowToolCallsPrependsInputForDisplay(t *testing.T) {
 	_ = registry.Register(PluginCapability{
 		Name:        "gitlab",
 		Description: "GitLab",
-		Actions: []Action{native(Action{Name: "analyze_code", Description: "Analyze code",
+		Actions: []Action{alwaysIncluded(Action{Name: "analyze_code", Description: "Analyze code",
 			Parameters: []Parameter{{Name: "file", Description: "File"}}})},
 	}, &echoExecutor{})
 	memory := state.NewMemoryStore("")
@@ -1877,7 +1878,7 @@ func TestShowToolCallsDisabledDoesNotPrepend(t *testing.T) {
 			_ = registry.Register(PluginCapability{
 				Name:        "gitlab",
 				Description: "GitLab",
-				Actions: []Action{native(Action{Name: "analyze_code", Description: "Analyze code",
+				Actions: []Action{alwaysIncluded(Action{Name: "analyze_code", Description: "Analyze code",
 					Parameters: []Parameter{{Name: "file", Description: "File"}}})},
 			}, &echoExecutor{})
 			memory := state.NewMemoryStore("")
@@ -2904,7 +2905,7 @@ func TestStreamingFallbackToComplete(t *testing.T) {
 	}
 }
 
-func TestAppendStrippingHistoricalKC_PreservesCurrentTurn(t *testing.T) {
+func TestStripPastKnowledgeContext_PreservesCurrentTurn(t *testing.T) {
 	const kcBlock = "[knowledge_context]\n## Article: Onboarding\nbody text here\n[/knowledge_context]\n"
 	historicalUser := kcBlock + "old question"
 	currentUser := kcBlock + "new question"
@@ -2915,7 +2916,7 @@ func TestAppendStrippingHistoricalKC_PreservesCurrentTurn(t *testing.T) {
 		{Role: provider.RoleUser, Content: currentUser},
 	}
 
-	out := appendStrippingHistoricalKC(nil, msgs)
+	out := stripPastKnowledgeContext(msgs)
 	if len(out) != 3 {
 		t.Fatalf("expected 3 messages, got %d", len(out))
 	}
@@ -2942,14 +2943,14 @@ func TestAppendStrippingHistoricalKC_PreservesCurrentTurn(t *testing.T) {
 	}
 }
 
-func TestAppendStrippingHistoricalKC_SingleUserTurnPreserved(t *testing.T) {
+func TestStripPastKnowledgeContext_SingleUserTurnPreserved(t *testing.T) {
 	const kcBlock = "[knowledge_context]\nfirst-turn knowledge\n[/knowledge_context]\n"
 	msgs := []provider.Message{
 		{Role: provider.RoleSystem, Content: "system prompt"},
 		{Role: provider.RoleUser, Content: kcBlock + "hello"},
 	}
 
-	out := appendStrippingHistoricalKC(nil, msgs)
+	out := stripPastKnowledgeContext(msgs)
 	if len(out) != 2 {
 		t.Fatalf("expected 2 messages, got %d", len(out))
 	}
@@ -2958,7 +2959,7 @@ func TestAppendStrippingHistoricalKC_SingleUserTurnPreserved(t *testing.T) {
 	}
 }
 
-func TestAppendStrippingHistoricalKC_ToolLoopPreservesUserTurn(t *testing.T) {
+func TestStripPastKnowledgeContext_ToolLoopPreservesUserTurn(t *testing.T) {
 	// After at least one tool round the slice looks like
 	// [user_with_KC, assistant_call, tool_result]. The "current turn" for
 	// KC-preservation is still the original user_with_KC at index 0: the
@@ -2970,7 +2971,7 @@ func TestAppendStrippingHistoricalKC_ToolLoopPreservesUserTurn(t *testing.T) {
 		{Role: provider.RoleTool, ToolCallID: "c1", Content: "Items: 42"},
 	}
 
-	out := appendStrippingHistoricalKC(nil, msgs)
+	out := stripPastKnowledgeContext(msgs)
 	if len(out) != 3 {
 		t.Fatalf("expected 3 messages, got %d", len(out))
 	}
@@ -2985,17 +2986,45 @@ func TestAppendStrippingHistoricalKC_ToolLoopPreservesUserTurn(t *testing.T) {
 	}
 }
 
-func TestAppendStrippingHistoricalKC_NoUserMessages(t *testing.T) {
+func TestStripPastKnowledgeContext_NoUserMessages(t *testing.T) {
 	msgs := []provider.Message{
 		{Role: provider.RoleSystem, Content: "system"},
 		{Role: provider.RoleAssistant, Content: "hi"},
 	}
-	out := appendStrippingHistoricalKC(nil, msgs)
+	out := stripPastKnowledgeContext(msgs)
 	if len(out) != 2 {
 		t.Fatalf("expected 2 messages, got %d", len(out))
 	}
 	if out[0].Content != "system" || out[1].Content != "hi" {
 		t.Errorf("non-user messages should pass through unchanged, got: %+v", out)
+	}
+}
+
+// A request built from a stored history with native tool rounds strips the
+// knowledge-context block from a past user message and keeps the current
+// user message as written; the call and result rows pass through unchanged.
+func TestRequestConversation_StripsKnowledgeContextFromPastUserMessagesOnly(t *testing.T) {
+	const kcBlock = "[knowledge_context]\n## Article: Inventory rules\n[/knowledge_context]\n"
+	call := provider.Message{Role: provider.RoleAssistant,
+		ToolCalls: []provider.ToolCall{{ID: "c1", Name: "inventory__list-items", Arguments: map[string]string{"q": "x"}}}}
+	result := provider.Message{Role: provider.RoleTool, ToolCallID: "c1", Content: "Items: 42"}
+	answer := provider.Message{Role: provider.RoleAssistant, Content: "You have 42 items."}
+	current := provider.Message{Role: provider.RoleUser, Content: kcBlock + "and how many are lent out?"}
+	stored := []provider.Message{
+		{Role: provider.RoleUser, Content: kcBlock + "list my items"},
+		call, result, answer, current,
+	}
+
+	got := requestConversation(stored)
+	if len(got) != len(stored) {
+		t.Fatalf("got %d messages, want %d: %+v", len(got), len(stored), got)
+	}
+	if past := got[0].Content; strings.Contains(past, "[knowledge_context]") || strings.Contains(past, "Inventory rules") ||
+		!strings.Contains(past, "list my items") {
+		t.Errorf("past user message = %q, want its text without the knowledge-context block", past)
+	}
+	if !reflect.DeepEqual(got[1:], []provider.Message{call, result, answer, current}) {
+		t.Errorf("rows after the past user message changed:\n got %+v\nwant %+v", got[1:], []provider.Message{call, result, answer, current})
 	}
 }
 

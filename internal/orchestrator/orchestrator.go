@@ -1484,7 +1484,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			}
 			// Record in session history.
 			tr := ToolResult{CallID: execCall.ID, Content: result.Content, StructuredContent: result.StructuredContent, Error: result.Error}
-			assistant, tool := nativeCallMessages(execCall, "", tr)
+			assistant, tool := callMessages(execCall, "", tr)
 			_ = sessions.AddMessage(sessionID, pending.attach(assistant))
 			_ = sessions.AddMessage(sessionID, tool)
 			toolCallConfirmed = true
@@ -1856,7 +1856,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		// admits a call iff its tool was in the array the model was sent:
 		// a tool loaded by an earlier call in THIS response is absent, so a
 		// call to it before its next-round schema arrives does not run.
-		ctx = withSentNativeTools(ctx, toolArrayNames(round.req.Tools))
+		ctx = withSentTools(ctx, toolArrayNames(round.req.Tools))
 		turnSpoken, rest, turnShown := takeSpoken(ctx, resp.Content)
 		resp.Content = rest
 		// Stamp the just-emitted llm_response as parent for the rest of
@@ -1891,7 +1891,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		// without any is the answer.
 		calls := structuredCalls(resp.ToolCalls)
 		for idx, tc := range resp.ToolCalls {
-			log.Debug("native tool call", "id", calls[idx].ID, "name", tc.Name, "args", tc.Arguments)
+			log.Debug("tool call", "id", calls[idx].ID, "name", tc.Name, "args", tc.Arguments)
 		}
 		if len(calls) == 0 {
 			// The reply's text is the answer as the model wrote it, never read
@@ -1971,7 +1971,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			}
 			return result, nil
 		}
-		log.Info("native tool calls received", "round", i+1, "count", len(calls))
+		log.Info("tool calls received", "round", i+1, "count", len(calls))
 
 		// Detect repeated identical tool calls — the LLM is stuck in a loop.
 		callSig := toolCallSignature(calls)
@@ -2002,7 +2002,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		perCallInput := resp.Usage.InputTokens / max(len(calls), 1)
 		perCallOutput := resp.Usage.OutputTokens / max(len(calls), 1)
 
-		// The response's thinking blocks and text, until the first native
+		// The response's thinking blocks and text, until the first
 		// tool-call message stored for the response takes them: a replay and
 		// the transcript carry each once, not once per call.
 		thinking := responseThinking{Blocks: resp.Thinking, Fingerprint: resp.ThinkingFingerprint}
@@ -2109,7 +2109,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 
 			// The assistant message with the call, and the result as a tool
 			// message answering its id.
-			assistant, tool := nativeCallMessages(call, replyText, toolResult)
+			assistant, tool := callMessages(call, replyText, toolResult)
 			replyText = ""
 			_ = sessions.AddMessage(sessionID, takeThinking(&thinking).attach(assistant))
 			_ = sessions.AddMessage(sessionID, tool)
@@ -2160,12 +2160,12 @@ func (o *Orchestrator) buildToolDefinitions(ctx context.Context, loaded map[stri
 			// Only the native set lands in the tools array: always-include
 			// core + the tools the conversation has loaded. The rest stay in
 			// the catalog until the LLM loads them via load_tools. Same
-			// predicate the tool-load gate enforces (toolIsNative) so the array
+			// predicate the tool-load gate enforces (toolIsSent) so the array
 			// the model sees and the calls executeCall admits cannot diverge.
-			native := toolIsNative(action, fqn, loaded)
-			td := toolDefinition(fqn, action, native)
+			sent := toolIsSent(action, fqn, loaded)
+			td := toolDefinition(fqn, action, sent)
 			td.OnDemand = !action.AlwaysInclude
-			if !native {
+			if !sent {
 				loadable = append(loadable, td)
 				slog.Debug("tool registration: loadable (catalog-only, not loaded)", "tool", fqn)
 				continue
@@ -3699,12 +3699,11 @@ func structuredCalls(tcs []provider.ToolCall) []ToolCall {
 	return calls
 }
 
-// nativeToolContent returns the content string for a role=tool message in
-// the native tool-calling format.  When the plugin returned an error the
-// error text is used so the LLM can read and react to it instead of seeing
+// toolContent returns the content of a call's tool message. When the
+// plugin returned an error the error text is used so the LLM can read and react to it instead of seeing
 // an empty string and hallucinating a response.  When structured content is
 // available it is appended so the LLM has the authoritative payload.
-func nativeToolContent(r ToolResult) string {
+func toolContent(r ToolResult) string {
 	if r.Error != "" {
 		return "error: " + r.Error
 	}
@@ -3814,20 +3813,20 @@ func (o *Orchestrator) recordConfirmationInterruptedCalls(
 func interruptedCallMessages(gated ToolCall, dropped []ToolCall, thinking *responseThinking) []provider.Message {
 	var out []provider.Message
 	for _, dc := range dropped {
-		assistant, tool := nativeCallMessages(dc, "", interruptedCallResult(gated, dc))
+		assistant, tool := callMessages(dc, "", interruptedCallResult(gated, dc))
 		out = append(out, takeThinking(thinking).attach(assistant), tool)
 	}
 	return out
 }
 
-// nativeCallMessages is a native call's assistant message, carrying text, and the tool message with its result.
-func nativeCallMessages(call ToolCall, text string, result ToolResult) (assistant, tool provider.Message) {
+// callMessages is a call's assistant message, carrying text, and the tool message with its result.
+func callMessages(call ToolCall, text string, result ToolResult) (assistant, tool provider.Message) {
 	assistant = provider.Message{
 		Role:      provider.RoleAssistant,
 		Content:   text,
 		ToolCalls: []provider.ToolCall{{ID: call.ID, Name: toolFQN(call.Plugin, call.Action), Arguments: call.Args}},
 	}
-	tool = provider.Message{Role: provider.RoleTool, Content: nativeToolContent(result), ToolCallID: call.ID}
+	tool = provider.Message{Role: provider.RoleTool, Content: toolContent(result), ToolCallID: call.ID}
 	return assistant, tool
 }
 
@@ -3985,7 +3984,7 @@ func withAllowedPlugins(ctx context.Context, c cachedAllowedPlugins) context.Con
 	return context.WithValue(ctx, allowedPluginsKey{}, c)
 }
 
-// sentNativeToolsKey carries the fully-qualified names of the tools that were
+// sentToolsKey carries the fully-qualified names of the tools that were
 // actually put in the native tools array for the current request. It is the
 // source of truth the tool-load gate checks against: a model-originated call is
 // admissible only if its tool was in this set.
@@ -4000,18 +3999,18 @@ func withAllowedPlugins(ctx context.Context, c cachedAllowedPlugins) context.Con
 // the array the model saw and the calls the gate admits identical by
 // construction, needs no per-call state read, and cannot be thrown off by a
 // mid-turn demotion / eviction / store blip.
-type sentNativeToolsKey struct{}
+type sentToolsKey struct{}
 
-func withSentNativeTools(ctx context.Context, fqns map[string]struct{}) context.Context {
-	return context.WithValue(ctx, sentNativeToolsKey{}, fqns)
+func withSentTools(ctx context.Context, fqns map[string]struct{}) context.Context {
+	return context.WithValue(ctx, sentToolsKey{}, fqns)
 }
 
-// sentNativeToolsFromContext returns the native tool set sent this request and
+// sentToolsFromContext returns the native tool set sent this request and
 // true when the current scope surfaced tools natively. ok == false means no
 // native array was sent (a caller outside both loops), and the gate
 // must not fire.
-func sentNativeToolsFromContext(ctx context.Context) (map[string]struct{}, bool) {
-	fqns, ok := ctx.Value(sentNativeToolsKey{}).(map[string]struct{})
+func sentToolsFromContext(ctx context.Context) (map[string]struct{}, bool) {
+	fqns, ok := ctx.Value(sentToolsKey{}).(map[string]struct{})
 	return fqns, ok
 }
 
@@ -4118,17 +4117,13 @@ func mapKeys(m map[string]bool) []string {
 	return keys
 }
 
-// appendStrippingHistoricalKC appends session messages to dst, stripping
-// [knowledge_context] blocks from historical user messages. The current
-// turn (the last user message in the slice) is exempted from the strip,
-// but that exemption is a no-op for KC: knowledge is pull-only, so the
-// orchestrator already strips [knowledge_context] from the current turn
-// upstream (before the message is stored).
-//
-// Historical strip is still applied as a fail-safe: any stray past-turn
-// [knowledge_context] block would otherwise accumulate across turns and
-// bloat the context window.
-func appendStrippingHistoricalKC(dst []provider.Message, msgs []provider.Message) []provider.Message {
+// stripPastKnowledgeContext returns msgs with the [knowledge_context] blocks
+// stripped from every user message but the last. The last one is the current
+// turn, which knowledge being pull-only already stores without such a block.
+// The strip is a fail-safe: a stray past-turn block would otherwise
+// accumulate across turns and bloat the context window.
+func stripPastKnowledgeContext(msgs []provider.Message) []provider.Message {
+	out := make([]provider.Message, 0, len(msgs))
 	lastUserIdx := -1
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role == provider.RoleUser {
@@ -4140,9 +4135,9 @@ func appendStrippingHistoricalKC(dst []provider.Message, msgs []provider.Message
 		if m.Role == provider.RoleUser && i != lastUserIdx {
 			m.Content = stripKnowledgeContext(m.Content)
 		}
-		dst = append(dst, m)
+		out = append(out, m)
 	}
-	return dst
+	return out
 }
 
 // Hidden notes and compaction summaries are stored as role=user but are not the user's words.

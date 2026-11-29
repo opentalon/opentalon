@@ -243,7 +243,7 @@ func (o *Orchestrator) resumeChild(ctx context.Context, child subprocessChild, a
 	if outcome == gateExecute {
 		child.Ran = append(child.Ran, ranCall{continuationCall: waiting.continuationCall, Error: result.Error})
 	}
-	assistant, tool := nativeCallMessages(waiting.toolCall(), waiting.Text, result)
+	assistant, tool := callMessages(waiting.toolCall(), waiting.Text, result)
 	child.Messages = append(child.Messages, waiting.attach(assistant), tool)
 	// The resume runs inside the turn's lock, so the sub-agent may ask again.
 	return o.continueSubprocess(withInteractiveTurn(ctx), child)
@@ -266,7 +266,7 @@ type endedSubprocess struct {
 
 func (o *Orchestrator) settleSubprocess(sessions SessionStoreInterface, sessionID string, c *subprocessContinuation, result ToolResult) *endedSubprocess {
 	call := c.Call.toolCall()
-	assistant, tool := nativeCallMessages(call, c.ReplyText, result)
+	assistant, tool := callMessages(call, c.ReplyText, result)
 	_ = sessions.AddMessage(sessionID, c.attach(assistant))
 	_ = sessions.AddMessage(sessionID, tool)
 	if o.pluginCallObserver != nil {

@@ -134,8 +134,11 @@ func roundSystem(ctx context.Context, stored []provider.Message, system provider
 	return system
 }
 
+// requestConversation is the stored history as a request carries it: the
+// compacted view, without the approved confirmation exchanges, and with past
+// user messages stripped of their knowledge-context blocks.
 func requestConversation(stored []provider.Message) []provider.Message {
-	return appendStrippingHistoricalKC(nil, stripApprovedConfirmationExchanges(compactedConversation(stored)))
+	return stripPastKnowledgeContext(stripApprovedConfirmationExchanges(compactedConversation(stored)))
 }
 
 func (r *roundRequests) send(ctx context.Context, req *provider.CompletionRequest, raw int,

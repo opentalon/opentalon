@@ -44,7 +44,7 @@ func TestRecoveryHints(t *testing.T) {
 			registry := NewToolRegistry()
 			if err := registry.Register(PluginCapability{
 				Name: "p", Description: "Test plugin",
-				Actions: []Action{native(Action{Name: "lookup", Description: "Look something up.", ReadOnly: true,
+				Actions: []Action{alwaysIncluded(Action{Name: "lookup", Description: "Look something up.", ReadOnly: true,
 					Parameters: []Parameter{{Name: "q", Description: "Query."}}})},
 			}, &echoExecutor{}); err != nil {
 				t.Fatalf("register: %v", err)

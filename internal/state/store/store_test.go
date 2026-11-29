@@ -275,7 +275,7 @@ func TestSessionStore_TruncateMessagesAndCompactionRow(t *testing.T) {
 	}
 }
 
-func TestSessionStore_NativeToolCallsRoundTrip(t *testing.T) {
+func TestSessionStore_ToolCallsRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	db, err := Open(config.DBConfig{}, dir)
 	if err != nil {

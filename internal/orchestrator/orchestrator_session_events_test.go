@@ -49,12 +49,12 @@ func (s *recordingEventSink) snapshot() []emit.Event {
 // the model's call to it to run. A provider only emits calls for tools in its
 // array, and the tool-load gate enforces that: a call to a tool absent from the
 // sent array does not run. Behaviour tests (event emission, confirmation,
-// parent linkage) that drive a tool call register it via native() so the call
+// parent linkage) that drive a tool call register it via alwaysIncluded() so the call
 // is admissible; the catalog / load_tools discovery tests deliberately register
 // plain (catalog-only) actions instead. It takes a full Action (not just a
 // name) so read-only or otherwise-flagged tools stay expressible — a by-name
 // helper would silently force ReadOnly=false.
-func native(a Action) Action {
+func alwaysIncluded(a Action) Action {
 	a.AlwaysInclude = true
 	return a
 }
@@ -109,24 +109,24 @@ func setupOrchestratorWithSink(llm LLMClient, sink emit.Sink) (*Orchestrator, st
 	return orch, "test-session"
 }
 
-// setupOrchestratorWithSinkNative mirrors setupOrchestratorWithSink but marks the
+// setupOrchestratorWithSentTools mirrors setupOrchestratorWithSink but marks the
 // gitlab/jira tools AlwaysInclude (present in the sent tools array), so a
 // Run-based test whose model actually CALLS one of them is admitted by the
 // tool-load gate. The plain setupOrchestratorWithSink keeps them catalog-only
 // for the catalog / load_tools discovery tests, which assert they are NOT in the
 // tools array.
-func setupOrchestratorWithSinkNative(llm LLMClient, sink emit.Sink) (*Orchestrator, string) {
+func setupOrchestratorWithSentTools(llm LLMClient, sink emit.Sink) (*Orchestrator, string) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name:                 "gitlab",
 		Description:          "GitLab integration",
 		SystemPromptAddition: "Use gitlab to analyze code.",
-		Actions:              []Action{native(Action{Name: "analyze_code", Description: "Analyze code for issues"})},
+		Actions:              []Action{alwaysIncluded(Action{Name: "analyze_code", Description: "Analyze code for issues"})},
 	}, &echoExecutor{})
 	_ = registry.Register(PluginCapability{
 		Name:        "jira",
 		Description: "Jira integration",
-		Actions:     []Action{native(Action{Name: "create_issue", Description: "Create a Jira issue"})},
+		Actions:     []Action{alwaysIncluded(Action{Name: "create_issue", Description: "Create a Jira issue"})},
 	}, &echoExecutor{})
 
 	memory := state.NewMemoryStore("")
@@ -277,7 +277,7 @@ func TestOrchestrator_TurnStartFiresOnce_AcrossMultiRoundAgentLoop(t *testing.T)
 		{Content: "Done!"},
 	}}
 	sink := &recordingEventSink{}
-	orch, sessID := setupOrchestratorWithSinkNative(llm, sink)
+	orch, sessID := setupOrchestratorWithSentTools(llm, sink)
 	if _, err := orch.Run(context.Background(), sessID, "go"); err != nil {
 		t.Fatal(err)
 	}
@@ -630,16 +630,16 @@ func findTurnStart(t *testing.T, evs []emit.Event) events.TurnStartPayload {
 // Tool dispatcher instrumentation tests
 // -----------------------------------------------------------------------------
 
-// nativeToolCallingLLM returns native ToolCalls on its first Complete call,
+// toolCallingLLM returns native ToolCalls on its first Complete call,
 // then a plain text response on subsequent rounds so the agent loop
 // terminates.
-type nativeToolCallingLLM struct {
+type toolCallingLLM struct {
 	toolCalls []provider.ToolCall
 	textAfter string
 	calls     int
 }
 
-func (l *nativeToolCallingLLM) Complete(_ context.Context, _ *provider.CompletionRequest) (*provider.CompletionResponse, error) {
+func (l *toolCallingLLM) Complete(_ context.Context, _ *provider.CompletionRequest) (*provider.CompletionResponse, error) {
 	l.calls++
 	if l.calls == 1 {
 		return &provider.CompletionResponse{ToolCalls: l.toolCalls}, nil
@@ -657,7 +657,7 @@ func (e *errorExecutor) Execute(_ context.Context, call ToolCall) ToolResult {
 
 // structuredExecutor returns a ToolResult with both Content and
 // StructuredContent populated — exercises the audit-log capture of the
-// structured half that nativeToolContent appends to the LLM-bound
+// structured half that toolContent appends to the LLM-bound
 // message. The optional errMsg lets one stub cover the defensive
 // "error result that happens to carry structured data" case.
 type structuredExecutor struct {
@@ -708,9 +708,9 @@ func findToolCallResultPayloads(t *testing.T, evs []emit.Event) []events.ToolCal
 	return out
 }
 
-func TestOrchestrator_ExecuteCall_EmitsExtractedAndResult_NativeMode(t *testing.T) {
+func TestOrchestrator_ExecuteCall_EmitsExtractedAndResult(t *testing.T) {
 	sink := &recordingEventSink{}
-	llm := &nativeToolCallingLLM{
+	llm := &toolCallingLLM{
 		toolCalls: []provider.ToolCall{{
 			ID:   "call-1",
 			Name: "gitlab__analyze_code",
@@ -721,7 +721,7 @@ func TestOrchestrator_ExecuteCall_EmitsExtractedAndResult_NativeMode(t *testing.
 		}},
 		textAfter: "analysis complete",
 	}
-	orch, sessID := setupOrchestratorWithSinkNative(llm, sink)
+	orch, sessID := setupOrchestratorWithSentTools(llm, sink)
 
 	if _, err := orch.Run(context.Background(), sessID, "analyze main.go"); err != nil {
 		t.Fatal(err)
@@ -1371,7 +1371,7 @@ func (confirmingExecutor) Execute(_ context.Context, call ToolCall) ToolResult {
 
 func TestOrchestrator_Confirmation_ToolCallRequiresConfirmation_EmitsRequested(t *testing.T) {
 	sink := &recordingEventSink{}
-	llm := &nativeToolCallingLLM{
+	llm := &toolCallingLLM{
 		toolCalls: []provider.ToolCall{{
 			ID:        "tc-1",
 			Name:      "gitlab__analyze_code",
@@ -1383,7 +1383,7 @@ func TestOrchestrator_Confirmation_ToolCallRequiresConfirmation_EmitsRequested(t
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name:    "gitlab",
-		Actions: []Action{native(Action{Name: "analyze_code"})},
+		Actions: []Action{alwaysIncluded(Action{Name: "analyze_code"})},
 	}, &echoExecutor{})
 	_ = registry.Register(PluginCapability{
 		Name:    "conf",
@@ -1430,7 +1430,7 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_SkipsPrompt(t *testing.T) {
 	// reaches the sink, the tool executes inline, and the LLM's
 	// "textAfter" closes the turn normally.
 	sink := &recordingEventSink{}
-	llm := &nativeToolCallingLLM{
+	llm := &toolCallingLLM{
 		toolCalls: []provider.ToolCall{{
 			ID:        "tc-readonly",
 			Name:      "gitlab__list_issues",
@@ -1442,7 +1442,7 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_SkipsPrompt(t *testing.T) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name:    "gitlab",
-		Actions: []Action{native(Action{Name: "list_issues", ReadOnly: true})},
+		Actions: []Action{alwaysIncluded(Action{Name: "list_issues", ReadOnly: true})},
 	}, &echoExecutor{})
 	// A confirming executor backs the confirmation plugin — if the gate
 	// runs, it returns RequiresConfirmation=true and we'd see a
@@ -1481,7 +1481,7 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_MatchesPrefixedManifestName(t 
 	// prefixed action under the alias — without it the short-circuit
 	// would silently miss every mcp-sourced read-only tool.
 	sink := &recordingEventSink{}
-	llm := &nativeToolCallingLLM{
+	llm := &toolCallingLLM{
 		toolCalls: []provider.ToolCall{{
 			ID:        "tc-mcp",
 			Name:      "depot__depot__list-items",
@@ -1497,7 +1497,7 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_MatchesPrefixedManifestName(t 
 	// underlying capability.
 	_ = registry.Register(PluginCapability{
 		Name:    "mcp",
-		Actions: []Action{native(Action{Name: "depot__list-items", ReadOnly: true})},
+		Actions: []Action{alwaysIncluded(Action{Name: "depot__list-items", ReadOnly: true})},
 	}, &echoExecutor{})
 	if err := registry.RegisterAlias("depot", "mcp"); err != nil {
 		t.Fatalf("RegisterAlias: %v", err)
@@ -1538,7 +1538,7 @@ func TestOrchestrator_Confirmation_NonReadOnlyAction_StillPrompts(t *testing.T) 
 	// short-circuit is keyed strictly on the per-action flag and doesn't
 	// accidentally infect every call to the same plugin.
 	sink := &recordingEventSink{}
-	llm := &nativeToolCallingLLM{
+	llm := &toolCallingLLM{
 		toolCalls: []provider.ToolCall{{
 			ID:        "tc-write",
 			Name:      "gitlab__create_issue",
@@ -1554,7 +1554,7 @@ func TestOrchestrator_Confirmation_NonReadOnlyAction_StillPrompts(t *testing.T) 
 			{Name: "list_issues", ReadOnly: true},
 			// The called action: native (in the sent array) so the gate admits it,
 			// and ReadOnly stays false so it still confirms.
-			native(Action{Name: "create_issue"}),
+			alwaysIncluded(Action{Name: "create_issue"}),
 		},
 	}, &echoExecutor{})
 	_ = registry.Register(PluginCapability{
@@ -1631,7 +1631,7 @@ func TestParentID_TurnStartParentsUserMessage(t *testing.T) {
 
 func TestParentID_ToolCallResultParentsExtracted(t *testing.T) {
 	sink := &recordingEventSink{}
-	llm := &nativeToolCallingLLM{
+	llm := &toolCallingLLM{
 		toolCalls: []provider.ToolCall{{
 			ID:        "call-1",
 			Name:      "gitlab__analyze_code",
@@ -1639,7 +1639,7 @@ func TestParentID_ToolCallResultParentsExtracted(t *testing.T) {
 		}},
 		textAfter: "done",
 	}
-	orch, sessID := setupOrchestratorWithSinkNative(llm, sink)
+	orch, sessID := setupOrchestratorWithSentTools(llm, sink)
 	if _, err := orch.Run(context.Background(), sessID, "analyze"); err != nil {
 		t.Fatal(err)
 	}
@@ -1663,7 +1663,7 @@ func TestParentID_ConfirmationResolvedParentsRequested_ToolCall(t *testing.T) {
 	// stored. Turn 2: user replies "yes" → confirmation_resolved fires
 	// with parent_id = requested.ID.
 	sink := &recordingEventSink{}
-	llm := &nativeToolCallingLLM{
+	llm := &toolCallingLLM{
 		toolCalls: []provider.ToolCall{{
 			ID: "tc-7", Name: "gitlab__analyze_code", Arguments: map[string]string{},
 		}},
@@ -1673,7 +1673,7 @@ func TestParentID_ConfirmationResolvedParentsRequested_ToolCall(t *testing.T) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name:    "gitlab",
-		Actions: []Action{native(Action{Name: "analyze_code"})},
+		Actions: []Action{alwaysIncluded(Action{Name: "analyze_code"})},
 	}, &echoExecutor{})
 	_ = registry.Register(PluginCapability{
 		Name:    "conf",
@@ -1775,13 +1775,13 @@ func TestParentID_EveryEventHasID(t *testing.T) {
 	// every emitted event has a non-empty ID. Catches future helpers that
 	// might forget to thread the send() return value through.
 	sink := &recordingEventSink{}
-	llm := &nativeToolCallingLLM{
+	llm := &toolCallingLLM{
 		toolCalls: []provider.ToolCall{{
 			ID: "x", Name: "gitlab__analyze_code", Arguments: map[string]string{},
 		}},
 		textAfter: "done",
 	}
-	orch, sessID := setupOrchestratorWithSinkNative(llm, sink)
+	orch, sessID := setupOrchestratorWithSentTools(llm, sink)
 	if _, err := orch.Run(context.Background(), sessID, "go"); err != nil {
 		t.Fatal(err)
 	}
@@ -2167,7 +2167,7 @@ func newCatalogOrch(t *testing.T) *Orchestrator {
 	})
 }
 
-func TestToolCatalog_NativeMode_RendersCatalogAndKeepsToolsArraySmall(t *testing.T) {
+func TestToolCatalog_RendersCatalogAndKeepsToolsArraySmall(t *testing.T) {
 	// With native tools and nothing loaded, the tools array carries only the
 	// always-include core (load_tools); every other allowed tool surfaces in
 	// the system-prompt catalog with the load_tools nudge.

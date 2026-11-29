@@ -419,7 +419,7 @@ func TestExecute_StrictMode_MCPAlias_ToolCallAllowed(t *testing.T) {
 		Name: "mcp",
 		// In the tools array, so the tool-load gate admits the call and the
 		// only gate left to decide it is the strict allowlist.
-		Actions: []Action{native(Action{Name: "search_issues", Description: "Search"})},
+		Actions: []Action{alwaysIncluded(Action{Name: "search_issues", Description: "Search"})},
 	}, mcpExec)
 	_ = reg.RegisterAlias("jira", "mcp")
 

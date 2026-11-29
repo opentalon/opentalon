@@ -403,7 +403,7 @@ func TestRun_ApprovalSummaryKeepsTheProfileConfirmedLanguage(t *testing.T) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name:    "items",
-		Actions: []Action{native(Action{Name: "create", Description: "Create an item"})},
+		Actions: []Action{alwaysIncluded(Action{Name: "create", Description: "Create an item"})},
 	}, exec)
 	_ = registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
 	orch := NewWithRules(llm, registry,

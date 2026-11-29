@@ -27,7 +27,7 @@ const (
 // isRecording returns true when VCR_RECORD=1 is set.
 func isRecording() bool { return os.Getenv("VCR_RECORD") == "1" }
 
-func nativeModel(id string) []provider.ModelInfo {
+func toolCallingModel(id string) []provider.ModelInfo {
 	return []provider.ModelInfo{{ID: id, Features: []provider.Feature{provider.FeatureTools}}}
 }
 
@@ -55,7 +55,7 @@ func vcrLLM(t *testing.T, cassettePath string) (LLMClient, func()) {
 		if apiKey == "" {
 			t.Skip("VCR_RECORD=1 requires ANTHROPIC_API_KEY")
 		}
-		real := provider.NewAnthropicProvider("anthropic", "", apiKey, nativeModel(recordModelAnthropic))
+		real := provider.NewAnthropicProvider("anthropic", "", apiKey, toolCallingModel(recordModelAnthropic))
 		rec := vcr.NewRecorder(real, cassettePath, recordModelAnthropic)
 		return rec, func() {
 			if err := rec.Save(); err != nil {
@@ -75,7 +75,7 @@ func vcrLLMOpenRouter(t *testing.T, cassettePath string) (LLMClient, func()) {
 		if apiKey == "" {
 			t.Skip("VCR_RECORD=1 requires OPENROUTER_API_KEY for OpenRouter tests")
 		}
-		real := provider.NewOpenAIProvider("openrouter", openrouterBaseURL, apiKey, nativeModel(recordModelOpenRouter))
+		real := provider.NewOpenAIProvider("openrouter", openrouterBaseURL, apiKey, toolCallingModel(recordModelOpenRouter))
 		rec := vcr.NewRecorder(real, cassettePath, recordModelOpenRouter)
 		return rec, func() {
 			if err := rec.Save(); err != nil {

@@ -37,9 +37,9 @@ func EmitToolCallExtracted(ctx context.Context, sink Sink, args ToolCallExtracte
 // check before the confirmation question, which was never executed.
 // Response is the human-readable half of the tool result; Structured
 // carries the raw structured-content half (typically JSON) that the
-// orchestrator appends to the LLM-bound message via nativeToolContent.
+// orchestrator appends to the LLM-bound message via toolContent.
 // Both are sanitized + excerpted independently so the event log captures
-// the full picture without duplicating nativeToolContent's wire
+// the full picture without duplicating toolContent's wire
 // formatting. The parent linkage to tool_call_extracted is carried on ctx
 // via emit.WithParent at the dispatch site.
 type ToolCallResultArgs struct {

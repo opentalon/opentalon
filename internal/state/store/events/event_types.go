@@ -763,7 +763,7 @@ const ToolCallExtractedVersion = 2
 // Content/StructuredContent split mirrors the ToolResult shape: a tool
 // may return a human-readable response (Content) and a structured JSON
 // payload that gets appended to the LLM-bound message via
-// nativeToolContent. Both halves are captured here as independent
+// toolContent. Both halves are captured here as independent
 // excerpts so the audit log records the full picture, not just the
 // human-readable half. Each field gets its own truncation flag because
 // a 500-byte response with a 50 KB JSON tail is a realistic shape.

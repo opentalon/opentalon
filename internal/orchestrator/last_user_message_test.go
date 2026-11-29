@@ -75,10 +75,10 @@ func newLUMOrchestrator(llm LLMClient, exec PluginExecutor, sessions SessionStor
 	_ = registry.Register(PluginCapability{
 		Name: "store",
 		Actions: []Action{
-			native(Action{Name: "inspect", Description: "Show what would be removed", ReadOnly: true,
+			alwaysIncluded(Action{Name: "inspect", Description: "Show what would be removed", ReadOnly: true,
 				Parameters:        []Parameter{{Name: "scope", Description: "Which records"}},
 				InjectContextArgs: []string{contextargs.LastUserMessageID}}),
-			native(Action{Name: "purge", Description: "Remove records",
+			alwaysIncluded(Action{Name: "purge", Description: "Remove records",
 				InjectContextArgs: []string{contextargs.LastUserMessageID}}),
 		},
 	}, exec)

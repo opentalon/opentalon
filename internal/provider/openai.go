@@ -558,7 +558,7 @@ func (p *OpenAIProvider) Complete(ctx context.Context, req *CompletionRequest) (
 					if k == "" || v == nil {
 						continue
 					}
-					args[k] = nativeArgToString(v)
+					args[k] = argToString(v)
 				}
 			}
 			toolCalls = append(toolCalls, ToolCall{
@@ -1061,12 +1061,12 @@ func (p *OpenAIProvider) captureRawHTTP(ctx context.Context, direction string, s
 	p.debugSink.Submit(ctx, rec)
 }
 
-// nativeArgToString converts a JSON-decoded value to a string suitable for
+// argToString converts a JSON-decoded value to a string suitable for
 // the wire-level map[string]string in ToolCall.Arguments.
 //
 // nil values are normally filtered at the call site (LLMs emit null for
 // optional params they don't intend to set). The guard here is defense-in-depth.
-func nativeArgToString(v interface{}) string {
+func argToString(v interface{}) string {
 	if v == nil {
 		return ""
 	}

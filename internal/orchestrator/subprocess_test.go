@@ -157,7 +157,7 @@ func TestSubprocessBasicFork(t *testing.T) {
 	}
 }
 
-func TestSubprocess_ClearsInheritedNativeSentSet(t *testing.T) {
+func TestSubprocess_ClearsInheritedSentSet(t *testing.T) {
 	// A subprocess derives its ctx from the caller, which — on a native parent
 	// round — carries the parent's sent native tool set. The subprocess sends
 	// its own native tools and dispatches child calls as FromLLM,
@@ -183,7 +183,7 @@ func TestSubprocess_ClearsInheritedNativeSentSet(t *testing.T) {
 
 	// Simulate a native parent round whose sent set does NOT contain
 	// search__query (a catalog tool the parent never loaded).
-	ctx := withSentNativeTools(context.Background(), map[string]struct{}{"_subprocess__run": {}})
+	ctx := withSentTools(context.Background(), map[string]struct{}{"_subprocess__run": {}})
 	req := subprocessRequest{Task: "search it", AllowedTools: []string{"search__query"}}
 
 	res, err := orch.runSubprocess(ctx, req, 1)

@@ -88,7 +88,7 @@ const confirmationTurnsCall = "gitlab__analyze_code"
 
 func confirmationTurnsOrch(llm LLMClient, opts OrchestratorOpts) *Orchestrator {
 	registry := NewToolRegistry()
-	_ = registry.Register(PluginCapability{Name: "gitlab", Actions: []Action{native(Action{Name: "analyze_code"})}}, &echoExecutor{})
+	_ = registry.Register(PluginCapability{Name: "gitlab", Actions: []Action{alwaysIncluded(Action{Name: "analyze_code"})}}, &echoExecutor{})
 	_ = registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})

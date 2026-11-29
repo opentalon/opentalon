@@ -375,7 +375,7 @@ func (o *Orchestrator) continueSubprocess(ctx context.Context, child subprocessC
 			if outcome == gateExecute {
 				result.Ran = append(result.Ran, ranCall{continuationCall: continuationCallOf(call), Error: toolResult.Error})
 			}
-			assistant, tool := nativeCallMessages(call, text, toolResult)
+			assistant, tool := callMessages(call, text, toolResult)
 			messages = append(messages, takeThinking(&thinking).attach(assistant), tool)
 			text = ""
 		}
@@ -416,7 +416,7 @@ func (o *Orchestrator) offeredToSubprocess(ctx context.Context, call ToolCall) b
 	if action == nil {
 		return false
 	}
-	offered, _ := sentNativeToolsFromContext(ctx)
+	offered, _ := sentToolsFromContext(ctx)
 	_, ok := offered[toolFQN(call.Plugin, action.Name)]
 	return ok
 }
@@ -481,7 +481,7 @@ func buildSubprocessSystemPrompt(req subprocessRequest) string {
 func (o *Orchestrator) subprocessScope(ctx context.Context, req subprocessRequest, depth int) (context.Context, []provider.ToolDefinition, bool) {
 	ctx, mayAsk := subprocessContext(ctx, req, depth)
 	offered, tools := o.subprocessTools(ctx, req)
-	return withSentNativeTools(ctx, offered), tools, mayAsk
+	return withSentTools(ctx, offered), tools, mayAsk
 }
 
 // An allowlist only narrows the tools the caller may use, never adds to them.

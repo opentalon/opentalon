@@ -119,7 +119,7 @@ func TestExecuteCall_AdmissionRefusalEvents(t *testing.T) {
 		{"user-only action", base, ToolCall{Plugin: "p", Action: "admin"},
 			`tool_call_result error action "admin" can only be invoked by the user, not the LLM`,
 			ToolResult{Error: `action "admin" can only be invoked by the user, not the LLM`}},
-		{"tool not loaded", withSentNativeTools(base, map[string]struct{}{"p__write": {}}),
+		{"tool not loaded", withSentTools(base, map[string]struct{}{"p__write": {}}),
 			ToolCall{Plugin: "p", Action: "catalog"},
 			"tool_call_result not_run " + loadOnCallAnswer("p__catalog", nil),
 			ToolResult{Error: loadOnCallAnswer("p__catalog", nil), NotRun: true}},
@@ -256,9 +256,9 @@ func TestRun_ConfirmationComesBeforeAdmissionRefusal(t *testing.T) {
 			registry := NewToolRegistry()
 			for _, cap := range []PluginCapability{
 				{Name: "inv", Actions: []Action{
-					native(Action{Name: "update-item", Description: "Update an item.", Parameters: []Parameter{{Name: "item_id"}}}),
+					alwaysIncluded(Action{Name: "update-item", Description: "Update an item.", Parameters: []Parameter{{Name: "item_id"}}}),
 				}},
-				{Name: "locked", Actions: []Action{native(Action{Name: "open"})}},
+				{Name: "locked", Actions: []Action{alwaysIncluded(Action{Name: "open"})}},
 			} {
 				if err := registry.Register(cap, exec); err != nil {
 					t.Fatalf("register %s: %v", cap.Name, err)

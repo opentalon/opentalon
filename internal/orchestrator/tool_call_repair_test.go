@@ -340,7 +340,7 @@ func setupRepairOrchestrator(llm LLMClient, sink emit.Sink, exec PluginExecutor,
 	_ = registry.Register(PluginCapability{
 		Name:        "inventory",
 		Description: "Inventory integration",
-		Actions: []Action{native(Action{
+		Actions: []Action{alwaysIncluded(Action{
 			Name:        "update-item",
 			Description: "Update one item",
 			Parameters: []Parameter{
