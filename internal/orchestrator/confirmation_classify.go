@@ -51,14 +51,10 @@ const confirmationClassifyMaxTokens = 1024
 
 // confirmationClassification is the structured result of interpreting a
 // free-text reply to a pending tool-call confirmation. Reason is a one-sentence
-// explanation for the log. RequestsChange is the model's own flag that the
-// reply asks for a change; it is used as a deterministic guard so a
-// self-contradicting "approve" that also requests a change is treated as an
-// amend, never executed with frozen args.
+// explanation for the log.
 type confirmationClassification struct {
-	Decision       string // decisionApprove | decisionAmend | decisionReject
-	RequestsChange bool
-	Reason         string
+	Decision string // decisionApprove | decisionAmend | decisionReject
+	Reason   string
 }
 
 // classifyConfirmation interprets a free-text reply to a pending tool-call
@@ -90,28 +86,33 @@ func classifyConfirmation(
 	if err != nil {
 		return confirmationClassification{Decision: decisionReject, Reason: "classifier unavailable"}, err
 	}
+	return parseConfirmationClassification(resp.Content)
+}
+
+// parseConfirmationClassification reads the classifier's JSON verdict. An
+// approve that also flags a requested change is an amend: the pending call
+// never runs with frozen arguments when the user asked for something else.
+func parseConfirmationClassification(content string) (confirmationClassification, error) {
 	var result struct {
 		Decision       string `json:"decision"`
 		RequestsChange bool   `json:"requests_change"`
 		Reason         string `json:"reason"`
 	}
-	if err := json.Unmarshal([]byte(extractJSON(resp.Content)), &result); err != nil {
+	if err := json.Unmarshal([]byte(extractJSON(content)), &result); err != nil {
 		return confirmationClassification{Decision: decisionReject, Reason: "could not understand the reply"},
 			fmt.Errorf("classify confirmation parse: %w", err)
 	}
 	decision := strings.ToLower(strings.TrimSpace(result.Decision))
 	switch decision {
 	case decisionApprove, decisionAmend, decisionReject:
-		// recognized
 	default:
 		return confirmationClassification{Decision: decisionReject, Reason: "could not classify the reply"},
 			fmt.Errorf("classify confirmation: unusable decision %q", result.Decision)
 	}
-	return confirmationClassification{
-		Decision:       decision,
-		RequestsChange: result.RequestsChange,
-		Reason:         result.Reason,
-	}, nil
+	if decision == decisionApprove && result.RequestsChange {
+		decision = decisionAmend
+	}
+	return confirmationClassification{Decision: decision, Reason: result.Reason}, nil
 }
 
 // formatPendingArgs renders the pending action's arguments as a stable,

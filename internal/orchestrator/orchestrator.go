@@ -2526,7 +2526,7 @@ func (o *Orchestrator) classifyConfirmationReply(
 	// 1. Deterministic structured signal from a confirmation button. Normalize
 	//    case and surrounding whitespace so a button reply approves regardless of
 	//    how a client happened to case it, mirroring the classifier-side
-	//    normalization in classifyConfirmation.
+	//    normalization in parseConfirmationClassification.
 	switch explicit := strings.ToLower(strings.TrimSpace(actor.ConfirmationDecision(ctx))); explicit {
 	case decisionApprove:
 		return decisionApprove, "", resolvedByFrontendButton
@@ -2547,12 +2547,6 @@ func (o *Orchestrator) classifyConfirmationReply(
 	if err != nil {
 		logger.FromContext(ctx).Warn("confirmation classification failed; answering the reply as a new message", "error", err)
 		return decisionAmend, "classifier failed: " + err.Error(), resolvedByFallback
-	}
-	// 4. Hardening: a self-contradicting "approve" that also flags a requested
-	//    change is downgraded to amend — never execute frozen args when the
-	//    user actually asked for something different.
-	if res.Decision == decisionApprove && res.RequestsChange {
-		return decisionAmend, res.Reason, resolvedByClassifier
 	}
 	return res.Decision, res.Reason, resolvedByClassifier
 }
