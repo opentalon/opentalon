@@ -770,6 +770,12 @@ orchestrator:
 - `classifier_enabled` has an LLM call read a typed reply to the question as
   approve, amend or reject. Without it only the Approve and Reject buttons
   decide, and a typed reply rejects the call.
+- The repair call (`repair`) never stands in for an approval. A call the
+  model made in the chat loop is repaired only when this check says it needs
+  no confirmation; otherwise its error goes back to the model, and the
+  corrected call is asked about like any other. A chat-loop call the user
+  approved is repaired within that approval and runs without a second
+  question.
 
 ### Tool errors
 

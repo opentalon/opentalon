@@ -75,7 +75,10 @@ Three limits are worth knowing:
 - **It reaches the model through native function calling**, in the tool's
   definition in the request's `tools`. A tool the session has not loaded
   reaches the model only as a catalog line in the system prompt (its name and
-  the first line of its description) until a load or a call loads it.
+  the first line of its description) until a load or a call loads it. A call
+  runs only if its tool was in the `tools` of the request the model answered,
+  so after a request that sent none no call runs; a chat-loop call the user
+  approved runs in a later turn without this check.
 - **The fragment must stand on its own.** The host re-encodes it, so key order
   is normalised (values are not). A fragment that is not a single JSON object,
   or that names a type JSON Schema does not define, or that contains a `$ref` —

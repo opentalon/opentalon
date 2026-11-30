@@ -36,6 +36,15 @@ A reply the default model gave because a budget is used up (see [Budgets](profil
 { "budget_used_up": "group" }
 ```
 
+A message whose metadata carries `reply: spoken` is a turn the person spoke: its answer is read aloud and not streamed. The answer frame, a reply or a confirmation, echoes `reply: spoken` and carries one of two keys; an error frame carries neither and is not read.
+
+| Key | Value |
+|---|---|
+| `spoken` | the text to read aloud: the spoken version the model wrote between `<spoken>` and `</spoken>` (the markers never reach `content`), or, on a frame the model wrote none for (a confirmation question, a turn that ended another way), the frame's own text |
+| `spoken_missing` | `true`: nothing is read, because the model's final reply came without a spoken version, or because what would be read is empty or longer than 400 characters |
+
+What is read leaves out what an ear cannot take: headings, list items, table rows, field changes (`field: old -> new`), code, link addresses and markdown marks.
+
 ---
 
 ### `system`
@@ -198,4 +207,7 @@ function renderMessage(msg: OutboundMessage) {
 | `options` | Comma-separated (e.g., `approve,reject`) | `type=confirmation` |
 | `state` | `started`, `finished`, `failed` | `type=session.compaction` |
 | `expected_ms` | milliseconds | `type=session.compaction`, `state=started`, when known |
+| `reply` | `spoken` | A turn the person spoke, and every frame answering it |
+| `spoken` | text to read aloud | Reply or confirmation of a spoken turn |
+| `spoken_missing` | `true` | Reply or confirmation of a spoken turn with nothing to read |
 | `_typing` | `true` | Typing indicator only |
