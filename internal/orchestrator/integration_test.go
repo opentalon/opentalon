@@ -62,8 +62,6 @@ func integrationFixtures(t *testing.T) []providerFixture {
 	return fixtures
 }
 
-// assertStructural applies cross-cutting structural checks to any run:
-// an answer that is not empty, no max-iter breach.
 func assertStructural(t *testing.T, result *RunResult, err error) {
 	t.Helper()
 	if err != nil {

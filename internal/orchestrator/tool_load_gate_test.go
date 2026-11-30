@@ -15,10 +15,6 @@ import (
 	"github.com/opentalon/opentalon/internal/state"
 )
 
-// gateOrch builds an orchestrator with one always-include tool ("p__always")
-// and one catalog-only tool ("p__catalog") plus a "p__foo-bar" fixture for the
-// altered-name case, sharing one counting executor so a test can assert
-// whether the called tool actually ran.
 func gateOrch(t *testing.T) (*Orchestrator, *countingExecutor) {
 	t.Helper()
 	exec := &countingExecutor{}
@@ -49,8 +45,6 @@ func sentCtx(fqns ...string) context.Context {
 	return withSentNativeTools(actor.WithSessionID(context.Background(), "s1"), set)
 }
 
-// TestToolIsNative pins the single predicate the builder splits native-vs-catalog
-// by: always-include core OR loaded (promoted) — nothing else.
 func TestToolIsNative(t *testing.T) {
 	promoted := map[string]bool{"p__loaded": true}
 	cases := []struct {
@@ -168,12 +162,9 @@ func TestExecuteCall_UnloadableToolIsRefusedAndNotLoaded(t *testing.T) {
 	}
 }
 
-// Tool names are looked up exactly: a call that alters a sent tool's name
-// (here hyphen to underscore) is answered as not found, is not marked not run,
-// and nothing runs.
 func TestExecuteCall_AlteredNameIsNotFound(t *testing.T) {
 	orch, exec := gateOrch(t)
-	ctx := sentCtx("p__foo-bar") // as registered, hyphenated
+	ctx := sentCtx("p__foo-bar")
 
 	res := orch.executeCall(ctx, ToolCall{ID: "c1", Plugin: "p", Action: "foo_bar", FromLLM: true})
 	if want := `action "foo_bar" not found in plugin "p"`; res.Error != want || res.NotRun {
@@ -184,9 +175,6 @@ func TestExecuteCall_AlteredNameIsNotFound(t *testing.T) {
 	}
 }
 
-// When no native array was sent for this request (a caller outside the agent
-// and sub-agent loops), the gate is a no-op: the tool runs regardless of
-// loadedness.
 func TestExecuteCall_NoToolsArraySent_NoGate(t *testing.T) {
 	orch, exec := gateOrch(t)
 	ctx := actor.WithSessionID(context.Background(), "s1") // no sent-tools value
@@ -431,14 +419,6 @@ func interruptedTraceFixture(t *testing.T) (*Orchestrator, *state.SessionStore) 
 	return orch, sessions
 }
 
-// End-to-end through Run: the model answers ONE response with TWO write calls;
-// the first needs confirmation, so the loop pauses there. The second call must
-// not vanish — the real loop hands calls[i+1:] to the gate, which records the
-// explicit NOT EXECUTED exchange before the prompt row, and neither write may
-// have executed. Pins the exact wiring the unit test above cannot see (the
-// call-site slice). The dropped call's
-// message is the first stored for the response, so it takes the response's
-// thinking blocks and the pending call keeps none.
 func TestRun_ConfirmationMidBatchLeavesNotExecutedTrace(t *testing.T) {
 	exec := &countingExecutor{}
 	registry := NewToolRegistry()
@@ -816,13 +796,7 @@ func companionOrch(t *testing.T, companions ...string) *Orchestrator {
 	})
 }
 
-// Loading a tool loads its companions with it, through _meta__load_tools and on
-// call alike: named in the answer, and in the request after it (loadedTools). A
-// companion the session may not see is skipped and the tool still loads; an
-// always-included one is left as it is; a companion's own companions are not
-// loaded; a tool without companions loads alone. (A companion is an action of
-// the tool's own plugin, so the profile cannot hide it while the tool stays
-// visible.)
+// A companion is an action of the tool's own plugin, so the profile cannot hide it while the tool stays visible.
 func TestLoad_CompanionsLoadWithTheTool(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -915,9 +889,6 @@ func TestLoad_AlwaysIncludedToolLoadsItsCompanionsByName(t *testing.T) {
 	}
 }
 
-// A stored row in the old text form — an assistant row whose content spells
-// the load as text, answered by a user row — is not a tool call and its
-// answer is not a tool result: it loads nothing.
 func TestLoad_TextFormatRowLoadsNothing(t *testing.T) {
 	orch, _, _ := loadOnCallOrch(t)
 	conv := []provider.Message{

@@ -427,9 +427,6 @@ func TestCompaction_KeptUserMessages(t *testing.T) {
 	}
 }
 
-// A user message whose text holds the former tool-output marker is a user
-// message like any other: a compaction keeps it among the user messages it
-// retains, and shortening the tool results leaves it whole.
 func TestCompaction_AUserMessageWithTheFormerOutputMarkerIsKeptWhole(t *testing.T) {
 	marked := provider.Message{Role: provider.RoleUser, Content: "[plugin_output]" + strings.Repeat("x", 3*shortenedResultMin) + "[/plugin_output]"}
 	before := []provider.Message{marked, {Role: provider.RoleAssistant, Content: "Noted."}, {Role: provider.RoleUser, Content: "And now?"}}
@@ -453,7 +450,6 @@ func TestCompaction_SummaryText(t *testing.T) {
 	stored := []provider.Message{
 		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{Name: "inv__list"}, {Name: "_meta__load_tools"}}},
 		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{Name: "inv__add"}, {Name: "inv__list"}}},
-		// Text in the form of the former tool-call protocol is no call.
 		{Role: provider.RoleAssistant, Content: `[tool_call] {"tool":"inv__count","args":{"q":"x"}} [/tool_call]`},
 	}
 	tools := toolsCalled(stored)

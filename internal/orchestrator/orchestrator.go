@@ -1118,12 +1118,7 @@ func (o *Orchestrator) runSinglePreparer(ctx context.Context, prep ContentPrepar
 	return preparerOutcome{Content: toolResult.Content, Response: pr}, nil
 }
 
-// applyShowToolCalls prepends tool call details to result.Response based on show_tool_calls mode.
-// Called before formatResponse so Lua formatters can restyle the combined output.
-//
-//   - "raw":      the debug view ([call] …, [result] …, toolCallDebugView) + separator
-//   - "friendly": short "_plugin → action…_" labels per tool call
-//   - "" / other: nothing prepended
+// Must run before formatResponse, so a Lua formatter can restyle the debug lines with the answer.
 func (o *Orchestrator) applyShowToolCalls(result *RunResult) {
 	if result == nil || len(result.ToolCalls) == 0 {
 		return
@@ -1147,12 +1142,7 @@ func (o *Orchestrator) applyShowToolCalls(result *RunResult) {
 	}
 }
 
-// toolCallDebugView renders the turn's calls and their results for the raw
-// debug view (show_tool_calls: raw), in the notation the bundled formatter
-// (scripts/format-response.lua) restyles: a "[call] <tool>(<arguments>)" line
-// per call, its arguments sorted by name, and a "[result] …" or
-// "[result] error: …" line per result, cut to 500 bytes. "" when the turn
-// called nothing.
+// scripts/format-response.lua parses these [call] and [result] lines; change both together.
 func toolCallDebugView(calls []ToolCall, results []ToolResult) string {
 	var parts []string
 	for i, r := range results {
@@ -2178,30 +2168,7 @@ func (o *Orchestrator) buildToolDefinitions(ctx context.Context, loaded map[stri
 	return callable, loadable
 }
 
-// prepareTurnStart assembles the turn_start event payload from the static
-// request shape held at agent-loop entry AND, when a PromptSnapshotStore
-// is configured, synchronously upserts the underlying prompt bodies into
-// prompt_snapshots BEFORE returning — so the emitted sha256 references
-// resolve to content the moment the event becomes visible.
-//
-// Doing both in one place keeps the invariant tight: every (sha256, body)
-// pair is durable in the store before the event referencing the sha256
-// is emitted to the (potentially async-buffered) sink. A consumer
-// reading the event can then look up the snapshot without racing the
-// write.
-//
-// server_instructions are gathered from every registered capability's
-// SystemPromptAddition — unfiltered by allowed_plugins on purpose: a
-// consumer correlating system_prompt_sha256 to its server_instructions
-// list should see the same set of additions that contributed to that
-// hash. available_tools mirrors the tools array of the turn's first
-// request. Both slices are sorted by Name so consumers see stable order
-// across runs.
-//
-// snapshot upsert errors are logged and swallowed: a transient DB
-// failure must not break the turn. The resulting event still ships;
-// the consumer just sees a hash without a resolvable body until the
-// snapshot is re-upserted on the next identical turn.
+// Snapshots are written before the event is emitted, so every hash it carries already resolves.
 func (o *Orchestrator) prepareTurnStart(ctx context.Context, systemPrompt, modelID string, cachedTools []provider.ToolDefinition) emit.TurnStartArgs {
 	args := emit.TurnStartArgs{ModelID: modelID}
 	if systemPrompt != "" {
@@ -2402,14 +2369,7 @@ func (o *Orchestrator) decideConfirmation(ctx context.Context, call ToolCall) (g
 	if call.Plugin == "_subprocess" {
 		return gateDecision{outcome: gateExecute}, nil
 	}
-	// A call to a tool the model has not loaded (a catalog tool)
-	// is never run: executeCall answers it (answerUnloadedCall), so it must
-	// not cost the user an approval — skip the gate and let it fall through to
-	// that answer. Same principle as the unknown-args skip below: the model
-	// corrects itself (here: calls the tool again once its schema is loaded)
-	// without a prompt. This is why an unloaded write never reaches a
-	// confirmation request — the model must know the tool before the user is
-	// asked to approve running it.
+	// The user is never asked to approve a tool the model has not loaded: executeCall answers it unrun.
 	if call.FromLLM && o.callToUnloadedTool(ctx, call) {
 		logger.FromContext(ctx).Debug("skipping confirmation for unloaded catalog tool; executeCall answers it without running it",
 			"plugin", call.Plugin, "action", call.Action)
@@ -2656,18 +2616,7 @@ func (o *Orchestrator) confirmationFallback(call ToolCall) string {
 	return msg + "\nWould you like me to proceed?"
 }
 
-// confirmationHintPrompt frames a tool's own instruction for its confirmation
-// question (Action.ConfirmationHint). The general prompt
-// (prompts.ConfirmationNarrate) fits a record change: the fields are what the
-// user checks. It does not fit an action whose
-// arguments are not what the user decides on — a demonstration on the user's
-// screen, a report — where a field listing reads as program output and a
-// "yes/no" question contradicts the approve/reject buttons. Such a tool says
-// in its hint what the user is deciding on. The fixed rules stay above the
-// hint: it chooses the subject of the question, never the language, the form
-// of address, or whether the question asks permission at all. The hint is
-// plugin text the operator configured, like a tool description, not user
-// input; it is still quoted as data.
+// The hint is plugin text the operator configured, like a tool description, not user input.
 func confirmationHintPrompt(hint string) string {
 	return strings.ReplaceAll(prompts.ConfirmationHint, "{{hint}}", hint)
 }
@@ -2922,10 +2871,6 @@ func (o *Orchestrator) buildAgentGroundingPrompt(ctx context.Context, agentID st
 	return sb.String()
 }
 
-// buildSystemPrompt builds the turn's system text in segments ordered by how
-// often they change, without the tool catalog: every round adds the one for
-// the tools its conversation has loaded (roundRequests). Round holds the
-// output-format reminder every round carries.
 func (o *Orchestrator) buildSystemPrompt(ctx context.Context, userMessage string, includeServerInstructions bool) provider.SystemSegments {
 	var fixed, conversation, round strings.Builder
 	var parts []provider.SystemPart
@@ -2995,9 +2940,6 @@ func (o *Orchestrator) buildSystemPrompt(ctx context.Context, userMessage string
 		slog.Debug("plugin included in system prompt", "plugin", cap.Name,
 			"system_prompt_addition_len", len(cap.SystemPromptAddition))
 
-		// Filter actions: exclude preparer/guard actions and user-only.
-		// Tool discovery is no longer RAG-narrowed — every allowed action
-		// is reachable through the tools array or the catalog + load_tools.
 		var visibleActions []Action
 		for _, action := range cap.Actions {
 			if preparerAction[toolFQN(cap.Name, action.Name)] || action.UserOnly {
@@ -3019,8 +2961,6 @@ func (o *Orchestrator) buildSystemPrompt(ctx context.Context, userMessage string
 		if includeServerInstructions && cap.SystemPromptAddition != "" {
 			fmt.Fprintf(&fixed, "--- plugin: %s ---\n%s\n--- end plugin: %s ---\n", cap.Name, cap.SystemPromptAddition, cap.Name)
 		}
-		// Tool definitions are sent via req.Tools (the loaded set) and the
-		// catalog (everything else), never listed here.
 		fixed.WriteString("\n")
 		part(events.BlockPluginPrefix+cap.Name, since(from))
 	}
@@ -3322,14 +3262,7 @@ func (o *Orchestrator) policyRefusal(call ToolCall, errMsg string, dispatchStart
 	}
 }
 
-// admitCall is everything OpenTalon decides about a call before it is
-// dispatched: the plugin and the action, and for a
-// model's call the permission, profile and user-only gates, the tool-load gate
-// and the argument names, then the context args the action declares. It
-// returns the admitted call, or false and the refusal that answers the call
-// instead. It emits no event itself. call is the caller's copy and the
-// injection fills a new Args map, so the call the caller holds stays as
-// issued.
+// call.Args is the caller's map: context injection fills a copy, so the caller's call stays as issued.
 func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchStart time.Time) (admittedCall, admissionRefusal, bool) {
 	if call.Plugin == "" {
 		return admittedCall{}, o.notFoundRefusal(call, prompts.OrchestratorWrongToolName), false
@@ -3399,20 +3332,7 @@ func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchSta
 			fmt.Sprintf("action %q can only be invoked by the user, not the LLM", call.Action),
 			dispatchStart), false
 	}
-	// Tool-load gate: when this request surfaced tools via the native array, the
-	// model was given only that array (always-include core + the tools it loaded
-	// via _meta__load_tools); every other allowed tool appears in the
-	// system-prompt catalog as a name + one-line summary with NO parameter
-	// schema. A call to a tool that was NOT in the sent array means the model is
-	// inventing arguments from that summary — the call never runs:
-	// answerUnloadedCall loads the tool when load_tools could, and tells the
-	// model to call it again from its description. The gate keys off the set
-	// actually sent this request (recorded on ctx by the agent loop and the
-	// sub-agent loop), so it fires exactly where "unloaded" is meaningful: it is
-	// a no-op for host-constructed calls (FromLLM=false). Placed after the plugin /
-	// user-only gates (a hidden tool is refused for that stronger reason first)
-	// and before arg validation (loading the real schema is the actionable fix,
-	// not the guessed args).
+	// After the visibility gates, before arg validation: loading the schema is the fix for guessed args.
 	if call.FromLLM && o.callToUnloadedTool(ctx, call) {
 		unloaded := call
 		return admittedCall{}, func(ctx context.Context) ToolResult {
@@ -3681,11 +3601,7 @@ func structuredCalls(tcs []provider.ToolCall) []ToolCall {
 		plugin, action, _ := parseToolName(tc.Name)
 		id := tc.ID
 		if id == "" {
-			// Some providers omit the tool-call id. Synthesize a stable
-			// one from the call's position so every
-			// downstream handle — the tool-result pairing that echoes it
-			// back to the provider, and the confirmation-prompt dedup key
-			// the chat client renders from it — always has a value.
+			// Some providers omit the id; the result pairing and the confirmation dedup key need one.
 			id = fmt.Sprintf("call-%d", idx+1)
 		}
 		calls = append(calls, ToolCall{
@@ -3699,10 +3615,6 @@ func structuredCalls(tcs []provider.ToolCall) []ToolCall {
 	return calls
 }
 
-// toolContent returns the content of a call's tool message. When the
-// plugin returned an error the error text is used so the LLM can read and react to it instead of seeing
-// an empty string and hallucinating a response.  When structured content is
-// available it is appended so the LLM has the authoritative payload.
 func toolContent(r ToolResult) string {
 	if r.Error != "" {
 		return "error: " + r.Error
@@ -3792,16 +3704,7 @@ func takeThinking(pending *responseThinking) responseThinking {
 	return t
 }
 
-// recordConfirmationInterruptedCalls writes one history exchange per tool call
-// that a confirmation interrupt drops: the call itself plus a deterministic
-// "NOT EXECUTED" result. The agent loop executes a response's calls one by one
-// and returns to the user as soon as one call needs approval, so every later
-// call of that response would otherwise vanish without any trace — and a model
-// that sees its own announcement but no failure treats the dropped call as
-// done. The recorded pair keeps the provider protocol valid (every tool call
-// carries a result) and tells the model in plain words to re-issue the call
-// after the confirmation resolves. The first call message takes the
-// response's thinking blocks left in thinking.
+// A model that announced a call and sees no result for it treats the call as done.
 func (o *Orchestrator) recordConfirmationInterruptedCalls(
 	sessionID string, sessions SessionStoreInterface, gated ToolCall, dropped []ToolCall, thinking *responseThinking,
 ) {
@@ -3819,7 +3722,6 @@ func interruptedCallMessages(gated ToolCall, dropped []ToolCall, thinking *respo
 	return out
 }
 
-// callMessages is a call's assistant message, carrying text, and the tool message with its result.
 func callMessages(call ToolCall, text string, result ToolResult) (assistant, tool provider.Message) {
 	assistant = provider.Message{
 		Role:      provider.RoleAssistant,
@@ -3984,31 +3886,12 @@ func withAllowedPlugins(ctx context.Context, c cachedAllowedPlugins) context.Con
 	return context.WithValue(ctx, allowedPluginsKey{}, c)
 }
 
-// sentToolsKey carries the fully-qualified names of the tools that were
-// actually put in the native tools array for the current request. It is the
-// source of truth the tool-load gate checks against: a model-originated call is
-// admissible only if its tool was in this set.
-//
-// Presence of the value marks "this request surfaced tools via the native
-// array". The agent loop sets it per round;
-// the sub-agent loop sets the tools it offers the sub-agent; any other caller
-// never sets it, so the gate is a no-op there, exactly
-// matching where "unloaded" is a meaningful concept. An empty set present
-// refuses every tool; an absent one refuses none. Gating against the set
-// actually sent (rather than re-deriving loadedness from session state) keeps
-// the array the model saw and the calls the gate admits identical by
-// construction, needs no per-call state read, and cannot be thrown off by a
-// mid-turn demotion / eviction / store blip.
 type sentToolsKey struct{}
 
 func withSentNativeTools(ctx context.Context, fqns map[string]struct{}) context.Context {
 	return context.WithValue(ctx, sentToolsKey{}, fqns)
 }
 
-// sentToolsFromContext returns the native tool set sent this request and
-// true when the current scope surfaced tools natively. ok == false means no
-// native array was sent (a caller outside both loops), and the gate
-// must not fire.
 func sentToolsFromContext(ctx context.Context) (map[string]struct{}, bool) {
 	fqns, ok := ctx.Value(sentToolsKey{}).(map[string]struct{})
 	return fqns, ok
@@ -4117,11 +4000,6 @@ func mapKeys(m map[string]bool) []string {
 	return keys
 }
 
-// stripPastKnowledgeContext returns msgs with the [knowledge_context] blocks
-// stripped from every user message but the last. The last one is the current
-// turn, which knowledge being pull-only already stores without such a block.
-// The strip is a fail-safe: a stray past-turn block would otherwise
-// accumulate across turns and bloat the context window.
 func stripPastKnowledgeContext(msgs []provider.Message) []provider.Message {
 	out := make([]provider.Message, 0, len(msgs))
 	lastUserIdx := -1

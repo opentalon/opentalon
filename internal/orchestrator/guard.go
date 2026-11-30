@@ -25,8 +25,7 @@ func NewGuard() *Guard {
 	}
 }
 
-// Sanitize bounds a tool result's size and repairs its encoding; the result
-// reaches the model as a tool message, which the rules call data.
+// The result reaches the model as a tool message, which the default rules call untrusted data.
 func (g *Guard) Sanitize(result ToolResult) ToolResult {
 	result.Content = g.truncate(result.Content)
 	result.Error = g.truncate(result.Error)

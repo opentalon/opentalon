@@ -192,9 +192,6 @@ func TestInteractiveTurnMarksOnlyTheAgentLoopsCall(t *testing.T) {
 	llm.assertTools(t, 2, "probe__look")
 }
 
-// A sub-agent's call resolves as the agent loop's does: the name its tool list
-// gives reaches the gate, while a tool it was not offered, or a name that
-// resolves to none, is refused without asking.
 func TestSubprocessCallNamesResolveAsTheAgentLoops(t *testing.T) {
 	const task = "remove item 7"
 	for _, tc := range []struct {

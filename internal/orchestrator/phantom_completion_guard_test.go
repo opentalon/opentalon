@@ -19,13 +19,6 @@ import (
 // that. These tests pin the structural detection instead: write tool loaded
 // this turn + no write attempted + plain-text finish → exactly one nudge.
 
-// phantomOrch wires a registry with one read-only lookup and one write action
-// and a scripted LLM that records every request (so tests can see exactly what
-// the nudge round was sent). Each script entry is one round's reply; two
-// markers stand for native tool calls:
-// "LOAD"  → a _meta__load_tools call for the write tool
-// "WRITE" → a direct call to the write tool
-// Any other entry is a plain-text reply ("" an empty one).
 func phantomOrch(t *testing.T, script []string) (*Orchestrator, *scriptedLLM, string) {
 	t.Helper()
 	registry := NewToolRegistry()
@@ -162,9 +155,6 @@ func TestPhantomGuard_NudgeIsOneShot(t *testing.T) {
 	}
 }
 
-// An actually-executed write disarms the guard: load, write, summarize — three
-// rounds, no nudge. A guard that failed to record the write attempt would burn
-// a fourth round here.
 func TestPhantomGuard_QuietWhenWriteExecuted(t *testing.T) {
 	orch, llm, sessID := phantomOrch(t, []string{
 		"LOAD",

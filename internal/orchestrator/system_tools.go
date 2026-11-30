@@ -179,9 +179,7 @@ func (o *Orchestrator) resolveVisibleTool(
 	if !found {
 		return "", false
 	}
-	// Re-compose the canonical FQN from (plugin, action) so the visibility
-	// check and the loaded set match allowedToolsSet's keys whichever
-	// separator the name was written with.
+	// The name may use the legacy dot separator; allowedToolsSet's keys are canonical.
 	canonical := toolFQN(plugin, action)
 	if _, visible := allowed[canonical]; !visible {
 		return "", false

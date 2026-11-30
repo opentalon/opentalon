@@ -269,7 +269,6 @@ func TestFormatResponseSlackToolDebug(t *testing.T) {
 	if !strings.Contains(result, "*7*") {
 		t.Errorf("expected Slack bold formatting, got:\n%s", result)
 	}
-	// Should not contain the raw [call] tag
 	if strings.Contains(result, "[call]") {
 		t.Errorf("raw [call] tag should be removed, got:\n%s", result)
 	}

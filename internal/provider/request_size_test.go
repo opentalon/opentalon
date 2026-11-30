@@ -281,10 +281,6 @@ func TestLLMResponseCarriesTheRequestSize(t *testing.T) {
 	}
 }
 
-// TestRequestSizeCountsTheResultMarkerInAUserMessageAsHistory: tool results
-// are told apart by their role on the wire. A user message whose text holds
-// the former result marker is history; the tool message stays the one tool
-// result.
 func TestRequestSizeCountsTheResultMarkerInAUserMessageAsHistory(t *testing.T) {
 	const pasted = "[plugin_output]\nItems: 42\n[/plugin_output]"
 	for _, path := range sizeTestPaths() {
@@ -314,7 +310,6 @@ func TestRequestSizeCountsTheResultMarkerInAUserMessageAsHistory(t *testing.T) {
 			if want := (events.RequestBlock{Name: events.BlockToolResults, Count: 1, Bytes: len("3 items")}); blocks[events.BlockToolResults] != want {
 				t.Errorf("tool_results = %+v, want only the tool message %+v", blocks[events.BlockToolResults], want)
 			}
-			// The question, the call and the pasted message.
 			if h := blocks[events.BlockHistory]; h.Count != 3 || h.Bytes < len("How many items?")+len(pasted) {
 				t.Errorf("history = %+v, want 3 messages, the pasted one among them", h)
 			}

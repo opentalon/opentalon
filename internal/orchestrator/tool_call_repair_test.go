@@ -330,11 +330,6 @@ func (e *recordingExecutor) snapshot() []ToolCall {
 	return out
 }
 
-// setupRepairOrchestrator registers one write action with declared parameters
-// (item_id, responsible_user_id) so executeCall's rejectUnknownArgs produces
-// the repairable argument-name rejection the repair phase targets. The action
-// is in the tools array the model is sent (native), so the model's call of it
-// passes the tool-load gate.
 func setupRepairOrchestrator(llm LLMClient, sink emit.Sink, exec PluginExecutor, opts OrchestratorOpts) (*Orchestrator, string) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -400,7 +395,7 @@ func TestConfirmation_ValidArgsStillRaiseGate(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		callOf("tc-1", "inventory__update-item", map[string]string{"item_id": "42", "responsible_user_id": "131349"}),
-		{Content: "Shall I update item 42?"}, // confirmation narration
+		{Content: "Shall I update item 42?"},
 	}}
 	exec := &recordingExecutor{}
 	orch, sessID := setupRepairOrchestrator(llm, sink, exec, OrchestratorOpts{
@@ -430,7 +425,7 @@ func TestConfirmation_RepairDisabled_UnknownArgsStillRaiseGate(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		callOf("tc-1", "inventory__update-item", map[string]string{"item_id": "42", "user_id": "131349"}),
-		{Content: "Shall I update item 42?"}, // confirmation narration
+		{Content: "Shall I update item 42?"},
 	}}
 	exec := &recordingExecutor{}
 	orch, sessID := setupRepairOrchestrator(llm, sink, exec, OrchestratorOpts{
@@ -463,7 +458,7 @@ func TestRepair_AgentLoop_HappyPath(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		callOf("tc-1", "inventory__update-item", map[string]string{"item_id": "42", "user_id": "131349"}),
-		{Content: `{"repaired_args": {"item_id": "42", "responsible_user_id": "131349"}}`}, // corrector
+		{Content: `{"repaired_args": {"item_id": "42", "responsible_user_id": "131349"}}`},
 		{Content: "Done — user 131349 is now responsible."},
 	}}
 	exec := &recordingExecutor{}
@@ -514,7 +509,7 @@ func TestRepair_AgentLoop_UnapprovedWriteFallsBackToConfirmation(t *testing.T) {
 	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		callOf("tc-1", "inventory__update-item", map[string]string{"item_id": "42", "user_id": "131349"}),
 		callOf("tc-2", "inventory__update-item", map[string]string{"item_id": "42", "responsible_user_id": "131349"}),
-		{Content: "Shall I set user 131349 as responsible for item 42?"}, // confirmation narration
+		{Content: "Shall I set user 131349 as responsible for item 42?"},
 	}}
 	exec := &recordingExecutor{}
 	orch, sessID := setupRepairOrchestrator(llm, sink, exec, OrchestratorOpts{
@@ -552,8 +547,8 @@ func TestRepair_BudgetExhausted(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		callOf("tc-1", "inventory__update-item", map[string]string{"item_id": "42", "user_id": "131349"}),
-		{Content: `{"repaired_args": {"item_id": "42", "still_wrong": "131349"}}`}, // corrector attempt 1
-		{Content: `{"repaired_args": {"item_id": "42", "also_wrong": "131349"}}`},  // corrector attempt 2
+		{Content: `{"repaired_args": {"item_id": "42", "still_wrong": "131349"}}`},
+		{Content: `{"repaired_args": {"item_id": "42", "also_wrong": "131349"}}`},
 		{Content: "I could not run the update."},
 	}}
 	exec := &recordingExecutor{}
@@ -621,7 +616,7 @@ func TestRepair_CorrectorFailureFallsBack(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		callOf("tc-1", "inventory__update-item", map[string]string{"item_id": "42", "user_id": "131349"}),
-		{Content: "I am not sure I can fix this call for you."}, // corrector emits prose — parse failure
+		{Content: "I am not sure I can fix this call for you."},
 		{Content: "I could not run the update."},
 	}}
 	exec := &recordingExecutor{}
@@ -657,7 +652,7 @@ func TestRepair_GuardRejectsValueChange(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		callOf("tc-1", "inventory__update-item", map[string]string{"item_id": "42", "user_id": "131349"}),
-		{Content: `{"repaired_args": {"item_id": "42", "responsible_user_id": "999"}}`}, // 131349 → 999: substance change
+		{Content: `{"repaired_args": {"item_id": "42", "responsible_user_id": "999"}}`},
 		{Content: "I could not run the update."},
 	}}
 	exec := &recordingExecutor{}
@@ -684,7 +679,7 @@ func TestRepair_GuardRejectsValueSwap(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		callOf("tc-1", "inventory__update-item", map[string]string{"item_id": "42", "user_id": "131349"}),
-		{Content: `{"repaired_args": {"item_id": "131349", "responsible_user_id": "42"}}`}, // crossed
+		{Content: `{"repaired_args": {"item_id": "131349", "responsible_user_id": "42"}}`},
 		{Content: "I could not run the update."},
 	}}
 	exec := &recordingExecutor{}
@@ -827,7 +822,7 @@ func TestRepair_ReexecutionFailsNonRepairably(t *testing.T) {
 	sink := &recordingEventSink{}
 	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		callOf("tc-1", "inventory__update-item", map[string]string{"item_id": "42", "user_id": "131349"}),
-		{Content: `{"repaired_args": {"item_id": "42", "responsible_user_id": "131349"}}`}, // corrector
+		{Content: `{"repaired_args": {"item_id": "42", "responsible_user_id": "131349"}}`},
 		{Content: "That item does not exist."},
 	}}
 	exec := &recordingErrorExecutor{}

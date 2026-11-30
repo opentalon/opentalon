@@ -25,7 +25,6 @@ import (
 	pkgchannel "github.com/opentalon/opentalon/pkg/channel"
 )
 
-// segmentsTestLLM records every request and answers from a script.
 type segmentsTestLLM struct {
 	mu       sync.Mutex
 	requests []*provider.CompletionRequest
@@ -242,7 +241,6 @@ func TestRun_SystemPromptSegments(t *testing.T) {
 	for _, plugin := range s.pluginSections {
 		parts = append(parts, provider.SystemPart{Name: events.BlockPluginPrefix + plugin[0], Bytes: len(plugin[1])})
 	}
-	// Both rounds carry the output-format section, the first included.
 	round := provider.SystemSegments{Fixed: fixed, FixedParts: parts, Catalog: s.toolCatalog, InlineCatalog: s.inlineCatalog,
 		Conversation: conversation, Round: s.outputFormat + s.answerOnly}
 	want := []provider.SystemSegments{round, round}

@@ -6,10 +6,6 @@ import (
 	"github.com/opentalon/opentalon/internal/state/store/events"
 )
 
-// ToolCallExtractedArgs is the orchestrator's decoded view of one tool
-// call — emitted after the response arrives but BEFORE plugin dispatch. CallID links
-// the corresponding tool_call_result via the session_events.parent_id
-// column (caller stamps WithParent for the dispatch span).
 type ToolCallExtractedArgs struct {
 	CallID    string
 	Plugin    string
@@ -30,18 +26,6 @@ func EmitToolCallExtracted(ctx context.Context, sink Sink, args ToolCallExtracte
 	}, 0)
 }
 
-// ToolCallResultArgs is the dispatch outcome. Status follows plugin
-// convention ("ok" or "error"), or is "not_run" for a call answered
-// without running it (a call to a tool that was not loaded, which loads
-// it), or "refused" for a call its plugin refused when it was sent for a
-// check before the confirmation question, which was never executed.
-// Response is the human-readable half of the tool result; Structured
-// carries the raw structured-content half (typically JSON) that the
-// orchestrator appends to the LLM-bound message via toolContent.
-// Both are sanitized + excerpted independently so the event log captures
-// the full picture without duplicating toolContent's wire
-// formatting. The parent linkage to tool_call_extracted is carried on ctx
-// via emit.WithParent at the dispatch site.
 type ToolCallResultArgs struct {
 	CallID     string
 	Status     string

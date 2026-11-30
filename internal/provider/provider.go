@@ -52,7 +52,6 @@ type Message struct {
 	LoadedTools      []string `json:"-"`
 }
 
-// IsToolResult reports whether m is a tool result, which only its role tells.
 func IsToolResult(m Message) bool {
 	return m.Role == RoleTool
 }
@@ -117,7 +116,7 @@ func (s SystemSegments) Join() string {
 type CompletionRequest struct {
 	Model           string           `json:"model"`
 	Messages        []Message        `json:"messages"`
-	Tools           []ToolDefinition `json:"tools,omitempty"` // the tools the model may call
+	Tools           []ToolDefinition `json:"tools,omitempty"`
 	MaxTokens       int              `json:"max_tokens,omitempty"`
 	Temperature     *float64         `json:"temperature,omitempty"`
 	Stream          bool             `json:"stream,omitempty"`
@@ -155,7 +154,7 @@ type CompletionResponse struct {
 	ID        string     `json:"id"`
 	Model     string     `json:"model"`
 	Content   string     `json:"content"`
-	ToolCalls []ToolCall `json:"tool_calls,omitempty"` // the model's tool calls; without any, Content is the answer
+	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
 	// Thinking holds the response's thinking and redacted_thinking blocks as
 	// returned (Anthropic only), for the message that stores its tool calls.
 	Thinking []json.RawMessage `json:"thinking,omitempty"`

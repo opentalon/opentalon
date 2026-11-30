@@ -441,15 +441,6 @@ func TestEmitToolCallExtractedThenResult_ParentLinkage(t *testing.T) {
 	}
 }
 
-// TestEmitToolCallResult_DualFieldCapture pins the contract that the
-// human-readable Response and the raw Structured payload are captured
-// as independent excerpt fields, not merged. A merge would couple the
-// audit log to toolContent's wire formatting; this test fails the
-// build if that boundary erodes.
-//
-// Empty-Structured shape is also asserted: omitempty must drop the
-// JSON keys entirely so an event before this fix (or any future
-// non-structured-returning tool) stays byte-identical on the wire.
 func TestEmitToolCallResult_DualFieldCapture(t *testing.T) {
 	t.Run("both fields captured independently", func(t *testing.T) {
 		sink := &fakeSink{}

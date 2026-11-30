@@ -346,8 +346,6 @@ func TestAnEmptySpokenVersionIsAnEmptyResponse(t *testing.T) {
 	}
 }
 
-// lookupOrchestrator answers with llm in a session where p__lookup runs on
-// executor. p__lookup is in every request's tools, so a call to it runs.
 func lookupOrchestrator(t *testing.T, llm LLMClient, executor *countingExecutor) (*Orchestrator, string) {
 	t.Helper()
 	registry := NewToolRegistry()
@@ -359,9 +357,6 @@ func lookupOrchestrator(t *testing.T, llm LLMClient, executor *countingExecutor)
 	return NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{}), "s1"
 }
 
-// A reply with text and no call is the answer as the model wrote it, in a
-// written turn and in a spoken one, whatever the text looks like: text in the
-// form of a call runs no tool, loses nothing and is not asked for again.
 func TestAReplyWithoutACallIsTheAnswerAsWritten(t *testing.T) {
 	const tagged = `[tool_call] {"tool":"p__lookup","args":{}} [/tool_call]`
 	const bare = `{"tool":"p__lookup","args":{}}`
@@ -410,8 +405,6 @@ func TestAReplyWithoutACallIsTheAnswerAsWritten(t *testing.T) {
 	}
 }
 
-// A reply with neither text nor a call is asked for again with the hint, which
-// is not stored, and the next reply is the answer.
 func TestAnEmptyReplyIsAskedForAgainWithTheHint(t *testing.T) {
 	for _, c := range []struct {
 		name                string
@@ -500,9 +493,6 @@ func TestACallKeepsItsArgumentsInASpokenTurn(t *testing.T) {
 	}
 }
 
-// A response of many short blocks, or of many closing markers without an
-// opening one, is split in a time that grows with its length: each marker is
-// searched for across the text once, not again from every block.
 func TestManyBlocksAreSplitInLinearTime(t *testing.T) {
 	for _, unit := range []string{"<spoken>a</spoken>", "a</spoken>"} {
 		response := "<spoken>Hallo.</spoken>" + strings.Repeat(unit, 30000)

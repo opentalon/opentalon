@@ -1727,7 +1727,7 @@ func TestParseModelFeatures(t *testing.T) {
 		api     string
 		field   string
 		want    string
-		wantErr string // "" = must parse
+		wantErr string
 	}{
 		{"absent", "anthropic-messages", "", "", noTools},
 		{"null", "anthropic-messages", "features: null", "", noTools},
@@ -1924,17 +1924,13 @@ func TestParseProviderCurrency(t *testing.T) {
 	}
 }
 
-// TestParseRefusesModelsWithoutNativeToolCalling: routing.primary and every
-// routing.fallbacks entry resolve to a declared model entry with the tools
-// feature, and every declared model entry has it; each error names the
-// reference or the model.
 func TestParseRefusesModelsWithoutNativeToolCalling(t *testing.T) {
 	const tools = "\n          features: [tools]"
 	cases := []struct {
 		name      string
-		providers string // providers p and q, each under "providers:"
-		routing   string // the routing section's lines, or ""
-		wantErr   string // "" = must parse
+		providers string
+		routing   string
+		wantErr   string
 	}{
 		{"an undeclared routing primary",
 			"    p:\n      models:\n        - id: a" + tools,

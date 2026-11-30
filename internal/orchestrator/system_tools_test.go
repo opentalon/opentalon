@@ -179,12 +179,6 @@ func TestLoadTools_DeduplicatesRepeatedNamesInOneBatch(t *testing.T) {
 	}
 }
 
-// TestLoadTools_BridgedMCPNameLoadsOnlyWhenExact pins the exact-name lookup
-// for the double-prefix tool name an mcp bridge produces: a server "depot"
-// surfaces as alias "depot" whose actions keep the "depot__" prefix, so the
-// canonical FQN is "depot__depot__delete-item". That name (or its dotted
-// form) loads the tool; a name that drops the server prefix names no action
-// and lands in failed, as the execute path refuses it.
 func TestLoadTools_BridgedMCPNameLoadsOnlyWhenExact(t *testing.T) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -209,10 +203,10 @@ func TestLoadTools_BridgedMCPNameLoadsOnlyWhenExact(t *testing.T) {
 		name  string
 		loads bool
 	}{
-		{"depot__depot__delete-item", true}, // canonical (split on first "__")
-		{"depot.depot__delete-item", true},  // legacy dotted form of the same name
-		{"depot__delete-item", false},       // server prefix dropped: no such action
-		{"depot.delete-item", false},        // legacy dotted, prefix dropped
+		{"depot__depot__delete-item", true},
+		{"depot.depot__delete-item", true},
+		{"depot__delete-item", false},
+		{"depot.delete-item", false},
 	} {
 		res := exec.Execute(ctx, ToolCall{ID: "c1", Args: map[string]string{"names": tc.name}})
 		got := decodeLoadResult(t, res)

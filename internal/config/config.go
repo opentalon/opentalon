@@ -1229,14 +1229,10 @@ func validateCurrencies(cfg *Config) error {
 	return nil
 }
 
-// toolsFeature is the model feature for native tool calling, the value of
-// provider.FeatureTools.
+// Must stay equal to provider.FeatureTools.
 const toolsFeature = "tools"
 
-// validateToolCalling checks that routing.primary and every routing.fallbacks
-// entry resolve, as buildProviderRef in cmd/opentalon resolves them, to a
-// declared model entry with the tools feature, and that every declared model
-// entry has it: OpenTalon calls tools natively only.
+// Routing references resolve as buildProviderRef in cmd/opentalon resolves them; keep the two in step.
 func validateToolCalling(cfg *Config) error {
 	ids := make([]string, 0, len(cfg.Models.Providers))
 	for id := range cfg.Models.Providers {
@@ -1268,9 +1264,6 @@ func validateToolCalling(cfg *Config) error {
 	return nil
 }
 
-// validateRoutingRef checks one "providerID" or "providerID/modelID" routing
-// reference. Without a model id the provider's first model entry is used; an
-// empty reference may select any configured provider, so each must declare one.
 func validateRoutingRef(cfg *Config, ids []string, field, ref string) error {
 	if ref == "" {
 		for _, id := range ids {

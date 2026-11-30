@@ -78,47 +78,11 @@ func (o *Orchestrator) toolsLoadedBy(call provider.ToolCall, allowed map[string]
 	return out
 }
 
-// toolIsNative reports whether an allowed action belongs to the native tools
-// array the model receives: the always-include core plus
-// the tools the conversation has loaded (loadedTools). It is
-// the SINGLE predicate that decides native-vs-catalog — buildToolDefinitions
-// uses it to pick what to SEND the model, and renderToolCatalog uses its
-// negation to list the rest as catalog entries — so a tool is in exactly one of
-// the two surfaces. The tool-load gate then checks the actual SENT set (recorded
-// on ctx, see sentToolsKey), so what the model saw and what the gate
-// admits are identical by construction, with no re-derivation.
-//
-// Profile / preparer / UserOnly filtering is orthogonal to "is native" and is
-// applied separately by every caller (buildToolDefinitions, renderToolCatalog,
-// and the plugin + user-only gates in executeCall), so it is deliberately NOT
-// folded in.
 func toolIsNative(action Action, fqn string, loaded map[string]bool) bool {
 	return action.AlwaysInclude || loaded[fqn]
 }
 
-// callToUnloadedTool reports whether a model-originated call targets a tool that
-// was NOT in the native tools array sent to the model this request — a catalog
-// tool the model has not loaded via _meta__load_tools, so it is inventing
-// arguments from the catalog's one-line summary (which carries no parameter
-// schema). It is the shared decision behind the tool-load gate, consulted by the
-// two sites that MUST agree:
-//   - executeCall answers the call without running it (answerUnloadedCall, the
-//     enforcement point in the agent loop);
-//   - maybeRequireConfirmation declines to raise an approval prompt for it — a
-//     call executeCall will not run must not cost the user a confirmation, so an
-//     unloaded write never even reaches the approval question.
-//
-// It checks membership in the set actually sent this request (sentTools on
-// ctx), not a fresh derivation, so it cannot disagree with the array the model
-// saw: a tool loaded by an earlier call in the SAME response is not run until
-// its schema arrives on the next round.
-//
-// Returns false (i.e. "the model may call it") when:
-//   - no native array was sent for this request (a caller outside the agent
-//     and sub-agent loops surfaced no tools) — nothing is "unloaded", so the
-//     gate is a no-op;
-//   - the action is unresolvable — executeCall's not-found path owns that error,
-//     so this gate must not mask it with a misleading "load it first".
+// A tool loaded earlier in the same response stays unloaded until the next round sends its schema.
 func (o *Orchestrator) callToUnloadedTool(ctx context.Context, call ToolCall) bool {
 	sent, ok := sentToolsFromContext(ctx)
 	if !ok {

@@ -94,9 +94,7 @@ func (r *roundRequests) build(ctx context.Context, transient []provider.Message)
 	messages = append(messages, provider.Message{Role: provider.RoleSystem, Content: system.Join()})
 	messages = append(messages, conv...)
 
-	// The tools are built from the loaded set, which changes only with a load
-	// or a compaction, so the prefix stays byte-identical between rounds and
-	// the provider-side caches keep hitting.
+	// Tools change only with a load or a compaction, so the cached prefix stays byte-identical between rounds.
 	req := &provider.CompletionRequest{Messages: messages, Segments: &system, ModelRef: r.ref, Model: r.ref.Model(),
 		Tools: r.tools.callable, LoadableTools: r.tools.loadable}
 	// A per-turn override (channel metadata) wins over the model default,
@@ -120,9 +118,6 @@ func (r *roundRequests) build(ctx context.Context, transient []provider.Message)
 // This round's parts follow the stored history, not the request's
 // conversation, so a compaction leaves the system text as it would be without it.
 func roundSystem(ctx context.Context, stored []provider.Message, system provider.SystemSegments) provider.SystemSegments {
-	// The per-round segment as built is the output-format reminder
-	// (buildSystemPrompt), carried in every round.
-	// Don't-repeat reminder, only with actual prior conversation.
 	if len(stored) > 2 {
 		system.Round += "\n\n" + prompts.OrchestratorAnswerLatest
 	}
@@ -134,9 +129,6 @@ func roundSystem(ctx context.Context, stored []provider.Message, system provider
 	return system
 }
 
-// requestConversation is the stored history as a request carries it: the
-// compacted view, without the approved confirmation exchanges, and with past
-// user messages stripped of their knowledge-context blocks.
 func requestConversation(stored []provider.Message) []provider.Message {
 	return stripPastKnowledgeContext(stripApprovedConfirmationExchanges(compactedConversation(stored)))
 }

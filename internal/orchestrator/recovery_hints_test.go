@@ -10,11 +10,6 @@ import (
 	"github.com/opentalon/opentalon/internal/state"
 )
 
-// A reply the agent loop cannot act on is answered with a recovery message the
-// model reads in the next request: an empty reply gets
-// prompts.OrchestratorEmptyReply as the last message, a call whose name has no
-// plugin part gets prompts.OrchestratorWrongToolName as its tool result. Both
-// tell the model to call the tool natively by its exact name.
 func TestRecoveryHints(t *testing.T) {
 	cases := []struct {
 		name  string

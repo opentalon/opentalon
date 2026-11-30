@@ -163,7 +163,6 @@ func TestStreamWriterFinalUpdate(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Simulate streaming of text the final response does not keep.
 	sw.OnChunk(ctx, "Let me look that up. ", false)
 	sw.OnChunk(ctx, "The answer is 42.", true)
 

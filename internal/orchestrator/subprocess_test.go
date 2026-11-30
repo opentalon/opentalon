@@ -345,10 +345,6 @@ func TestSubprocessToolAllowlist(t *testing.T) {
 	}
 }
 
-// A sub-agent's tool names resolve as the agent loop's call names do, by the
-// name the tool list gives each tool, and a name that is not a tool the
-// sub-agent can be given fails the call before the sub-agent starts, as an
-// unknown model does.
 func TestSubprocessToolNamesResolveAsTheAgentLoops(t *testing.T) {
 	for _, tt := range []struct {
 		name, action, tools, refused string

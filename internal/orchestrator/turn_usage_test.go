@@ -28,7 +28,6 @@ func (l *scriptedUsageLLM) Complete(_ context.Context, _ *provider.CompletionReq
 	return &resp, nil
 }
 
-// usageTestCall is a first round's native call to gitlab__analyze_code.
 func usageTestCall() []provider.ToolCall {
 	return []provider.ToolCall{{ID: "call_1", Name: "gitlab__analyze_code"}}
 }
@@ -53,11 +52,7 @@ func TestRunRecordsTheSumOfTheProviderCosts(t *testing.T) {
 	}
 }
 
-// TestRunOnOpenAICompatibleRecordsCostAsBefore checks a two-round turn on the
-// OpenAI-compatible provider, with and without a stream callback, against the
-// figure the usage recorder computed before the provider returned costs: the
-// turn's tokens times the model's price. Every chat-loop request carries
-// tools, which the stream path cannot answer, so no call streams either way.
+// Chat-loop requests carry tools, and the orchestrator never streams a request with tools.
 func TestRunOnOpenAICompatibleRecordsCostAsBefore(t *testing.T) {
 	price := provider.ModelCost{Input: 2, Output: 8}
 	// Multiples of 15625 (1e6/64) keep every cost exact in floating point.
@@ -88,7 +83,6 @@ func TestRunOnOpenAICompatibleRecordsCostAsBefore(t *testing.T) {
 				}
 				mu.Unlock()
 				if req.Stream {
-					// Counted above; a streamed call fails the test below.
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}

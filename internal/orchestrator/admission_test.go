@@ -159,9 +159,6 @@ func TestExecuteCall_AdmissionRefusalEvents(t *testing.T) {
 	}
 }
 
-// executeCall dispatches the call with the host's context args, and leaves the
-// caller's call as the model issued it: the agent loop records that call in the
-// history after the execution, and the extracted event records the same.
 func TestExecuteCall_LeavesTheIssuedCallUnchanged(t *testing.T) {
 	exec := &recordingExecutor{}
 	registry := NewToolRegistry()
@@ -200,9 +197,6 @@ func TestExecuteCall_LeavesTheIssuedCallUnchanged(t *testing.T) {
 	}
 }
 
-// Admission works on a copy: the admitted call carries the injected context
-// arg, and the call passed in, the one a caller stores for approval, is
-// unchanged.
 func TestAdmitCall_LeavesTheCallPassedInUnchanged(t *testing.T) {
 	registry := NewToolRegistry()
 	if err := registry.Register(PluginCapability{Name: "p", Actions: []Action{{
@@ -233,13 +227,6 @@ func TestAdmitCall_LeavesTheCallPassedInUnchanged(t *testing.T) {
 	}
 }
 
-// For an action that is not read-only the user is asked first, as for any
-// write; the refusal of OpenTalon's own gates comes at the execution after the
-// approval, is recorded in the history as the call's result, and the plugin
-// never runs. With the repair step off, unknown argument names take the same
-// order. (A plugin outside the profile and a user-only action are never in the
-// tools array the model is sent, so a call to either is refused without a
-// question.)
 func TestRun_ConfirmationComesBeforeAdmissionRefusal(t *testing.T) {
 	for _, tc := range []struct {
 		name string

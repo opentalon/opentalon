@@ -39,9 +39,6 @@ func (f *fakeLLM) Complete(_ context.Context, req *provider.CompletionRequest) (
 	return &provider.CompletionResponse{Content: resp}, nil
 }
 
-// scriptedLLM is the tests' scripted model: it returns one scripted response
-// per round, a text reply or native tool calls (callOf), records every
-// request, and answers "done" once the script is used up.
 type scriptedLLM struct {
 	rounds   []provider.CompletionResponse
 	calls    int
@@ -59,7 +56,6 @@ func (l *scriptedLLM) Complete(_ context.Context, req *provider.CompletionReques
 	return &provider.CompletionResponse{Content: "done"}, nil
 }
 
-// callOf is a round whose reply calls one tool natively.
 func callOf(id, name string, args map[string]string) provider.CompletionResponse {
 	return provider.CompletionResponse{ToolCalls: []provider.ToolCall{{ID: id, Name: name, Arguments: args}}}
 }
@@ -158,8 +154,6 @@ func setupOrchestrator(llm LLMClient) (*Orchestrator, string) {
 	return orch, "test-session"
 }
 
-// alwaysIncludePlugins marks every action of the named plugins AlwaysInclude,
-// so a scripted model call to one of them runs without a load round first.
 func alwaysIncludePlugins(t *testing.T, o *Orchestrator, plugins ...string) {
 	t.Helper()
 	for _, name := range plugins {
@@ -176,8 +170,6 @@ func alwaysIncludePlugins(t *testing.T, o *Orchestrator, plugins ...string) {
 }
 
 func TestEmptyReplyRetryBackoffDelay(t *testing.T) {
-	// First reply: neither text nor a call → retried with the hint after a 1s backoff.
-	// Second reply: plain text → returned as result.
 	llm := &scriptedLLM{rounds: []provider.CompletionResponse{{}, {Content: "Here is my answer."}}}
 
 	orch, sessID := setupOrchestrator(llm)
@@ -205,7 +197,6 @@ func TestEmptyReplyRetryBackoffDelay(t *testing.T) {
 }
 
 func TestEmptyReplyRetryCapAtFive(t *testing.T) {
-	// All 6 replies are empty — after 5 retries give up with "(no response)".
 	llm := &scriptedLLM{rounds: make([]provider.CompletionResponse, 6)}
 
 	orch, sessID := setupOrchestrator(llm)
@@ -1858,8 +1849,6 @@ func TestShowToolCallsPrependsInputForDisplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// With ShowToolCalls "raw", the debug view of the call and its result
-	// comes before the answer.
 	want := "[call] gitlab__analyze_code(file=main.go)\n[result] executed gitlab.analyze_code\n\n---\n\nAnalysis complete: looks good!"
 	if result.Response != want {
 		t.Errorf("Response = %q, want %q", result.Response, want)
@@ -2789,8 +2778,6 @@ func TestIngestKnowledgeDirRecursive(t *testing.T) {
 	}
 }
 
-// fakeStreamingLLM implements StreamingLLMClient for tests and records the
-// requests each path was asked.
 type fakeStreamingLLM struct {
 	chunks       []string // each string becomes one StreamChunk
 	completeResp string   // fallback for Complete
@@ -2824,10 +2811,6 @@ func (s *fakeResponseStream) Recv() (provider.StreamChunk, error) {
 
 func (s *fakeResponseStream) Close() error { return nil }
 
-// TestChatLoopAnswersUnstreamedWhileToolsAreSent: every chat-loop request
-// carries tools (_meta__load_tools at least), and a stream cannot return a
-// native tool call, so a streaming model is asked through Complete and the
-// stream callback gets nothing.
 func TestChatLoopAnswersUnstreamedWhileToolsAreSent(t *testing.T) {
 	sllm := &fakeStreamingLLM{
 		chunks:       []string{"Streamed", " ", "answer"},
@@ -2960,10 +2943,6 @@ func TestStripPastKnowledgeContext_SingleUserTurnPreserved(t *testing.T) {
 }
 
 func TestStripPastKnowledgeContext_ToolLoopPreservesUserTurn(t *testing.T) {
-	// After at least one tool round the slice looks like
-	// [user_with_KC, assistant_call, tool_result]. The "current turn" for
-	// KC-preservation is still the original user_with_KC at index 0: the
-	// tool result is a tool message, not a user turn.
 	const kcBlock = "[knowledge_context]\n## Article: Inventory rules\n[/knowledge_context]\n"
 	msgs := []provider.Message{
 		{Role: provider.RoleUser, Content: kcBlock + "list my items"},
@@ -3000,9 +2979,6 @@ func TestStripPastKnowledgeContext_NoUserMessages(t *testing.T) {
 	}
 }
 
-// A request built from a stored history with native tool rounds strips the
-// knowledge-context block from a past user message and keeps the current
-// user message as written; the call and result rows pass through unchanged.
 func TestRequestConversation_StripsKnowledgeContextFromPastUserMessagesOnly(t *testing.T) {
 	const kcBlock = "[knowledge_context]\n## Article: Inventory rules\n[/knowledge_context]\n"
 	call := provider.Message{Role: provider.RoleAssistant,

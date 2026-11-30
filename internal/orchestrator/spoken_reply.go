@@ -12,27 +12,7 @@ import (
 	"github.com/opentalon/opentalon/internal/provider"
 )
 
-// A turn the person spoke (actor.SpokenReply, set from a channel's inbound
-// metadata["reply"] == "spoken") gets its answer read aloud. The model writes a
-// short spoken version at the start of its reply to the user, between markers
-// (prompts.OrchestratorSpokenReply, added to the per-round system segment in every round
-// by roundSystem, so the cached prefix stays the same). Run takes it out
-// of every response the moment it arrives (takeSpoken), so the checks on the
-// response, what is stored and what is shown never see the markers. What a
-// spoken block holds is speech only, shown only when a reply is nothing else
-// or the block was never closed (splitSpoken). The spoken version of the
-// final reply goes into the result's metadata and onto the stored reply (spokenMetadata), and a final
-// reply without one is stored with spoken_missing and stays silent. The
-// confirmation question is written by its own narrator, which in a spoken turn
-// writes the question as it is asked aloud the same way
-// (prompts.ConfirmationSpokenQuestion). Text no model wrote a spoken version for (a
-// confirmation the narrator wrote without one, any other way a turn ends) is its own spoken version when it is short enough
-// (speakAsIs; Run applies it to every result that carries neither key, and a
-// reply it stores carries the same, storeReply). An error result is never read,
-// like an error frame. Whatever is read goes
-// through speakable: what a screen shows and an ear cannot take (lists, field
-// changes, markdown) is never read. Spoken turns are not streamed: the spoken
-// version must be out before anything is shown.
+// Spoken turns are not streamed: the spoken version must be out before anything is shown.
 
 const (
 	// SpokenMetadataKey carries the spoken version on the result and the stored reply.
@@ -52,10 +32,6 @@ const (
 	spokenLimit = 400
 )
 
-// textScan finds the spoken markers of one text. It keeps where it found each
-// one last, so a scan that moves on through the text searches it for each of
-// them once, however many blocks the text holds: a search from scratch at every
-// block would read the rest of the text again for a marker it does not hold.
 type textScan struct {
 	s     string
 	found map[string][2]int // what -> {searched from, found at (-1: nowhere after)}
@@ -78,14 +54,6 @@ func (x *textScan) index(what string, from int) int {
 	return at
 }
 
-// splitSpoken returns the first spoken version a response carries, the rest of
-// the response, and the text the response shows. Every spoken block goes from
-// rest with whatever it holds (a nested one, too, and one never closed up to
-// the end of the response). A block never closed is no spoken version: its
-// text is shown instead. An unpaired closing marker goes. Where a marker or
-// block that went leaves two words touching, a space separates them. shown is
-// rest plus an unclosed block's text, or the spoken version when both are
-// empty.
 func splitSpoken(response string) (spoken, rest, shown string) {
 	x := newTextScan(response)
 	var kept strings.Builder
@@ -108,7 +76,7 @@ func splitSpoken(response string) (spoken, rest, shown string) {
 		}
 		keep(i, at)
 		cut = true
-		if marker == spokenClose { // unpaired
+		if marker == spokenClose {
 			i = at + len(spokenClose)
 			continue
 		}
@@ -140,9 +108,6 @@ func touching(a, b string) bool {
 	return a != "" && b != "" && !unicode.IsSpace(last) && !unicode.IsSpace(first)
 }
 
-// spokenBlock returns the body of the spoken block that opens at at, where the
-// response goes on after it, and whether it is closed: a nested block is part of
-// it, and a block never closed runs to the end of the text.
 func (x *textScan) spokenBlock(at int) (body string, end int, closed bool) {
 	s := x.s
 	depth := 0
@@ -163,8 +128,6 @@ func (x *textScan) spokenBlock(at int) (body string, end int, closed bool) {
 	}
 }
 
-// next finds the first spoken marker at or after from: its position and the
-// marker. at is -1 when there is none.
 func (x *textScan) next(from int) (at int, marker string) {
 	at = -1
 	for _, m := range []string{spokenOpen, spokenClose} {
@@ -177,9 +140,6 @@ func (x *textScan) next(from int) (at int, marker string) {
 
 var markers = strings.NewReplacer(spokenOpen, "", spokenClose, "")
 
-// takeSpoken takes the spoken version out of a model response in a spoken turn
-// (splitSpoken): rest is the response's text beside its calls, shown what a
-// response without calls shows. In any other turn the response stays as it is.
 func takeSpoken(ctx context.Context, response string) (spoken, rest, shown string) {
 	if !actor.SpokenReply(ctx) || (!strings.Contains(response, spokenOpen) && !strings.Contains(response, spokenClose)) {
 		return "", response, response
@@ -212,10 +172,7 @@ func markUnspoken(ctx context.Context, result *RunResult) {
 	result.Metadata = speakAsIs(ctx, result.Response, result.Metadata)
 }
 
-// speakAsIs adds to meta, in a spoken turn, what of the text can be read aloud
-// (speakable) as its spoken version when it is short enough, or spoken_missing
-// when it is not or nothing is left (cut in the middle of a sentence, it would
-// say less than silence). meta comes back as is in any other turn.
+// Text too long to read is never cut: stopped mid-sentence, it would say less than silence.
 func speakAsIs(ctx context.Context, text string, meta map[string]string) map[string]string {
 	if !actor.SpokenReply(ctx) {
 		return meta

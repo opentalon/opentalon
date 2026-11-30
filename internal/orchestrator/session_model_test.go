@@ -44,9 +44,6 @@ type modelAsked struct {
 	model string
 }
 
-// helperScript answers each kind of model call of a confirmation turn and
-// records the model every call asked for. With call set, the first chat round
-// calls that tool natively.
 type helperScript struct {
 	mu    sync.Mutex
 	call  string
@@ -83,7 +80,6 @@ func (s *helperScript) seen(kind string) []modelAsked {
 	return append([]modelAsked(nil), s.asked[kind]...)
 }
 
-// confirmationTurnsCall is the tool the first chat round of a confirmation turn calls.
 const confirmationTurnsCall = "gitlab__analyze_code"
 
 func confirmationTurnsOrch(llm LLMClient, opts OrchestratorOpts) *Orchestrator {

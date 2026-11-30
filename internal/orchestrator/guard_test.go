@@ -43,14 +43,12 @@ func TestSanitizeEmptyContent(t *testing.T) {
 }
 
 func TestSanitizeAlsoSanitizesError(t *testing.T) {
-	// The error field is bounded and its encoding repaired like the content.
 	g := NewGuard()
 	g.MaxResponseBytes = 10
 	result := g.Sanitize(ToolResult{
 		CallID: "1",
 		Error:  "fail\xffed: " + strings.Repeat("x", 20),
 	})
-	// The first 10 bytes are kept, the invalid byte among them replaced.
 	if want := "fail�ed: x\n[truncated: response exceeded size limit]"; result.Error != want {
 		t.Errorf("error = %q, want %q", result.Error, want)
 	}

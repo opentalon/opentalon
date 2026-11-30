@@ -369,40 +369,7 @@ type LLMRequestPayload struct {
 // breaking change.
 const LLMRequestVersion = 2
 
-// LLMResponsePayload — captured at provider edge BEFORE the orchestrator
-// reads the response's tool calls.
-// RawContentExcerpt is the exact bytes (subject to ExcerptCap), and
-// NativeToolCallsRaw is the provider's ToolCalls structure embedded as
-// raw JSON so consumers see exactly what the provider sent — even if the
-// shape drifts from the current ToolCall struct.
-//
-// NativeToolCallsRaw uses json.RawMessage (not string) so it inlines
-// directly into the parent payload: `{"native_tool_calls_raw":[{...}]}`
-// instead of an escaped-string form. This matters for psql inspection and
-// for the api-plugin which would otherwise need a double unmarshal.
-//
-// CostInput / CostOutput — cost of this call, computed by the provider
-// wrapper at call time from token counts and the per-million rates
-// configured on the matching ModelInfo. Frozen at call time so later
-// config changes (or model retirement) do not retroactively re-price
-// historical events. Both fields use omitempty: a zero value means "model
-// not in the catalogue at emit time", not "free" — analytics should treat
-// absent fields as unpriced rather than summing them as zero-cost calls.
-// CostCurrency is the currency the answering provider's config names for
-// its prices, absent when it names none.
-//
-// Price is the call's customer price at the profile's tariffs. It is a
-// pointer so a price of 0 is kept; it is absent when the call has none.
-//
-// TokensIn counts every input token: uncached, written to the prompt cache
-// (CacheWriteTokens) and read from it (CacheReadTokens). CostInput prices
-// each of the three parts at its own rate. ChatLoop is true on a call whose
-// request carried system segments, which only the chat loop sends.
-// CacheMissReason is the type of cache miss Anthropic's cache diagnostics
-// reported for the call, e.g. "messages_changed" or "previous_message_not_found".
-// ThinkingDropped counts the replayed thinking blocks Anthropic dropped
-// because the conversation before them changed or the model differs.
-// Request is the size of the request the call answers, in blocks.
+// An absent cost_input or cost_output means the call was unpriced at emit time, not that it was free.
 type LLMResponsePayload struct {
 	Header
 	RawContentExcerpt   string          `json:"raw_content_excerpt"`
@@ -737,8 +704,6 @@ type RetryPayload struct {
 
 const RetryVersion = 1
 
-// ToolCallExtractedPayload — the orchestrator's decoded view of one tool
-// call the provider returned.
 type ToolCallExtractedPayload struct {
 	Header
 	CallID    string            `json:"call_id"`
@@ -747,31 +712,10 @@ type ToolCallExtractedPayload struct {
 	Arguments map[string]string `json:"arguments,omitempty"`
 }
 
-// ToolCallExtractedVersion bumped to 2 when the payload lost mode, which
-// version 1 rows carry as "native" or "text".
+// Version 2: mode removed; version 1 rows carry it as "native" or "text".
 const ToolCallExtractedVersion = 2
 
-// ToolCallResultPayload — emitted after the tool dispatch returns or
-// errors out. Status mirrors plugin convention ("ok" / "error"), or is
-// "not_run" for a call answered without running it (a call to a tool that
-// was not loaded, which loads it), or "refused" for a call its plugin
-// refused when it was sent for a check before the confirmation question
-// (the call was never executed; ResponseExcerpt holds the refusal). Parent event_id of the corresponding
-// tool_call_extracted is linked via the session_events.parent_id column,
-// not duplicated in payload.
-//
-// Content/StructuredContent split mirrors the ToolResult shape: a tool
-// may return a human-readable response (Content) and a structured JSON
-// payload that gets appended to the LLM-bound message via
-// toolContent. Both halves are captured here as independent
-// excerpts so the audit log records the full picture, not just the
-// human-readable half. Each field gets its own truncation flag because
-// a 500-byte response with a 50 KB JSON tail is a realistic shape.
-//
-// StructuredExcerpt is forensic-only — when truncated it is cut at a
-// byte boundary and is therefore NOT guaranteed to be valid JSON.
-// Consumers must check structured_truncated before attempting to
-// parse, and treat the field as an opaque prefix when the flag is set.
+// Status is ok, error, not_run or refused; a truncated structured_excerpt is not valid JSON.
 type ToolCallResultPayload struct {
 	Header
 	CallID              string `json:"call_id"`

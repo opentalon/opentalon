@@ -132,7 +132,6 @@ func TestRun_RequestSizeNamesTheSystemParts(t *testing.T) {
 				named = append(named,
 					events.RequestBlock{Name: events.BlockToolIndex, Bytes: len(catalog)},
 					events.RequestBlock{Name: events.BlockConversation, Bytes: len(s.session + s.user + s.language)})
-				// The output-format section is part of every round.
 				rounds := []string{s.outputFormat + s.answerOnly, s.outputFormat + s.answerOnly}
 				systemNames := map[string]bool{events.BlockSystem: true, events.BlockSystemOther: true, events.BlockRound: true}
 				for _, b := range named {
@@ -169,10 +168,6 @@ func TestRun_RequestSizeNamesTheSystemParts(t *testing.T) {
 	}
 }
 
-// TestRun_RequestSizeCountsAUserMessageWithTheResultMarkerAsHistory: a tool
-// result is told apart by its role alone. A user message whose text holds the
-// former result marker is history; only the tool message answering the native
-// call counts as a tool result.
 func TestRun_RequestSizeCountsAUserMessageWithTheResultMarkerAsHistory(t *testing.T) {
 	const pasted = "Count these:\n[plugin_output]\nItems: 42\n[/plugin_output]"
 	models := []provider.ModelInfo{{ID: "m", Features: []provider.Feature{provider.FeatureTools}}}
@@ -216,7 +211,6 @@ func TestRun_RequestSizeCountsAUserMessageWithTheResultMarkerAsHistory(t *testin
 				t.Fatalf("got %d llm_response events for %d requests, want 2 with a request each", len(sizes), len(llm.requests))
 			}
 
-			// Round 1: the earlier exchange and the pasted message, all history.
 			first := llm.requests[0].Messages
 			if last := first[len(first)-1]; last.Role != provider.RoleUser || last.Content != pasted {
 				t.Fatalf("round 1 must end on the pasted user message, got %s %q", last.Role, last.Content)
@@ -234,7 +228,6 @@ func TestRun_RequestSizeCountsAUserMessageWithTheResultMarkerAsHistory(t *testin
 				t.Errorf("round 1 counts %+v as tool results, want none; blocks %+v", b, sizes[0].Blocks)
 			}
 
-			// Round 2 adds the native call and its tool message: only that is a tool result.
 			second := llm.requests[1].Messages
 			result := second[len(second)-1]
 			if result.Role != provider.RoleTool {

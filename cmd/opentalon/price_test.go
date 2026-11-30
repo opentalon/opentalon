@@ -104,9 +104,6 @@ func (s *llmResponseSink) Emit(_ context.Context, e emit.Event) {
 	s.payloads = append(s.payloads, p)
 }
 
-// A provider's currency belongs to the provider, not to the entries of its
-// models list: a model it serves without an entry (here one the request names
-// that its models list lacks) is still priced in that currency.
 func TestProviderCurrencyCoversAModelOutsideItsModelsList(t *testing.T) {
 	captureLogs(t)
 	def := newFakeLLMServer(t, fakeAnswer{200, `{"id":"c1","model":"unlisted-2026","choices":[{"message":{"role":"assistant",` +

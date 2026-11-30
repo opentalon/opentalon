@@ -32,24 +32,7 @@ func EmitLLMRequest(ctx context.Context, sink Sink, args LLMRequestArgs) string 
 	}, 0)
 }
 
-// LLMResponseArgs captures everything observable at the provider edge
-// BEFORE the orchestrator reads the response's tool calls.
-//
-// RawContent is the exact provider-emitted body; the helper sanitizes
-// UTF-8, computes the full-content SHA256, and stores the 4 KB excerpt
-// with a truncated flag. NativeToolCallsRaw is the provider's ToolCalls
-// JSON inlined as-is so consumers don't double-unmarshal.
-//
-// CostInput / CostOutput are the cost of this call, computed by the
-// caller (the provider wrapper) from token counts and the per-million
-// rates on the matching ModelInfo. Computing here rather than at read
-// time freezes pricing at call time so later config changes do not
-// retroactively re-price historical events. CostCurrency names their
-// currency — see LLMResponsePayload doc. Zero
-// values are passed through unchanged; the payload uses omitempty so
-// unpriced models simply leave the fields out.
-//
-// Request is computed by the provider from the body this call sent.
+// Costs are priced at call time, so a later price change never re-prices stored events.
 type LLMResponseArgs struct {
 	RawContent         string
 	NativeToolCallsRaw json.RawMessage

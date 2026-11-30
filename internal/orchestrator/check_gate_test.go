@@ -123,9 +123,6 @@ func toolEventsOf(t *testing.T, sink *recordingEventSink) ([]string, []emit.Even
 	return lines, evs
 }
 
-// exchangeRows returns the session's call and result rows in order: each call
-// an assistant message carries as "call <id> <name> <arguments>", each tool
-// message as "result <call id> <content>".
 func exchangeRows(t *testing.T, sessions *state.SessionStore) []string {
 	t.Helper()
 	s, err := sessions.Get("s1")

@@ -181,8 +181,6 @@ func TestPairToolMessages(t *testing.T) {
 			report: toolPairingReport{DroppedCallCount: 1},
 		},
 		{
-			// Sessions stored before tool calls became native-only still hold
-			// such rows; they carry no call or result and are left as they are.
 			name: "rows of the retired text format are plain messages, untouched",
 			in:   []provider.Message{sys, user("[plugin_output] x"), assistant("[tool_call] y"), user("u")},
 			want: []provider.Message{sys, user("[plugin_output] x"), assistant("[tool_call] y"), user("u")},

@@ -55,8 +55,6 @@ func countContent(msgs []provider.Message, content string) int {
 	return n
 }
 
-// noteTurnLLM answers its script and then fails, so a turn whose script ends
-// with its tool round fails in the round after it.
 type noteTurnLLM struct{ scriptedLLM }
 
 func (l *noteTurnLLM) Complete(ctx context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
@@ -66,14 +64,12 @@ func (l *noteTurnLLM) Complete(ctx context.Context, req *provider.CompletionRequ
 	return l.scriptedLLM.Complete(ctx, req)
 }
 
-// noteAnalyzeRegistry runs repo__analyze, which every request offers.
 func noteAnalyzeRegistry() *ToolRegistry {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{Name: "repo", Actions: []Action{alwaysIncluded(Action{Name: "analyze"})}}, &echoExecutor{})
 	return registry
 }
 
-// noteCallFollowedByItsResult reports whether the stored tool call row is directly followed by its result.
 func noteCallFollowedByItsResult(msgs []provider.Message) bool {
 	call := slices.IndexFunc(msgs, func(m provider.Message) bool { return len(m.ToolCalls) > 0 })
 	if call < 0 || call+1 >= len(msgs) {

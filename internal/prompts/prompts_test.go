@@ -48,7 +48,7 @@ func TestApplyOverrides_AppliesWithTransforms(t *testing.T) {
 	})
 
 	applied, unknown := ApplyOverrides(map[string]string{
-		"orchestrator_preamble":            "RAW PREAMBLE",         // raw, no transform
+		"orchestrator_preamble":            "RAW PREAMBLE",
 		"rules_scheduling":                 "rule one\nrule two\n", // splitLines
 		"tool_call_repair":                 "repair text\n",        // trailing newline trimmed
 		"orchestrator_tool_catalog_inline": "catalog header\n",

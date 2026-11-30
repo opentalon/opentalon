@@ -239,19 +239,7 @@ func (r *ToolRegistry) ListCapabilities() []PluginCapability {
 	return caps
 }
 
-// IsActionReadOnly reports whether the named action on the named plugin
-// is declared read-only in its capability manifest. Unknown plugin or
-// unknown action returns false — the confirmation gate then runs as
-// usual (fail-safe: an action the registry doesn't recognise is treated
-// as a potential write).
-//
-// Used by the per-call confirmation path in orchestrator.Run to skip
-// the "I'm about to execute X" prompt + narration LLM round-
-// trip for pure-query actions. The metadata originates from the plugin
-// manifest (e.g. an MCP tool with `annotations.readOnlyHint = true`)
-// and flows through pluginpb.Action.ReadOnly into Action.ReadOnly.
-//
-// The action is looked up by its exact name, as executeCall dispatches it.
+// An action the registry does not know is not read-only: it counts as a write and needs approval.
 func (r *ToolRegistry) IsActionReadOnly(plugin, action string) bool {
 	cap, ok := r.GetCapability(plugin)
 	if !ok {

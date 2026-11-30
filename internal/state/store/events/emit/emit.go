@@ -1,41 +1,4 @@
-// Package emit is the producer side of the session_events log.
-//
-// Subsystems (provider wrapper, orchestrator, tool dispatcher, …)
-// never marshal payloads or call the underlying writer
-// directly. Instead each event type has a typed helper here —
-// EmitLLMResponse, EmitToolCallExtracted, … — that takes a Sink and an
-// args struct, then encapsulates:
-//
-//   - schema-version stamping (Header.V from the matching <Type>Version
-//     constant in package events),
-//   - UTF-8 sanitization (events.SanitizeUTF8) for free-form bytes,
-//   - 4 KB excerpt capping (events.Excerpt) with the truncated flag,
-//   - SHA256 of raw content where the payload demands it,
-//   - JSON marshalling,
-//   - session-id lookup from ctx via actor.SessionID,
-//   - parent-event-id lookup from ctx via emit.ParentID.
-//
-// This is the compile-time + runtime gate that makes the producer side
-// of session_events "automatic and stable" per the design memo: the only
-// way to write an event is through these helpers, so the conventions
-// can't drift.
-//
-// Always-on by design — unlike provider.DebugEventSink, which uses a
-// DebugContextResolver callback to gate capture per-session via the
-// /debug flag, session_events has no per-session disable. Structured
-// events are the canonical audit trail for analytics, score worker, and
-// the Rails review UI: gating it per-session would defeat the purpose.
-// The runtime cost is a fixed Marshal + non-blocking channel send per
-// event; the writer drops on overflow rather than back-pressuring the
-// orchestrator hot path. A nil Sink (or NoOpSink, the default when no
-// state DB is configured) is the only off-switch.
-//
-// Why an emit.Event struct separate from store.SessionEvent — the
-// state/store package imports provider for message types, so any package
-// that needs to be imported by provider (this one, eventually) cannot
-// itself import store without creating a cycle. emit.Event is the
-// in-flight DTO; an adapter in cmd/opentalon/main.go converts it to
-// store.SessionEvent for the writer.
+// Package emit is the only writer of session events; a nil Sink or NoOpSink is its only off-switch.
 package emit
 
 import (

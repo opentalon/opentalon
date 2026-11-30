@@ -44,16 +44,6 @@ func (s *recordingEventSink) snapshot() []emit.Event {
 	return out
 }
 
-// native marks an Action as already in the model's tools array
-// (AlwaysInclude=true) while preserving its other fields — the precondition for
-// the model's call to it to run. A provider only emits calls for tools in its
-// array, and the tool-load gate enforces that: a call to a tool absent from the
-// sent array does not run. Behaviour tests (event emission, confirmation,
-// parent linkage) that drive a tool call register it via alwaysIncluded() so the call
-// is admissible; the catalog / load_tools discovery tests deliberately register
-// plain (catalog-only) actions instead. It takes a full Action (not just a
-// name) so read-only or otherwise-flagged tools stay expressible — a by-name
-// helper would silently force ReadOnly=false.
 func alwaysIncluded(a Action) Action {
 	a.AlwaysInclude = true
 	return a
@@ -109,12 +99,6 @@ func setupOrchestratorWithSink(llm LLMClient, sink emit.Sink) (*Orchestrator, st
 	return orch, "test-session"
 }
 
-// setupOrchestratorWithSentTools mirrors setupOrchestratorWithSink but marks the
-// gitlab/jira tools AlwaysInclude (present in the sent tools array), so a
-// Run-based test whose model actually CALLS one of them is admitted by the
-// tool-load gate. The plain setupOrchestratorWithSink keeps them catalog-only
-// for the catalog / load_tools discovery tests, which assert they are NOT in the
-// tools array.
 func setupOrchestratorWithSentTools(llm LLMClient, sink emit.Sink) (*Orchestrator, string) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -236,10 +220,6 @@ func TestOrchestrator_EmitsTurnStart_HashesSystemPromptAndServerInstructions(t *
 }
 
 func TestOrchestrator_TurnStart_AvailableTools_Populated(t *testing.T) {
-	// Every turn builds a tools array, so AvailableTools is non-empty. With
-	// nothing loaded, the array carries only the always-include core
-	// (load_tools); the registry's gitlab/jira tools are catalog-only until
-	// the LLM loads them, so they must NOT appear here.
 	sink := &recordingEventSink{}
 	llm := &fakeLLM{responses: []string{"answer"}}
 	orch, sessID := setupOrchestratorWithSink(llm, sink)
@@ -526,8 +506,6 @@ func TestOrchestrator_PromptSnapshot_UpsertsSystemPromptAndServerInstructions(t 
 }
 
 func TestOrchestrator_PromptSnapshot_UpsertsToolDescriptions(t *testing.T) {
-	// Turns carry available_tools[].desc_sha256 in turn_start.
-	// Each must resolve via prompt_snapshots (kind=tool_description).
 	sink := &recordingEventSink{}
 	store := &recordingSnapshotStore{}
 	llm := &fakeLLM{responses: []string{"done"}}
@@ -597,10 +575,6 @@ func TestOrchestrator_PromptSnapshot_UpsertFailure_TurnContinues(t *testing.T) {
 }
 
 func TestOrchestrator_NoEventSinkConfigured_DefaultsToNoOp(t *testing.T) {
-	// setupOrchestrator sets no EventSink — the
-	// constructor must fall back to emit.NoOpSink so Run doesn't panic
-	// on nil dereference. Run with no callers to the sink also exercises
-	// the happy path with the default.
 	llm := &fakeLLM{responses: []string{"hi"}}
 	orch, sessID := setupOrchestrator(llm)
 	if _, err := orch.Run(context.Background(), sessID, "ping"); err != nil {
@@ -630,9 +604,6 @@ func findTurnStart(t *testing.T, evs []emit.Event) events.TurnStartPayload {
 // Tool dispatcher instrumentation tests
 // -----------------------------------------------------------------------------
 
-// toolCallingLLM returns native ToolCalls on its first Complete call,
-// then a plain text response on subsequent rounds so the agent loop
-// terminates.
 type toolCallingLLM struct {
 	toolCalls []provider.ToolCall
 	textAfter string
@@ -655,11 +626,6 @@ func (e *errorExecutor) Execute(_ context.Context, call ToolCall) ToolResult {
 	return ToolResult{CallID: call.ID, Error: e.msg}
 }
 
-// structuredExecutor returns a ToolResult with both Content and
-// StructuredContent populated — exercises the audit-log capture of the
-// structured half that toolContent appends to the LLM-bound
-// message. The optional errMsg lets one stub cover the defensive
-// "error result that happens to carry structured data" case.
 type structuredExecutor struct {
 	content    string
 	structured string
@@ -1025,11 +991,6 @@ func TestOrchestrator_ExecuteCall_NoEmission_WhenFromLLMFalse(t *testing.T) {
 }
 
 func TestOrchestrator_ExecuteCall_RawCapture_ExtractedHasActionAsSent(t *testing.T) {
-	// LLMs sometimes emit underscore-style action names (list_persons)
-	// when the registry uses hyphen-style (list-persons). Tool names are
-	// looked up exactly, so the altered name is not found; the raw-capture
-	// rule says the extracted event MUST carry the action exactly as the
-	// LLM sent it.
 	sink := &recordingEventSink{}
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
@@ -1230,8 +1191,6 @@ func findRetryPayloads(t *testing.T, evs []emit.Event) []events.RetryPayload {
 
 func TestOrchestrator_Retry_EmitsOnEmptyResponse(t *testing.T) {
 	sink := &recordingEventSink{}
-	// Round 1: neither text nor a tool call, so the empty-response retry
-	// path fires. Round 2: plain answer to terminate.
 	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		{},
 		{Content: "answer after retry"},
@@ -1473,13 +1432,6 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_SkipsPrompt(t *testing.T) {
 }
 
 func TestOrchestrator_Confirmation_ReadOnlyAction_MatchesPrefixedManifestName(t *testing.T) {
-	// Regression: mcp-plugin stores each action's Name in the
-	// prefixed form "server__tool" (e.g. "depot__list-items"), so the
-	// tool the model is offered and calls is "depot__depot__list-items";
-	// the name splits at the first `__` into Plugin="depot",
-	// Action="depot__list-items". IsActionReadOnly must find that
-	// prefixed action under the alias — without it the short-circuit
-	// would silently miss every mcp-sourced read-only tool.
 	sink := &recordingEventSink{}
 	llm := &toolCallingLLM{
 		toolCalls: []provider.ToolCall{{
@@ -1523,8 +1475,7 @@ func TestOrchestrator_Confirmation_ReadOnlyAction_MatchesPrefixedManifestName(t 
 	if len(got) != 0 {
 		t.Errorf("confirmation_requested count = %d, want 0 for mcp-style prefixed read-only action", len(got))
 	}
-	// The call was found and ran: a not-found call skips the gate too, so
-	// without this the zero above would prove nothing.
+	// A not-found call skips the gate too, so the zero above holds only if the call ran.
 	results := findToolCallResultPayloads(t, sink.snapshot())
 	if len(results) != 1 || results[0].CallID != "tc-mcp" || results[0].Status != "ok" {
 		t.Errorf("tool_call_result = %+v, want one ok result for tc-mcp", results)
@@ -2153,8 +2104,6 @@ func registerTierTestPlugins(t *testing.T, registry *ToolRegistry, prepJSON stri
 	}
 }
 
-// newCatalogOrch builds an orchestrator over the tier test plugins, so the
-// catalog renders.
 func newCatalogOrch(t *testing.T) *Orchestrator {
 	t.Helper()
 	registry := NewToolRegistry()

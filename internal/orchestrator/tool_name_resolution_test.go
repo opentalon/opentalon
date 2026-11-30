@@ -2,25 +2,7 @@ package orchestrator
 
 import "testing"
 
-// A bridged MCP server registers its tools under the "<server>__<tool>" action
-// name (e.g. "depot__list-persons"), and the orchestrator prefixes the plugin,
-// so the canonical FQN offered to the model is "depot__depot__list-persons".
-// Tool names are looked up exactly as registered — by the read-only check
-// (IsActionReadOnly), by dispatch, resolveAction and resolveVisibleTool alike.
-// A spelling the model altered is not the tool it names:
-//
-//	depot__depot__list-persons  (canonical)
-//	depot__depot__list_persons  (underscore for hyphen)
-//	depot__list-persons         (one prefix dropped)
-//	depot__list_persons
-//	list-persons                (both prefixes dropped)
-//	list_persons
-//
-// toolfqn.Split turns each prefixed spelling into (plugin="depot",
-// action=<remainder>); a name with both prefixes dropped has no plugin part and
-// is answered with the wrong-tool-name error before any lookup. Only the
-// canonical action "depot__list-persons" is found; every other spelling is unknown and
-// fails closed: never read-only, so it can never skip the confirmation gate.
+// A bridged MCP server registers each tool as action "<server>__<tool>", so readAction repeats readServer.
 
 const (
 	readServer  = "depot"
@@ -44,9 +26,6 @@ func toolNameRegistry(t *testing.T) *ToolRegistry {
 	return reg
 }
 
-// TestIsActionReadOnly_MangledReadToolNotFound: the read tool is read-only
-// under its canonical name only; every altered spelling is not found and is
-// treated as a potential write (false).
 func TestIsActionReadOnly_MangledReadToolNotFound(t *testing.T) {
 	reg := toolNameRegistry(t)
 	if !reg.IsActionReadOnly(readServer, readAction) {
@@ -67,9 +46,7 @@ func TestIsActionReadOnly_MangledReadToolNotFound(t *testing.T) {
 	}
 }
 
-// TestIsActionReadOnly_WriteToolNeverReadOnly is the safety property: no
-// spelling of a MUTATING tool may ever resolve to read-only, which would let a
-// write skip the confirmation gate.
+// Read-only actions run without confirmation, so no spelling of a write may resolve to read-only.
 func TestIsActionReadOnly_WriteToolNeverReadOnly(t *testing.T) {
 	reg := toolNameRegistry(t)
 	for _, action := range []string{

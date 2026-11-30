@@ -980,7 +980,6 @@ func (p *OpenAIProvider) toOAIRequest(req *CompletionRequest) (oaiRequest, error
 			oai.ReasoningEffort = "medium" // default effort
 		}
 	}
-	// Pass the tool definitions so the LLM returns structured tool_calls.
 	for _, t := range req.Tools {
 		oai.Tools = append(oai.Tools, oaiTool{
 			Type:     "function",
@@ -1061,11 +1060,6 @@ func (p *OpenAIProvider) captureRawHTTP(ctx context.Context, direction string, s
 	p.debugSink.Submit(ctx, rec)
 }
 
-// argToString converts a JSON-decoded value to a string suitable for
-// the wire-level map[string]string in ToolCall.Arguments.
-//
-// nil values are normally filtered at the call site (LLMs emit null for
-// optional params they don't intend to set). The guard here is defense-in-depth.
 func argToString(v interface{}) string {
 	if v == nil {
 		return ""

@@ -26,26 +26,7 @@ type Parameter struct {
 	Required    bool   `yaml:"required"`
 }
 
-// Action describes one action a plugin supports.
-// InjectContextArgs lists context arg names to inject from the request context (e.g. "session_id")
-// before calling the executor. The orchestrator resolves them via ContextArgProviders.
-// AuditLog, when true, causes the orchestrator to log each invocation (actor, plugin, action, args) for audit; no plugin or action names are hardcoded in the core.
-// UserOnly, when true, hides the action from the LLM system prompt and blocks it from being called via LLM-generated tool calls; it can only be invoked directly by the user (e.g. via RunAction).
-// AlwaysInclude, when true, keeps this action in the native `tools` array
-// (native tool calling) with its full schema, whether or not the model
-// loaded it, for every session that may use it (the profile, preparer and
-// user-only filters still apply), so a plugin can guarantee critical
-// capabilities (e.g. emergency-stop) are never reduced to a one-line
-// tool-catalog entry the model must load first.
-// ReadOnly is the per-call confirmation-gate hint: when true the
-// orchestrator skips the "I'm about to execute X" user prompt that
-// normally precedes a tool call, and the narration LLM call
-// that builds that prompt. Set for actions that don't mutate user-
-// visible state (list/show/get/query). Default false — fail-safe to
-// "treat as potential write".
-// Check, when true, declares that the plugin can check a call to this action
-// without executing it (CheckExecutor). Default false: the action is never
-// checked.
+// AlwaysInclude never bypasses the profile, preparer or user-only filters.
 type Action struct {
 	Name              string      `yaml:"name"`
 	Description       string      `yaml:"description"`
