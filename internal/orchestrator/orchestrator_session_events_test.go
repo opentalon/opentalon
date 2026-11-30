@@ -1216,7 +1216,7 @@ func TestOrchestrator_Retry_EmitsOnEmptyResponse(t *testing.T) {
 	if got.Attempt != 1 {
 		t.Errorf("Attempt = %d, want 1", got.Attempt)
 	}
-	if got.LastError != "empty or unparseable response" {
+	if got.LastError != "empty response" {
 		t.Errorf("LastError = %q", got.LastError)
 	}
 }

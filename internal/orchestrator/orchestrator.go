@@ -1901,7 +1901,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				emit.EmitRetry(ctx, o.eventSink, emit.RetryArgs{
 					Phase:     "llm_call",
 					Attempt:   emptyRetries,
-					LastError: "empty or unparseable response",
+					LastError: "empty response",
 				})
 				transientMessages = []provider.Message{{Role: provider.RoleUser, Content: prompts.OrchestratorEmptyReply}}
 				log.Debug("LLM produced an empty response, retrying", "round", i+1)
