@@ -1,153 +1,78 @@
 package orchestrator
 
 import (
-	"encoding/json"
+	"context"
 	"testing"
+
+	"github.com/opentalon/opentalon/internal/provider"
+	"github.com/opentalon/opentalon/internal/state"
 )
 
-// preparerResponse is the JSON contract between RAG plugins (weaviate,
-// future per-tenant corpora, …) and Core's preparer-loop. RFC #249 Phase
-// 2 extends it with optional `knowledge_candidates` / `glossary_candidates`
-// / `tool_candidates` slices plus a `retrieval_metrics` summary, which
-// only feed instrumentation events.
-// The contract must stay strictly backwards-compatible: legacy plugins
-// emitting only the old fields keep working as if nothing changed.
+// A content preparer plugin answers a turn in one of three ways: the message
+// goes to the model, as written or rewritten; the preparer's message is the
+// reply and the model is not asked; or its invoke steps run
+// (TestPreparerReturnsInvokeSingle, TestPreparerReturnsInvokeArray). The
+// preparer gets the user's message as its only argument, also when the session
+// has history.
+func TestRun_ContentPreparerResults(t *testing.T) {
+	const asked = "how many drills are lent out?"
+	cases := []struct {
+		name      string
+		prepared  string // what the preparer returns
+		wantModel string // the user message the model gets; "" = the model is not asked
+		wantReply string
+	}{
+		{"sent to the model as written", asked, asked, "model reply"},
+		{"rewritten as text", "how many drills are lent out right now?", "how many drills are lent out right now?", "model reply"},
+		{"rewritten as JSON", `{"send_to_llm": true, "message": "drills lent out"}`, "drills lent out", "model reply"},
+		{"rewritten as JSON with fields no longer read",
+			`{"send_to_llm": true, "message": "drills lent out", "relevant_tools": ["depot__list-items"],` +
+				` "knowledge_candidates": [{"article_id": "kb_a", "content": "body", "score": 0.7}]}`,
+			"drills lent out", "model reply"},
+		{"message", `{"send_to_llm": false, "message": "Unknown command: /drills. Try /commands."}`,
+			"", "Unknown command: /drills. Try /commands."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var args map[string]string
+			registry := NewToolRegistry()
+			_ = registry.Register(PluginCapability{Name: "commands", Actions: []Action{{Name: "prepare"}}},
+				&capturingExecutor{fn: func(call ToolCall) ToolResult {
+					args = call.Args
+					return ToolResult{CallID: call.ID, Content: tc.prepared}
+				}})
+			sessions := state.NewSessionStore("")
+			sessions.Create(state.SessionParams{ID: "s1"})
+			_ = sessions.AddMessage("s1", provider.Message{Role: provider.RoleUser, Content: "list the drills"})
+			_ = sessions.AddMessage("s1", provider.Message{Role: provider.RoleAssistant, Content: "There are 12 drills."})
+			llm := &capturingLLM{responses: []string{"model reply"}}
+			orch := NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+				ContentPreparers: []ContentPreparerEntry{{Plugin: "commands", Action: "prepare"}},
+			})
 
-func TestPreparerResponse_LegacyShapeStillUnmarshals(t *testing.T) {
-	// A pre-RFC plugin response: only message + send_to_llm +
-	// relevant_tools. The orchestrator must continue to parse this
-	// without errors and leave the new candidate slices as nil so
-	// existing call sites (which check `len(pr.KnowledgeCandidates) > 0`)
-	// fall through to the legacy path.
-	raw := `{
-		"send_to_llm": true,
-		"message": "user content with [knowledge_context]...[/knowledge_context]",
-		"relevant_tools": ["plugin.show", "plugin.list"]
-	}`
-
-	var pr preparerResponse
-	if err := json.Unmarshal([]byte(raw), &pr); err != nil {
-		t.Fatalf("legacy shape failed to unmarshal: %v", err)
-	}
-	if pr.SendToLLM == nil || !*pr.SendToLLM {
-		t.Errorf("SendToLLM = %v, want pointer-to-true", pr.SendToLLM)
-	}
-	if pr.Message == "" {
-		t.Error("Message empty after unmarshal")
-	}
-	if len(pr.RelevantTools) != 2 {
-		t.Errorf("RelevantTools len = %d, want 2", len(pr.RelevantTools))
-	}
-	if pr.KnowledgeCandidates != nil || pr.GlossaryCandidates != nil || pr.ToolCandidates != nil {
-		t.Errorf("legacy plugin must leave candidate slices nil; got %d/%d/%d",
-			len(pr.KnowledgeCandidates), len(pr.GlossaryCandidates), len(pr.ToolCandidates))
-	}
-	if pr.RetrievalMetrics != nil {
-		t.Errorf("legacy plugin must leave RetrievalMetrics nil; got %+v", pr.RetrievalMetrics)
-	}
-}
-
-func TestPreparerResponse_FullCandidatesShape(t *testing.T) {
-	// A new RFC-aware plugin response: structured candidates plus
-	// retrieval_metrics. The orchestrator must round-trip every field
-	// so Phase 3's dedup logic sees what the plugin sent.
-	raw := `{
-		"send_to_llm": true,
-		"message": "user content",
-		"knowledge_candidates": [
-			{
-				"article_id": "kb_recurring",
-				"title": "Recurring Tickets",
-				"content": "Body of the article...",
-				"content_sha256": "9f3a000000000000000000000000000000000000000000000000000000000000",
-				"score": 0.91,
-				"source": "knowledge_base",
-				"position_in_results": 0
+			result, err := orch.Run(context.Background(), "s1", asked)
+			if err != nil {
+				t.Fatal(err)
 			}
-		],
-		"glossary_candidates": [
-			{
-				"term": "ticket",
-				"content": "A ticket is...",
-				"score": 0.71
+			if result.Response != tc.wantReply {
+				t.Errorf("reply = %q, want %q", result.Response, tc.wantReply)
 			}
-		],
-		"tool_candidates": [
-			{"tool_name": "depot.list-tickets", "score": 0.89, "position_in_results": 0},
-			{"tool_name": "depot.show-ticket", "score": 0.71, "position_in_results": 1}
-		],
-		"retrieval_metrics": {
-			"knowledge": {"search_text_source": "enriched", "top_k": 5, "min_score": 0.45, "latency_ms": 142},
-			"tools":     {"search_text_source": "user_input", "top_k": 8, "min_score": 0.50, "latency_ms": 98}
-		}
-	}`
-
-	var pr preparerResponse
-	if err := json.Unmarshal([]byte(raw), &pr); err != nil {
-		t.Fatalf("RFC shape failed to unmarshal: %v", err)
-	}
-
-	if len(pr.KnowledgeCandidates) != 1 {
-		t.Fatalf("KnowledgeCandidates len = %d, want 1", len(pr.KnowledgeCandidates))
-	}
-	k := pr.KnowledgeCandidates[0]
-	if k.ArticleID != "kb_recurring" || k.Title != "Recurring Tickets" || k.Score != 0.91 {
-		t.Errorf("KnowledgeCandidate scalar fields mismatch: %+v", k)
-	}
-	if k.ContentSHA256 == "" || k.Content == "" {
-		t.Error("KnowledgeCandidate.Content / ContentSHA256 must round-trip; got empty values")
-	}
-	if k.PositionInResults != 0 || k.Source != "knowledge_base" {
-		t.Errorf("KnowledgeCandidate Position/Source mismatch: pos=%d source=%q", k.PositionInResults, k.Source)
-	}
-
-	if len(pr.GlossaryCandidates) != 1 || pr.GlossaryCandidates[0].Term != "ticket" {
-		t.Errorf("GlossaryCandidates mismatch: %+v", pr.GlossaryCandidates)
-	}
-
-	if len(pr.ToolCandidates) != 2 {
-		t.Fatalf("ToolCandidates len = %d, want 2", len(pr.ToolCandidates))
-	}
-
-	if pr.RetrievalMetrics == nil {
-		t.Fatal("RetrievalMetrics nil; want populated")
-	}
-	if pr.RetrievalMetrics.Knowledge == nil || pr.RetrievalMetrics.Knowledge.LatencyMS != 142 {
-		t.Errorf("RetrievalMetrics.Knowledge mismatch: %+v", pr.RetrievalMetrics.Knowledge)
-	}
-	if pr.RetrievalMetrics.Glossary != nil {
-		t.Errorf("RetrievalMetrics.Glossary must stay nil when plugin omits it; got %+v", pr.RetrievalMetrics.Glossary)
-	}
-	if pr.RetrievalMetrics.Tools == nil || pr.RetrievalMetrics.Tools.TopK != 8 {
-		t.Errorf("RetrievalMetrics.Tools mismatch: %+v", pr.RetrievalMetrics.Tools)
-	}
-}
-
-func TestPreparerResponse_PartialCandidatesOmitted(t *testing.T) {
-	// A plugin can opt into the new contract per-corpus — e.g. ship
-	// knowledge candidates structured while leaving tools on the legacy
-	// `relevant_tools` path. The orchestrator must accept that and not
-	// confuse "absent" with "empty".
-	raw := `{
-		"message": "...",
-		"knowledge_candidates": [{"article_id": "kb_a", "content": "body", "score": 0.7}],
-		"relevant_tools": ["plugin.show"]
-	}`
-
-	var pr preparerResponse
-	if err := json.Unmarshal([]byte(raw), &pr); err != nil {
-		t.Fatalf("partial shape failed to unmarshal: %v", err)
-	}
-	if len(pr.KnowledgeCandidates) != 1 {
-		t.Errorf("KnowledgeCandidates len = %d, want 1", len(pr.KnowledgeCandidates))
-	}
-	if pr.GlossaryCandidates != nil {
-		t.Errorf("GlossaryCandidates must stay nil when omitted, got len=%d", len(pr.GlossaryCandidates))
-	}
-	if pr.ToolCandidates != nil {
-		t.Errorf("ToolCandidates must stay nil when omitted, got len=%d", len(pr.ToolCandidates))
-	}
-	if len(pr.RelevantTools) != 1 || pr.RelevantTools[0] != "plugin.show" {
-		t.Errorf("legacy relevant_tools must still parse alongside structured candidates; got %v", pr.RelevantTools)
+			if len(args) != 1 || args["text"] != asked {
+				t.Errorf("preparer arguments = %v, want only text = %q", args, asked)
+			}
+			if tc.wantModel == "" {
+				if len(llm.requests) != 0 {
+					t.Errorf("model asked %d times, want not at all", len(llm.requests))
+				}
+				return
+			}
+			if len(llm.requests) != 1 {
+				t.Fatalf("model asked %d times, want once", len(llm.requests))
+			}
+			msgs := llm.requests[0].Messages
+			if last := msgs[len(msgs)-1]; last.Role != provider.RoleUser || last.Content != tc.wantModel {
+				t.Errorf("model got %+v last, want the user message %q", last, tc.wantModel)
+			}
+		})
 	}
 }

@@ -730,8 +730,8 @@ type PluginCapabilities struct {
 	// Optional per-section knowledge articles provided by the plugin (e.g. an
 	// MCP server's `initialize._meta.knowledge_articles`). Each entry becomes
 	// one KnowledgeArticles record on the vector store with source
-	// "mcp-knowledge:<plugin>:<id>" so the prepare-path RAG can pull just
-	// the relevant section into [knowledge_context], instead of having the
+	// "mcp-knowledge:<plugin>:<id>" so the model can pull just the relevant
+	// section through ask_knowledge, instead of having the
 	// whole prose go into every system prompt via system_prompt_addition.
 	KnowledgeArticles []*KnowledgeArticle `protobuf:"bytes,6,rep,name=knowledge_articles,json=knowledgeArticles,proto3" json:"knowledge_articles,omitempty"`
 	// SupportsCallbacks declares that this plugin needs the host to

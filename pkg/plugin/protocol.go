@@ -74,7 +74,7 @@ type GlossaryEntryMsg struct {
 }
 
 // KnowledgeArticleMsg is one self-contained reference section a plugin
-// contributes for retrieval-time injection (rather than always-on inclusion
+// contributes for on-demand retrieval (rather than always-on inclusion
 // via SystemPromptAddition). The orchestrator forwards these to the vector
 // store via sync_actions's knowledge_articles[] field for per-section RAG.
 type KnowledgeArticleMsg struct {

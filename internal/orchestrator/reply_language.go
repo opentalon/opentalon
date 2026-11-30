@@ -13,14 +13,13 @@ import (
 //
 // Some models do not reliably honour a standing "answer in the user's
 // language" rule on their own: a clearly-English message still comes back in
-// another language a noticeable fraction of the time, and the failure rate
-// climbs when retrieved [knowledge_context] carries foreign example tokens.
+// another language a noticeable fraction of the time.
 // Naming the target language explicitly, per turn ("Reply in English."),
 // removes the guesswork and makes it deterministic.
 //
 // We detect the language of the user's OWN message — never the preparer-
-// augmented content, whose injected knowledge text may be in another language
-// — and inject a short, firm directive. The directive is only emitted when
+// augmented content, which may be in another language — and inject a short,
+// firm directive. The directive is only emitted when
 // detection is confident: short or ambiguous messages ("ok", "danke", a bare
 // id) fall back to the model plus the standing language rule rather than being
 // pinned to a guess. Because detection runs per turn on the current message,
@@ -187,11 +186,10 @@ func (o *Orchestrator) replyLanguageDirectiveWithProfile(current string, priorHi
 
 // replyLanguageProfileCandidate returns the one message the profile
 // confirmation runs on: current when it has at least replyLanguageMinChars
-// runes, otherwise the newest visible user message in priorHistory that has,
-// with its [knowledge_context] stripped as in the history walk-back. Shorter
-// messages ("y", "ok", a tapped button), assistant and tool rows and hidden
-// notes are skipped. It returns "" when there is none. A hidden turn passes ""
-// as current, so only the history counts.
+// runes, otherwise the newest visible user message in priorHistory that has.
+// Shorter messages ("y", "ok", a tapped button), assistant and tool rows and
+// hidden notes are skipped. It returns "" when there is none. A hidden turn
+// passes "" as current, so only the history counts.
 func replyLanguageProfileCandidate(current string, priorHistory []provider.Message) string {
 	if msg := strings.TrimSpace(current); len([]rune(msg)) >= replyLanguageMinChars {
 		return msg
@@ -201,7 +199,7 @@ func replyLanguageProfileCandidate(current string, priorHistory []provider.Messa
 		if !isVisibleUserMessage(m) {
 			continue
 		}
-		if msg := strings.TrimSpace(stripKnowledgeContext(m.Content)); len([]rune(msg)) >= replyLanguageMinChars {
+		if msg := strings.TrimSpace(m.Content); len([]rune(msg)) >= replyLanguageMinChars {
 			return msg
 		}
 	}
@@ -283,7 +281,7 @@ func (o *Orchestrator) replyLanguageDirectiveFromHistory(priorHistory []provider
 		if !isVisibleUserMessage(m) { // skip assistant/tool rows and hidden system notes
 			continue
 		}
-		if directive := o.replyLanguageDirective(stripKnowledgeContext(m.Content)); directive != "" {
+		if directive := o.replyLanguageDirective(m.Content); directive != "" {
 			return directive
 		}
 	}

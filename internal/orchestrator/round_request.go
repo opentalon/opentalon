@@ -130,7 +130,7 @@ func roundSystem(ctx context.Context, stored []provider.Message, system provider
 }
 
 func requestConversation(stored []provider.Message) []provider.Message {
-	return stripPastKnowledgeContext(stripApprovedConfirmationExchanges(compactedConversation(stored)))
+	return stripApprovedConfirmationExchanges(compactedConversation(stored))
 }
 
 func (r *roundRequests) send(ctx context.Context, req *provider.CompletionRequest, raw int,

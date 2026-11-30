@@ -47,7 +47,7 @@ type PluginCapability struct {
 	Actions              []Action           `yaml:"actions"`
 	AllowedGroups        []string           `yaml:"allowed_groups,omitempty"`         // empty = unrestricted; when set, only listed groups can use this plugin
 	SystemPromptAddition string             `yaml:"system_prompt_addition,omitempty"` // optional text appended to LLM system prompt when this plugin is loaded
-	KnowledgeArticles    []KnowledgeArticle `yaml:"knowledge_articles,omitempty"`     // optional per-section knowledge for retrieval-time injection (mcp-knowledge:* in vector store)
+	KnowledgeArticles    []KnowledgeArticle `yaml:"knowledge_articles,omitempty"`     // optional per-section knowledge for on-demand retrieval (mcp-knowledge:* in vector store)
 	// SupportsCallbacks declares the plugin needs the host to dispatch
 	// its actions over ExecuteBidi (bidirectional streaming) so it can
 	// invoke other tools/actions through the host orchestrator
@@ -57,10 +57,10 @@ type PluginCapability struct {
 }
 
 // KnowledgeArticle is one self-contained reference section a plugin
-// contributes for retrieval-time injection (rather than always-on inclusion
+// contributes for on-demand retrieval (rather than always-on inclusion
 // via SystemPromptAddition). The orchestrator forwards these to the vector
-// store via sync_actions's knowledge_articles[] field; the prepare-path RAG
-// then pulls just the relevant section into [knowledge_context] per query.
+// store via sync_actions's knowledge_articles[] field; ask_knowledge then
+// fetches just the relevant section.
 type KnowledgeArticle struct {
 	ID      string   `yaml:"id"`
 	Title   string   `yaml:"title"`

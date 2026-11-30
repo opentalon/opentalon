@@ -37,14 +37,6 @@ const (
 	// note_stored: a hidden note stored without a turn; no user_message, turn_start or turn_finished comes with it.
 	TypeNoteStored = "note_stored"
 
-	// Preparer-phase retrieval + decision events (RFC #249).
-	// Emitted children of user_message: each RAG retrieval becomes one
-	// *_retrieval event, then preparer_decision is the composite outcome
-	// the orchestrator landed on.
-	TypeKnowledgeRetrieval = "knowledge_retrieval"
-	TypeGlossaryRetrieval  = "glossary_retrieval"
-	TypeToolRetrieval      = "tool_retrieval"
-	TypePreparerDecision   = "preparer_decision"
 	// tool_messages_repaired fires when the assembled LLM request broke the
 	// native tool-calling pairing (a tool result without its call, or a call
 	// without its result) and the orchestrator repaired it before sending.
@@ -114,10 +106,6 @@ var AllEventTypes = []string{
 	TypeLLMRequest,
 	TypeLLMResponse,
 	TypeNoteStored,
-	TypeKnowledgeRetrieval,
-	TypeGlossaryRetrieval,
-	TypeToolRetrieval,
-	TypePreparerDecision,
 	TypeToolMessagesRepaired,
 	TypeCompactionStarted,
 	TypeCompactionFinished,
@@ -162,44 +150,6 @@ const (
 	PromptKindSystemPrompt       = "system_prompt"
 	PromptKindServerInstructions = "server_instructions"
 	PromptKindToolDescription    = "tool_description"
-)
-
-// PreparerDecisionMode values for PreparerDecisionPayload.Mode.
-//
-// instrumentation_only — Phase 2: events emit but dedup/tier logic is
-//
-//	disabled. All candidates pass through to the LLM unchanged; the event
-//	payload records what *would* be the decision had the dedup logic been
-//	active, with empty skipped_known / score_overrides_applied buckets.
-//
-// full — Phase 3+: dedup + tier logic active, payload reflects the
-//
-//	actual orchestrator decision for this turn.
-//
-// pull_only — knowledge is pull-only: retrieval still ran, so
-//
-//	CandidateIDs report what was retrieved, but nothing was auto-injected:
-//	Injected and InjectedBytes are empty/zero. The model fetches article
-//	bodies on demand via ask_knowledge instead. This is the only mode the
-//	current orchestrator emits; the other values above document modes that
-//	historical event rows may still carry.
-const (
-	PreparerDecisionModeInstrumentationOnly = "instrumentation_only"
-	PreparerDecisionModeFull                = "full"
-	PreparerDecisionModePullOnly            = "pull_only"
-)
-
-// KnowledgeRetrievalSearchTextSource values for the search_text_source
-// dimension on KnowledgeRetrievalPayload / GlossaryRetrievalPayload.
-//
-// user_input — raw user message bytes sent as the search query.
-// enriched — user message + recent conversation context concatenated
-//
-//	(see orchestrator's enriched-search-query path) so follow-ups like
-//	"both" or "yes" resolve to the right RAG hits.
-const (
-	SearchTextSourceUserInput = "user_input"
-	SearchTextSourceEnriched  = "enriched"
 )
 
 // ExcerptCap is the maximum byte length stored for raw LLM/tool-emitted
@@ -255,25 +205,11 @@ type Header struct {
 // TurnStartPayload — emitted once per orchestrator turn. References to
 // prompt content are by SHA256; bodies are persisted out-of-band in
 // prompt_snapshots so the same prompt costs one row across all sessions.
-//
-// RFC #249 Pillar C adds four references back into the preparer phase:
-// InjectedKnowledge / PreparerDecisionID / ToolTier1Count / ToolTier3Count.
-// These let consumers (review UIs, api-plugin aggregations) render the
-// turn's preparer outcome in-place without walking sibling events by
-// parent_id. All four are omitempty so pre-Phase-3 deployments and
-// no-preparer turns emit a payload byte-identical to the original shape.
-// The orchestrator sets only PreparerDecisionID today: knowledge is
-// pull-only and tool discovery is the registry catalog, so the other
-// three stay empty.
 type TurnStartPayload struct {
 	Header
 	SystemPromptSHA256 string                 `json:"system_prompt_sha256,omitempty"`
 	ServerInstructions []ServerInstructionRef `json:"server_instructions,omitempty"`
 	AvailableTools     []ToolRef              `json:"available_tools,omitempty"`
-	InjectedKnowledge  []KnowledgeRef         `json:"injected_knowledge,omitempty"`
-	PreparerDecisionID string                 `json:"preparer_decision_id,omitempty"`
-	ToolTier1Count     int                    `json:"tool_tier1_count,omitempty"`
-	ToolTier3Count     int                    `json:"tool_tier3_count,omitempty"`
 	ModelID            string                 `json:"model_id"`
 	Temperature        *float64               `json:"temperature,omitempty"`
 	ReasoningEffort    string                 `json:"reasoning_effort,omitempty"`
@@ -289,15 +225,9 @@ type ToolRef struct {
 	DescSHA256 string `json:"desc_sha256"`
 }
 
-// KnowledgeRef is the turn_start reference back to one knowledge article
-// injected into this turn's [knowledge_context] envelope. The bodies stay
-// readable inline in the user message's [knowledge_context] block.
-type KnowledgeRef struct {
-	ArticleID     string `json:"article_id"`
-	ContentSHA256 string `json:"content_sha256"`
-}
-
-const TurnStartVersion = 1
+// Version 2: preparer_decision_id, injected_knowledge, tool_tier1_count and
+// tool_tier3_count removed; version 1 rows may carry them.
+const TurnStartVersion = 2
 
 // UserMessagePayload — exact user input as the orchestrator received it.
 type UserMessagePayload struct {
@@ -365,8 +295,7 @@ type LLMRequestPayload struct {
 // LLMRequestVersion bumped to 2 when the payload gained reasoning /
 // reasoning_effort. Both are omitempty, so v=1 rows decode cleanly (the
 // fields are simply absent) — the bump follows the package's "evolve =>
-// bump" convention (mirrors ToolRetrievalVersion) rather than signalling a
-// breaking change.
+// bump" convention rather than signalling a breaking change.
 const LLMRequestVersion = 2
 
 // An absent cost_input or cost_output means the call was unpriced at emit time, not that it was free.
@@ -437,132 +366,6 @@ const (
 	BlockToolResults         = "tool_results"
 	BlockOther               = "other"
 )
-
-// ToolRetrievalPayload — Weaviate-backed tool RAG. Hits include score so
-// regression analysis can spot retrieval quality drift over time.
-type ToolRetrievalPayload struct {
-	Header
-	Query            string             `json:"query"`
-	SearchTextSource string             `json:"search_text_source,omitempty"`
-	TopK             int                `json:"top_k,omitempty"`
-	MinScore         float64            `json:"min_score,omitempty"`
-	LatencyMS        int64              `json:"latency_ms,omitempty"`
-	Hits             []ToolRetrievalHit `json:"hits"`
-}
-
-type ToolRetrievalHit struct {
-	ToolName string  `json:"tool_name"`
-	Score    float64 `json:"score"`
-}
-
-// ToolRetrievalVersion bumped to 2 when the payload gained
-// search_text_source / min_score / latency_ms (RFC #249, Phase 2). No
-// v=1 rows exist in the wild — the type was declared in 009 but never
-// emitted before — so the bump is documentation hygiene rather than a
-// compatibility step.
-const ToolRetrievalVersion = 2
-
-// KnowledgeRetrievalPayload — Weaviate-backed knowledge-base RAG. RFC #249.
-type KnowledgeRetrievalPayload struct {
-	Header
-	Query            string                  `json:"query"`
-	SearchTextSource string                  `json:"search_text_source,omitempty"`
-	TopK             int                     `json:"top_k,omitempty"`
-	MinScore         float64                 `json:"min_score,omitempty"`
-	LatencyMS        int64                   `json:"latency_ms,omitempty"`
-	Hits             []KnowledgeRetrievalHit `json:"hits"`
-}
-
-type KnowledgeRetrievalHit struct {
-	ArticleID     string  `json:"article_id"`
-	Title         string  `json:"title,omitempty"`
-	Score         float64 `json:"score"`
-	ContentSHA256 string  `json:"content_sha256,omitempty"`
-	Source        string  `json:"source,omitempty"` // "knowledge_base" | future per-tenant sources
-}
-
-const KnowledgeRetrievalVersion = 1
-
-// GlossaryRetrievalPayload — Weaviate-backed glossary RAG. Shape mirrors
-// KnowledgeRetrievalPayload; the only difference is per-hit "term"
-// instead of "title". RFC #249.
-type GlossaryRetrievalPayload struct {
-	Header
-	Query            string                 `json:"query"`
-	SearchTextSource string                 `json:"search_text_source,omitempty"`
-	TopK             int                    `json:"top_k,omitempty"`
-	MinScore         float64                `json:"min_score,omitempty"`
-	LatencyMS        int64                  `json:"latency_ms,omitempty"`
-	Hits             []GlossaryRetrievalHit `json:"hits"`
-}
-
-type GlossaryRetrievalHit struct {
-	Term          string  `json:"term"`
-	Score         float64 `json:"score"`
-	ContentSHA256 string  `json:"content_sha256,omitempty"`
-	Source        string  `json:"source,omitempty"`
-}
-
-const GlossaryRetrievalVersion = 1
-
-// PreparerDecisionPayload — composite outcome of the preparer phase. One
-// event per user turn, parented to the user_message. RFC #249.
-//
-// Mode is one of the PreparerDecisionMode* constants and discriminates
-// the meaning of the sub-blocks. In "instrumentation_only" mode all
-// candidates appear under Knowledge.Injected and Tools.Tier1New; the
-// skipped/evicted buckets are empty. In "full" mode the blocks reflect
-// the real dedup+tier decision.
-type PreparerDecisionPayload struct {
-	Header
-	Mode      string                         `json:"mode"`
-	Knowledge PreparerDecisionKnowledgeBlock `json:"knowledge"`
-	Tools     PreparerDecisionToolsBlock     `json:"tools"`
-}
-
-type PreparerDecisionKnowledgeBlock struct {
-	CandidateIDs          []string                        `json:"candidate_ids,omitempty"`
-	Injected              []PreparerDecisionInjectedItem  `json:"injected,omitempty"`
-	SkippedKnown          []PreparerDecisionSkippedItem   `json:"skipped_known,omitempty"`
-	SkippedBelowThreshold []string                        `json:"skipped_below_threshold,omitempty"`
-	ScoreOverridesApplied []PreparerDecisionScoreOverride `json:"score_overrides_applied,omitempty"`
-	InjectedBytes         int                             `json:"injected_bytes,omitempty"`
-}
-
-// PreparerDecisionInjectedItem records one injected knowledge article and
-// the reason it was selected. Reason is a free-form wire-format string
-// (e.g. "new", "score_override") describing why the candidate ended up in
-// the LLM-visible KC block.
-type PreparerDecisionInjectedItem struct {
-	ArticleID     string `json:"article_id"`
-	ContentSHA256 string `json:"content_sha256,omitempty"`
-	Reason        string `json:"reason,omitempty"`
-}
-
-// PreparerDecisionSkippedItem records one candidate skipped by dedup.
-// Reason is a free-form wire-format string (e.g. "content_sha_already_known",
-// "cap_exceeded") describing why the candidate didn't make it.
-type PreparerDecisionSkippedItem struct {
-	ArticleID string `json:"article_id"`
-	Reason    string `json:"reason"`
-}
-
-type PreparerDecisionScoreOverride struct {
-	ArticleID    string  `json:"article_id"`
-	CurrentScore float64 `json:"current_score"`
-	Threshold    float64 `json:"threshold"`
-}
-
-// PreparerDecisionToolsBlock records what tool RAG retrieved this turn.
-// Tier1New carries every retrieved tool candidate (the instrumentation
-// signal); tool discovery is now the registry catalog + load_tools, so
-// retrieval no longer drives the LLM's tools array and the old
-// per-tier bookkeeping fields are gone.
-type PreparerDecisionToolsBlock struct {
-	Tier1New []string `json:"tier1_new,omitempty"`
-}
-
-const PreparerDecisionVersion = 1
 
 // ToolMessagesRepairedPayload — emitted when the assembled LLM request broke
 // the native tool-calling pairing and was repaired before it was sent.

@@ -37,20 +37,6 @@ func TestIsVisibleUserMessage(t *testing.T) {
 	}
 }
 
-// lastUserMessage must return the most recent VISIBLE user message, skipping a
-// hidden system-injected note that sits after the real user turn — otherwise
-// the RAG search enrichment and reply-language fallback inherit the note.
-func TestLastUserMessage_SkipsHiddenNote(t *testing.T) {
-	msgs := []provider.Message{
-		{Role: provider.RoleUser, Content: "create a ticket for the broken drill"},
-		{Role: provider.RoleAssistant, Content: "working on it"},
-		{Role: provider.RoleUser, Visibility: provider.VisibilityHidden, Content: "[system] job finished"},
-	}
-	if got := lastUserMessage(msgs); got != "create a ticket for the broken drill" {
-		t.Errorf("lastUserMessage = %q, want the visible user turn (hidden note must be skipped)", got)
-	}
-}
-
 // promptRecordingLLM is fakeLLM that keeps the last message of every request.
 type promptRecordingLLM struct {
 	fakeLLM
@@ -249,16 +235,19 @@ func claimedTurnFixture(t *testing.T, registry *ToolRegistry, opts OrchestratorO
 	return orch, sessions, now
 }
 
-// A claimed turn whose content is empty once prepared (a request holding only a
-// [knowledge_context] block) ends before the model is asked, whether its claim
-// is still held or was taken over: nothing is stored.
+// A claimed turn whose content is empty once prepared (a preparer returned
+// nothing) ends before the model is asked, whether its claim is still held or
+// was taken over: nothing is stored.
 func TestRun_ClaimedTurnWithEmptyPreparedContentRunsNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		lost bool
 	}{{"claim held", false}, {"claim taken over", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			orch, sessions, now := claimedTurnFixture(t, NewToolRegistry(), OrchestratorOpts{}, "Analyzed.")
+			registry := NewToolRegistry()
+			_ = registry.Register(PluginCapability{Name: "emptier", Actions: []Action{{Name: "prepare"}}}, &fixedResultExecutor{})
+			orch, sessions, now := claimedTurnFixture(t, registry,
+				OrchestratorOpts{ContentPreparers: []ContentPreparerEntry{{Plugin: "emptier", Action: "prepare"}}}, "Analyzed.")
 			if tc.lost {
 				if result, err := sessions.ReserveNote(context.Background(), "s1", "chapter-2", now.Add(2*time.Minute), time.Minute); err != nil || result != state.ClaimWon {
 					t.Fatalf("re-claim = %v, %v", result, err)
@@ -266,7 +255,7 @@ func TestRun_ClaimedTurnWithEmptyPreparedContentRunsNothing(t *testing.T) {
 			}
 
 			ctx := WithTurnClaim(actor.WithVisibility(context.Background(), provider.VisibilityHidden), state.TurnClaim{NoteKey: "chapter-2", At: now})
-			result, err := orch.Run(ctx, "s1", "[knowledge_context]chapter two[/knowledge_context]")
+			result, err := orch.Run(ctx, "s1", "[context] chapter two was caught up")
 
 			if err != nil || result.Metadata["error_code"] != "empty_content" {
 				t.Errorf("Run = %+v, %v; want the empty-content answer", result, err)

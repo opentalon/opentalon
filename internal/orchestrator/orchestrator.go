@@ -808,92 +808,10 @@ func (s *invokeStepsUnmarshal) UnmarshalJSON(data []byte) error {
 }
 
 // preparerResponse is the optional JSON shape from a content preparer (guard or invoke).
-//
-// Candidate fields (knowledge / glossary / tool) are RFC #249 additions
-// — preparers that retrieve from a RAG corpus may return the structured
-// candidate list alongside (or instead of) the legacy `message` /
-// `relevant_tools` fields.
-//
-// The candidate slices and relevant_tools are instrumentation only: the
-// knowledge_retrieval / glossary_retrieval / tool_retrieval events report
-// them, and preparer_decision the retrieved knowledge ids and tool names.
-// They do not decide which tools the model gets (the registry catalog and
-// load_tools do) or which knowledge reaches it (knowledge is pull-only) —
-// the `message` body remains authoritative for what reaches the LLM.
-// Plugins returning only the legacy fields stay fully backwards-
-// compatible: the candidate slices unmarshal to nil and the tool events
-// report relevant_tools.
 type preparerResponse struct {
-	SendToLLM     *bool                `json:"send_to_llm"`
-	Message       string               `json:"message"`
-	Invoke        invokeStepsUnmarshal `json:"invoke"`
-	RelevantTools []string             `json:"relevant_tools,omitempty"` // optional, instrumentation only: reported as the retrieved tools when tool_candidates is empty (format: "plugin__action")
-
-	KnowledgeCandidates []KnowledgeCandidate `json:"knowledge_candidates,omitempty"`
-	GlossaryCandidates  []GlossaryCandidate  `json:"glossary_candidates,omitempty"`
-	ToolCandidates      []ToolCandidate      `json:"tool_candidates,omitempty"`
-
-	// RetrievalMetrics is an optional per-corpus timing / scoring
-	// summary the plugin can attach so the orchestrator's emit step
-	// has min_score / top_k / latency_ms to publish without inferring
-	// them. All fields are optional; missing values stay zero-valued
-	// in the corresponding *_retrieval events.
-	RetrievalMetrics *PreparerRetrievalMetrics `json:"retrieval_metrics,omitempty"`
-}
-
-// KnowledgeCandidate is one knowledge-base article returned by the
-// preparer's RAG search. Content carries the body the orchestrator
-// would inject into [knowledge_context]; ContentSHA256 is the dedup
-// key (Phase 3+).
-type KnowledgeCandidate struct {
-	ArticleID         string  `json:"article_id"`
-	Title             string  `json:"title,omitempty"`
-	Content           string  `json:"content"`
-	ContentSHA256     string  `json:"content_sha256,omitempty"`
-	Score             float64 `json:"score"`
-	Source            string  `json:"source,omitempty"`
-	PositionInResults int     `json:"position_in_results,omitempty"`
-}
-
-// GlossaryCandidate mirrors KnowledgeCandidate; the only difference is
-// the per-entry "term" instead of "title".
-type GlossaryCandidate struct {
-	Term              string  `json:"term"`
-	Content           string  `json:"content"`
-	ContentSHA256     string  `json:"content_sha256,omitempty"`
-	Score             float64 `json:"score"`
-	Source            string  `json:"source,omitempty"`
-	PositionInResults int     `json:"position_in_results,omitempty"`
-}
-
-// ToolCandidate is one tool a preparer's retrieval returned, with its
-// score. It is instrumentation only: tool_retrieval reports its name and
-// score, preparer_decision its name, and it does not decide which tools
-// the model gets (that is the catalog and load_tools). A
-// "position_in_results" key in the incoming JSON is ignored.
-type ToolCandidate struct {
-	ToolName string  `json:"tool_name"`
-	Score    float64 `json:"score"`
-}
-
-// PreparerRetrievalMetrics is a per-corpus optional summary returned
-// alongside the candidate slices. All three corpora share the same
-// shape; the plugin sets only the corpora it actually searched. Phase
-// 2 forwards these directly into the *_retrieval event payloads.
-type PreparerRetrievalMetrics struct {
-	Knowledge *PreparerCorpusMetrics `json:"knowledge,omitempty"`
-	Glossary  *PreparerCorpusMetrics `json:"glossary,omitempty"`
-	Tools     *PreparerCorpusMetrics `json:"tools,omitempty"`
-}
-
-// PreparerCorpusMetrics is the optional timing / scoring summary for
-// one RAG corpus. SearchTextSource carries the events.SearchTextSource*
-// constant value when the plugin distinguishes raw vs enriched query.
-type PreparerCorpusMetrics struct {
-	SearchTextSource string  `json:"search_text_source,omitempty"`
-	TopK             int     `json:"top_k,omitempty"`
-	MinScore         float64 `json:"min_score,omitempty"`
-	LatencyMS        int64   `json:"latency_ms,omitempty"`
+	SendToLLM *bool                `json:"send_to_llm"`
+	Message   string               `json:"message"`
+	Invoke    invokeStepsUnmarshal `json:"invoke"`
 }
 
 func (o *Orchestrator) handlePreparerFailure(prep ContentPreparerEntry, details string) *RunResult {
@@ -1000,43 +918,25 @@ func (o *Orchestrator) runSTTPreparer(ctx context.Context, prep ContentPreparerE
 }
 
 // preparerOutcome is the result of one preparer pass. Content / Blocked /
-// Invoke drive what the orchestrator does next; Response holds the parsed
-// plugin JSON so callers can read the RFC #249 candidate fields and emit
-// retrieval events without re-deserializing. For Lua preparers (no plugin
-// protocol) Response stays zero-valued — its KnowledgeCandidates /
-// GlossaryCandidates / ToolCandidates slices are nil and downstream emit
-// logic short-circuits accordingly.
+// Invoke drive what the orchestrator does next.
 type preparerOutcome struct {
-	Content  string
-	Blocked  *RunResult
-	Invoke   []InvokeStep // the steps that answer the turn instead of the LLM; the caller runs them
-	Response preparerResponse
+	Content string
+	Blocked *RunResult
+	Invoke  []InvokeStep // the steps that answer the turn instead of the LLM; the caller runs them
 }
 
 // blockedPreparerOutcome is the shorthand for "this preparer's output
 // halted the run" — used by the early-exit paths in runSinglePreparer
-// so Content stays in sync with the input and Response stays
-// zero-valued.
+// so Content stays in sync with the input.
 func blockedPreparerOutcome(content string, blocked *RunResult) preparerOutcome {
 	return preparerOutcome{Content: content, Blocked: blocked}
-}
-
-// runSinglePreparerWithSearch calls runSinglePreparer with a
-// `search_text` arg derived from the enriched search query so the RAG
-// lookup matches conversation context while the main `text` arg stays
-// as the original user message.
-func (o *Orchestrator) runSinglePreparerWithSearch(ctx context.Context, prep ContentPreparerEntry, content, searchText, callPrefix string, allowInvoke bool) (preparerOutcome, error) {
-	ctx = withSearchQuery(ctx, searchText)
-	return o.runSinglePreparer(ctx, prep, content, callPrefix, allowInvoke)
 }
 
 // runSinglePreparer executes one content preparer. Errors and "fail
 // open" preparer failures both return a non-blocked outcome with
 // Content == the input content; an explicit guard block returns
 // Blocked set; an `invoke` directive returns Content == "" and Invoke
-// holding its steps, run by the caller. The Response field carries the parsed
-// plugin JSON (RFC #249 candidate fields included) so callers can emit
-// retrieval events without re-parsing.
+// holding its steps, run by the caller.
 func (o *Orchestrator) runSinglePreparer(ctx context.Context, prep ContentPreparerEntry, content, callPrefix string, allowInvoke bool) (preparerOutcome, error) {
 	if strings.HasPrefix(prep.Plugin, "lua:") {
 		scriptName := strings.TrimPrefix(prep.Plugin, "lua:")
@@ -1083,14 +983,6 @@ func (o *Orchestrator) runSinglePreparer(ctx context.Context, prep ContentPrepar
 	// Single code path with LLM-driven calls — see ContextArgProvider and
 	// defaultContextArgProviders. Preparer plugins that need a context arg
 	// must declare it in their ActionMsg.InjectContextArgs.
-	//
-	// search_text stays inline because its injection is content-aware
-	// (skipped when the enriched query equals the raw content) — a stateless
-	// ContextArgProvider cannot express that conditional, so the inline path
-	// is intentional rather than legacy.
-	if sq := SearchQueryFromContext(ctx); sq != "" && sq != content {
-		call.Args["search_text"] = sq
-	}
 	toolResult := o.executeCall(ctx, call)
 	if toolResult.Error != "" {
 		return blockedPreparerOutcome(content, o.handlePreparerFailure(prep, toolResult.Error)), nil
@@ -1100,9 +992,9 @@ func (o *Orchestrator) runSinglePreparer(ctx context.Context, prep ContentPrepar
 		if allowInvoke && len(pr.Invoke) > 0 {
 			if prep.Insecure {
 				slog.Warn("insecure preparer cannot run invoke, ignoring", "plugin", prep.Plugin, "action", prep.Action)
-				return preparerOutcome{Content: content, Response: pr}, nil
+				return preparerOutcome{Content: content}, nil
 			}
-			return preparerOutcome{Invoke: pr.Invoke, Response: pr}, nil
+			return preparerOutcome{Invoke: pr.Invoke}, nil
 		}
 		msg := pr.Message
 		if msg == "" {
@@ -1111,12 +1003,12 @@ func (o *Orchestrator) runSinglePreparer(ctx context.Context, prep ContentPrepar
 		if msg == "" {
 			msg = "Request blocked by guard."
 		}
-		return preparerOutcome{Blocked: &RunResult{Response: msg}, Response: pr}, nil
+		return preparerOutcome{Blocked: &RunResult{Response: msg}}, nil
 	}
 	if pr.Message != "" {
-		return preparerOutcome{Content: pr.Message, Response: pr}, nil
+		return preparerOutcome{Content: pr.Message}, nil
 	}
-	return preparerOutcome{Content: toolResult.Content, Response: pr}, nil
+	return preparerOutcome{Content: toolResult.Content}, nil
 }
 
 // Must run before formatResponse, so a Lua formatter can restyle the debug lines with the answer.
@@ -1570,9 +1462,8 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	}
 
 	// Pin the reply language for this turn from the user's own message
-	// (post-STT, before any [knowledge_context] is injected by preparers,
-	// whose retrieved text may be in another language). The directive rides
-	// ctx into buildSystemPrompt.
+	// (post-STT, before the preparers, whose output may be in another
+	// language). The directive rides ctx into buildSystemPrompt.
 	//
 	// When the current message is too short to detect (a bare approval on the
 	// confirm→execute→summarise path, an "ok", a numeric reply), fall back to
@@ -1604,54 +1495,13 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	ctx = withReplyLanguageDirective(ctx, replyLangDirective)
 
 	// Run content preparers before the first LLM call (config-driven).
-	// Preparers no longer narrow the LLM's tool set — tools come from the
-	// registry-fed catalog and load_tools (see tool_catalog.go), so a
-	// preparer's relevant-tools output (if any) is ignored. Preparers still
-	// inject knowledge context, run guards, and parse slash-commands.
 	// STT preparers are skipped here — they already ran in runSTTPreparers above.
-	//
-	// Enrich the content sent to preparers with the last user message from
-	// session history so RAG semantic search matches the full intent, not
-	// just a bare follow-up like "Item" (which would miss "create-item").
 	if !toolCallSeeded {
-		// Enrich the search query with recent conversation context so RAG
-		// catches follow-ups like "both" after "Which one would you like
-		// to delete?". Include both the last user message and last assistant
-		// response — the assistant's question often carries the intent that
-		// a bare follow-up ("both", "yes", "the first one") needs for
-		// semantic search to find the right tools.
-		searchText := content
-		if sess, _ := sessions.Get(sessionID); sess != nil {
-			var parts []string
-			if prev := lastUserMessage(sess.Messages); prev != "" && prev != content {
-				parts = append(parts, prev)
-			}
-			if asst := lastAssistantMessage(sess.Messages); asst != "" {
-				// Truncate long assistant responses to keep the search query focused.
-				if len(asst) > 200 {
-					asst = asst[:200]
-				}
-				parts = append(parts, asst)
-			}
-			if len(parts) > 0 {
-				searchText = strings.Join(parts, " ") + " " + content
-			}
-		}
-		// Default search-text source for the *_retrieval events: when
-		// the orchestrator enriched the query (added recent
-		// conversation context), report "enriched"; otherwise
-		// "user_input". The plugin can override either via
-		// RetrievalMetrics.<corpus>.SearchTextSource.
-		searchSource := events.SearchTextSourceUserInput
-		if searchText != content {
-			searchSource = events.SearchTextSourceEnriched
-		}
-		var prepAgg preparerAggregate
 		for _, prep := range o.preparers {
 			if prep.STT {
 				continue
 			}
-			outcome, err := o.runSinglePreparerWithSearch(ctx, prep, content, searchText, "preparer", true)
+			outcome, err := o.runSinglePreparer(ctx, prep, content, "preparer", true)
 			if err != nil {
 				return nil, err
 			}
@@ -1663,7 +1513,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				if _, claimed := TurnClaimFrom(ctx); claimed {
 					if err := addUserMessage(ctx, sessions, sessionID, provider.Message{
 						Role:       provider.RoleUser,
-						Content:    stripKnowledgeContext(content),
+						Content:    content,
 						Files:      files,
 						Visibility: actor.Visibility(ctx),
 					}); err != nil {
@@ -1677,39 +1527,6 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				return invokeResult, nil
 			}
 			content = outcome.Content
-			// A preparer's relevant_tools no longer narrows the LLM's tools
-			// array — discovery is the registry-sourced catalog + load_tools.
-			// The list is still accumulated into prepAgg (preparerAggregate.
-			// append) so the preparer_decision event keeps reporting what RAG
-			// retrieved.
-			// RFC #249 Phase 2 instrumentation: publish per-corpus
-			// retrieval events for this preparer, then accumulate the
-			// candidate slices for the composite preparer_decision
-			// emitted after the loop.
-			o.emitPreparerRetrievals(ctx, userMessage, searchSource, outcome.Response)
-			prepAgg.append(outcome.Response)
-		}
-		// Knowledge is pull-only, always: never auto-inject retrieved
-		// article bodies. Strip any [knowledge_context] a preparer
-		// embedded in the message so nothing leaks into the turn. The
-		// system-prompt knowledge catalog (titles + slugs) and the
-		// always-on ask_knowledge tool carry discovery, so the model
-		// fetches articles on demand instead of being force-fed
-		// (often mis-ranked) RAG context every turn. Retrieval still
-		// ran, so the preparer_decision event below reports what was
-		// retrieved (mode=pull_only) without claiming an injection.
-		content = stripKnowledgeContext(content)
-		decisionID := o.emitPreparerDecision(ctx, prepAgg)
-		if decisionID != "" {
-			// Knowledge is pull-only and tool discovery is the registry
-			// catalog, so there are no auto-injected article refs and no
-			// per-turn tier counts to back-reference — the retrieved
-			// candidates surface on preparer_decision instead. The
-			// turn_start payload keeps the fields for schema stability;
-			// omitempty drops the zero values.
-			ctx = withTurnStartContext(ctx, turnStartContext{
-				PreparerDecisionID: decisionID,
-			})
 		}
 	}
 
@@ -1886,17 +1703,6 @@ func (o *Orchestrator) prepareTurnStart(ctx context.Context, systemPrompt, model
 	sort.Slice(args.AvailableTools, func(i, j int) bool {
 		return args.AvailableTools[i].Name < args.AvailableTools[j].Name
 	})
-	// RFC #249 Pillar C: quote the preparer decision back into turn_start
-	// so consumers can render the preparer outcome in-place without
-	// walking sibling events by parent_id. The ctx slot is populated by
-	// the preparer-loop after emitPreparerDecision; absent on early-exit
-	// paths (no preparer ran / no signal) — the field is then omitted
-	// from the payload. InjectedKnowledge and the tool tier counts stay
-	// unset: knowledge is pull-only and tool discovery is the registry
-	// catalog, so there is nothing to quote for them.
-	if tsc, ok := turnStartContextFromContext(ctx); ok {
-		args.PreparerDecisionID = tsc.PreparerDecisionID
-	}
 	return args
 }
 
@@ -3523,48 +3329,6 @@ func toolCallSignature(calls []ToolCall) string {
 	return sb.String()
 }
 
-// turnStartContextKey is the ctx slot the preparer phase fills in
-// after emitPreparerDecision so prepareTurnStart can quote the
-// decision back as TurnStartPayload.PreparerDecisionID (RFC #249
-// Pillar C). Set inside the same Run call, before EmitTurnStart fires.
-type turnStartContextKey struct{}
-
-// turnStartContext carries the preparer-phase reference the next
-// turn_start event quotes. PreparerDecisionID may be "" when no
-// preparer_decision event was emitted (no signal in the aggregate).
-// The payload's InjectedKnowledge and tool tier counts are never set:
-// knowledge is pull-only and tool discovery is the registry catalog (the
-// retrieved candidates surface on preparer_decision instead); they remain
-// on the payload for schema stability and `omitempty` drops them.
-type turnStartContext struct {
-	PreparerDecisionID string
-}
-
-func withTurnStartContext(ctx context.Context, tsc turnStartContext) context.Context {
-	return context.WithValue(ctx, turnStartContextKey{}, tsc)
-}
-
-func turnStartContextFromContext(ctx context.Context) (turnStartContext, bool) {
-	v, ok := ctx.Value(turnStartContextKey{}).(turnStartContext)
-	return v, ok
-}
-
-type searchQueryKey struct{}
-
-// withSearchQuery stores an enriched search query in the context so the RAG
-// preparer can use it for semantic search while the original user message
-// stays intact for the LLM.
-func withSearchQuery(ctx context.Context, query string) context.Context {
-	return context.WithValue(ctx, searchQueryKey{}, query)
-}
-
-// SearchQueryFromContext returns the enriched search query, or empty string if none.
-// Exported so channel plugins (weaviate preparer) can access it.
-func SearchQueryFromContext(ctx context.Context) string {
-	v, _ := ctx.Value(searchQueryKey{}).(string)
-	return v
-}
-
 // allowedPluginsKey is the context key for the per-Run allowed-plugin cache.
 type allowedPluginsKey struct{}
 
@@ -3701,24 +3465,6 @@ func mapKeys(m map[string]bool) []string {
 	return keys
 }
 
-func stripPastKnowledgeContext(msgs []provider.Message) []provider.Message {
-	out := make([]provider.Message, 0, len(msgs))
-	lastUserIdx := -1
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == provider.RoleUser {
-			lastUserIdx = i
-			break
-		}
-	}
-	for i, m := range msgs {
-		if m.Role == provider.RoleUser && i != lastUserIdx {
-			m.Content = stripKnowledgeContext(m.Content)
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
 // Hidden notes and compaction summaries are stored as role=user but are not the user's words.
 func isVisibleUserMessage(m provider.Message) bool {
 	return m.Role == provider.RoleUser && m.Visibility != provider.VisibilityHidden && m.PromptType != provider.PromptTypeCompaction
@@ -3768,35 +3514,6 @@ func addUserMessage(ctx context.Context, sessions SessionStoreInterface, session
 		return sessions.AddMessageWithMetadata(sessionID, msg, meta)
 	}
 	return sessions.AddMessage(sessionID, msg)
-}
-
-// lastUserMessage returns the most recent VISIBLE user message from the session,
-// stripping knowledge context. Used to enrich short follow-up messages
-// (e.g. "Item") with the prior intent ("Create some arbitrary test object") so
-// RAG semantic search matches the right tools. Hidden system-injected notes are
-// skipped (see isVisibleUserMessage) so they never stand in for the user's words.
-// The reply-language fallback deliberately does NOT use this: it needs the most
-// recent DETECTABLE message, not the most recent one — see
-// replyLanguageDirectiveFromHistory.
-func lastUserMessage(messages []provider.Message) string {
-	for i := len(messages) - 1; i >= 0; i-- {
-		if isVisibleUserMessage(messages[i]) {
-			text := stripKnowledgeContext(messages[i].Content)
-			if text != "" {
-				return text
-			}
-		}
-	}
-	return ""
-}
-
-func lastAssistantMessage(messages []provider.Message) string {
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == provider.RoleAssistant && messages[i].Content != "" {
-			return messages[i].Content
-		}
-	}
-	return ""
 }
 
 // permissionCheckerImpl invokes the permission plugin with action "check" and args actor, plugin.
@@ -3873,9 +3590,9 @@ type syncActionsPayload struct {
 	// KnowledgeArticles ships per-section knowledge contributed by the plugin
 	// (e.g. an MCP server's `initialize._meta.knowledge_articles`). The sync
 	// plugin stores each as a KnowledgeArticles record with source
-	// "mcp-knowledge:<plugin>:<id>" so the prepare-path RAG can pull just the
-	// relevant section into [knowledge_context], instead of the full prose
-	// being injected via SystemPromptAddition into every system prompt.
+	// "mcp-knowledge:<plugin>:<id>" so ask_knowledge can fetch just the
+	// relevant section, instead of the full prose being injected via
+	// SystemPromptAddition into every system prompt.
 	// Optional; older sync plugins that don't recognize the field MUST ignore
 	// it — the upsert path is unaffected.
 	KnowledgeArticles []syncKnowledgeArticleEntry `json:"knowledge_articles,omitempty"`
@@ -4180,14 +3897,11 @@ func (o *Orchestrator) syncPluginCapability(ctx context.Context, cap PluginCapab
 		if i == 0 {
 			// Persist server instructions (e.g. MCP initialize.instructions) to
 			// the vector store so they survive plugin restarts and are searchable
-			// via search_instructions. The prepare action excludes mcp:-sourced
-			// articles from [knowledge_context] to avoid duplication with the
-			// system prompt's SystemPromptAddition.
+			// via search_instructions.
 			//
 			// Knowledge articles take a different route: stored under
-			// "mcp-knowledge:<plugin>:<id>" sources which are not filtered by
-			// the prepare path, so each section can be retrieved on-demand
-			// instead of injected into every system prompt.
+			// "mcp-knowledge:<plugin>:<id>" sources, so each section can be
+			// retrieved on-demand instead of injected into every system prompt.
 			payload.ServerInstructions = cap.SystemPromptAddition
 			payload.KnowledgeArticles = knowledge
 			payload.KeepPlugins = keepPlugins
