@@ -3255,6 +3255,20 @@ func (o *Orchestrator) notFoundRefusal(call ToolCall, errMsg string) admissionRe
 	}
 }
 
+func (o *Orchestrator) registeredHostCallAction(call ToolCall) (string, bool) {
+	cap, ok := o.registry.GetCapability(call.Plugin)
+	if call.FromLLM || !ok {
+		return "", false
+	}
+	short, prefixed := underscored(call.Action), underscored(toolFQN(call.Plugin, call.Action))
+	for _, action := range cap.Actions {
+		if name := underscored(action.Name); name == short || name == prefixed {
+			return action.Name, true
+		}
+	}
+	return "", false
+}
+
 // policyRefusal answers a call a permission, profile or user-only gate refused.
 func (o *Orchestrator) policyRefusal(call ToolCall, errMsg string, dispatchStart time.Time) admissionRefusal {
 	return func(ctx context.Context) ToolResult {
@@ -3272,8 +3286,12 @@ func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchSta
 		return admittedCall{}, o.notFoundRefusal(call, fmt.Sprintf("plugin %q not found", call.Plugin)), false
 	}
 	if !o.registry.HasAction(call.Plugin, call.Action) {
-		return admittedCall{}, o.notFoundRefusal(call,
-			fmt.Sprintf("action %q not found in plugin %q", call.Action, call.Plugin)), false
+		registered, found := o.registeredHostCallAction(call)
+		if !found {
+			return admittedCall{}, o.notFoundRefusal(call,
+				fmt.Sprintf("action %q not found in plugin %q", call.Action, call.Plugin)), false
+		}
+		call.Action = registered
 	}
 
 	actorID := actor.Actor(ctx)
