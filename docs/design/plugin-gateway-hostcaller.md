@@ -81,6 +81,17 @@ dispatch through `executeCall`, the same path a real tool call takes — model
 routing, credential injection, and quota accounting for that action are
 identical to an internal call).
 
+A call the host builds (a plugin's callback, a scheduled job) may spell the
+action differently from its registered name: with `_` for `-` or the reverse,
+or without the `<server>__` prefix of a bridged MCP action. The callback
+`depot` / `list-persons` runs the registered `depot__list-persons`, which is
+what a workflow step `tool "depot" "list-persons"` sends. The registered name
+is tried first; `admitCall` then takes the plugin's first action whose name
+equals the given one, or the given one behind `<plugin>__`, once both have `_`
+for every `-` (`registeredHostCallAction` in
+`internal/orchestrator/orchestrator.go`). A model's call is matched by its
+exact name only, and an altered name gets the not-found result.
+
 `applyCallbackIdentity` (`internal/plugin/client.go`) lets a plugin carry
 actor/group/session identity into a callback via reserved arg keys
 (`contextargs.Callback*`), stripping them from the args the target action

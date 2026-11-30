@@ -62,8 +62,6 @@ func integrationFixtures(t *testing.T) []providerFixture {
 	return fixtures
 }
 
-// assertStructural applies cross-cutting structural checks to any run:
-// no raw internal block markers, no stripped-to-empty response, no max-iter breach.
 func assertStructural(t *testing.T, result *RunResult, err error) {
 	t.Helper()
 	if err != nil {
@@ -74,10 +72,7 @@ func assertStructural(t *testing.T, result *RunResult, err error) {
 		}
 	}
 	if result.Response == "(no response)" {
-		t.Error("response was '(no response)': all content stripped as internal blocks")
-	}
-	if strings.Contains(result.Response, "[tool_call]") || strings.Contains(result.Response, "[/tool_call]") {
-		t.Errorf("raw internal block markers in response: %q", result.Response)
+		t.Error("response was '(no response)': every reply of the model was empty")
 	}
 }
 
@@ -99,7 +94,7 @@ func TestIntegrationScenarios(t *testing.T) {
 					t.Parallel()
 					llm, cleanup := prov.llmFn(t, "")
 					defer cleanup()
-					orch, sessID := setupOrchestrator(withModel(llm, prov.model), DefaultParser)
+					orch, sessID := setupOrchestrator(withModel(llm, prov.model))
 					result, err := orch.Run(prov.ctxFn(), sessID, s.Input)
 					assertStructural(t, result, err)
 					if reason := scenarios.CheckAssertions(s, vcrRunResult(result)); reason != "" {

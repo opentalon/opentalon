@@ -23,7 +23,8 @@ func TestParseCacheDiagnostics(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			yaml := "models:\n  providers:\n    p:\n      api: anthropic-messages\n      " + tc.fields + "\n"
+			yaml := "models:\n  providers:\n    p:\n      api: anthropic-messages\n      " + tc.fields + "\n" +
+				"      models:\n        - id: m\n          features: [tools]\n"
 			cfg, err := Parse([]byte(yaml))
 			if tc.wantErr == "" {
 				if err != nil {

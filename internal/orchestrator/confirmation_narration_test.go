@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 )
@@ -16,7 +17,7 @@ import (
 // language — and returns the LLM's text verbatim.
 func TestNarrateConfirmation_FeedsRecentContextAndReturnsLLMText(t *testing.T) {
 	llm := &capturingLLM{responses: []string{"Sie möchten 2 Abräumwagen löschen — fortfahren?"}}
-	orch := NewWithRules(llm, &fakeParser{}, NewToolRegistry(),
+	orch := NewWithRules(llm, NewToolRegistry(),
 		state.NewMemoryStore(""), state.NewSessionStore(""), OrchestratorOpts{})
 
 	recent := []provider.Message{
@@ -78,7 +79,7 @@ func TestNarrateConfirmation_NilLLMReturnsEmpty(t *testing.T) {
 // assignment the conversation showed, while the item's own status stays.
 func TestNarrateConfirmation_SingleRecordPromptDemandsFields(t *testing.T) {
 	llm := &capturingLLM{responses: []string{"ok?"}}
-	orch := NewWithRules(llm, &fakeParser{}, NewToolRegistry(),
+	orch := NewWithRules(llm, NewToolRegistry(),
 		state.NewMemoryStore(""), state.NewSessionStore(""), OrchestratorOpts{})
 
 	call := ToolCall{Action: "depot.update-item", Args: map[string]string{"id": "42", "serial_number": "X-9"}}
@@ -130,7 +131,7 @@ func TestNarrateConfirmation_SingleRecordPromptDemandsFields(t *testing.T) {
 func narratorSystemPrompt(t *testing.T, ctx context.Context, userMessage string) string {
 	t.Helper()
 	llm := &capturingLLM{responses: []string{"ok?"}}
-	orch := NewWithRules(llm, &fakeParser{}, NewToolRegistry(),
+	orch := NewWithRules(llm, NewToolRegistry(),
 		state.NewMemoryStore(""), state.NewSessionStore(""), OrchestratorOpts{})
 
 	recent := []provider.Message{
@@ -176,7 +177,7 @@ func TestNarrateConfirmation_ReplyLanguageDirectiveReachesNarrator(t *testing.T)
 	if !strings.Contains(sys, "does not apply to field names") {
 		t.Errorf("the directive's English technical terms must not reach the field names the user checks, got: %q", sys)
 	}
-	if !strings.HasPrefix(sys, confirmationNarratePrompt) {
+	if !strings.HasPrefix(sys, prompts.ConfirmationNarrate) {
 		t.Errorf("the standing narration rules must stay intact ahead of the directive, got: %q", sys)
 	}
 }
@@ -190,7 +191,7 @@ func TestNarrateConfirmation_NoDirectiveKeepsPromptUnchanged(t *testing.T) {
 		"empty directive": withReplyLanguageDirective(context.Background(), ""),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if sys := narratorSystemPrompt(t, ctx, "Approve"); sys != confirmationNarratePrompt {
+			if sys := narratorSystemPrompt(t, ctx, "Approve"); sys != prompts.ConfirmationNarrate {
 				t.Errorf("system prompt must be byte-for-byte the standing rules, got: %q", sys)
 			}
 		})
@@ -213,7 +214,7 @@ func TestNarrateConfirmation_FollowsTheToolsHint(t *testing.T) {
 	}, &echoExecutor{}); err != nil {
 		t.Fatal(err)
 	}
-	orch := NewWithRules(llm, &fakeParser{}, registry, state.NewMemoryStore(""), state.NewSessionStore(""), OrchestratorOpts{})
+	orch := NewWithRules(llm, registry, state.NewMemoryStore(""), state.NewSessionStore(""), OrchestratorOpts{})
 
 	call := ToolCall{Plugin: "depot", Action: "walk-through-task", Args: map[string]string{"task": "create_item", "example_name": "Bleistift HB"}}
 	got := orch.narrateConfirmation(context.Background(), nil, call, "Wie lege ich einen Bleistift an?", "")
@@ -252,28 +253,5 @@ func TestNarrateConfirmation_FollowsTheToolsHint(t *testing.T) {
 	}
 	if got := orch.confirmationFallback(plain); !strings.Contains(got, "- id: 7") {
 		t.Errorf("fallback for a plain action lists its arguments, got: %q", got)
-	}
-}
-
-// TestNarrateConfirmation_HintFoundUnderMCPNames pins the lookup through the
-// name normalisation the mcp-plugin needs: the manifest carries the prefixed
-// form ("depot__walk-through-task"), the model emits the bare one.
-func TestNarrateConfirmation_HintFoundUnderMCPNames(t *testing.T) {
-	llm := &capturingLLM{responses: []string{"Loslegen?"}}
-	registry := NewToolRegistry()
-	if err := registry.Register(PluginCapability{
-		Name:    "depot",
-		Actions: []Action{{Name: "depot__walk-through-task", ConfirmationHint: "Ask whether to show it."}},
-	}, &echoExecutor{}); err != nil {
-		t.Fatal(err)
-	}
-	orch := NewWithRules(llm, &fakeParser{}, registry, state.NewMemoryStore(""), state.NewSessionStore(""), OrchestratorOpts{})
-
-	orch.narrateConfirmation(context.Background(), nil, ToolCall{Plugin: "depot", Action: "walk-through-task"}, "zeig es mir", "")
-
-	for _, m := range llm.requests[0].Messages {
-		if m.Role == provider.RoleSystem && !strings.Contains(m.Content, "Ask whether to show it.") {
-			t.Errorf("the hint must be found under the normalised action name, got: %q", m.Content)
-		}
 	}
 }

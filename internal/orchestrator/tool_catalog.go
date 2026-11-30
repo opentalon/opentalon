@@ -30,17 +30,15 @@ func (o *Orchestrator) loadedTools(ctx context.Context, conv []provider.Message)
 	for i := range conv {
 		m := &conv[i]
 		var call provider.ToolCall
-		switch {
-		case m.Role == provider.RoleAssistant:
+		switch m.Role {
+		case provider.RoleAssistant:
 			calls = map[string]provider.ToolCall{}
-			for _, tc := range callsOf(*m) {
+			for _, tc := range m.ToolCalls {
 				calls[tc.ID] = tc
 			}
 			continue
-		case m.Role == provider.RoleTool:
+		case provider.RoleTool:
 			call = calls[m.ToolCallID]
-		case provider.IsToolResult(*m):
-			call = calls[""]
 		}
 		if call.Name == "" {
 			continue
@@ -53,34 +51,6 @@ func (o *Orchestrator) loadedTools(ctx context.Context, conv []provider.Message)
 		}
 	}
 	return loaded
-}
-
-// The names of a _meta__load_tools row are read whole: parseInlineToolCall
-// splits arguments at ", ", which a list of names may hold.
-func callsOf(m provider.Message) []provider.ToolCall {
-	if m.Role != provider.RoleAssistant {
-		return nil
-	}
-	if len(m.ToolCalls) > 0 {
-		return m.ToolCalls
-	}
-	body, ok := strings.CutPrefix(m.Content, "[tool_call] ")
-	if !ok {
-		return nil
-	}
-	call, ok := parseInlineToolCall(body, 1)
-	if !ok {
-		return nil
-	}
-	if call.Plugin == metaPluginName && call.Action == metaLoadTools {
-		for _, key := range []string{"names", "name"} {
-			if _, names, found := strings.Cut(body, "("+key+"="); found {
-				call.Args = map[string]string{key: strings.TrimSuffix(strings.TrimSpace(names), ")")}
-				break
-			}
-		}
-	}
-	return []provider.ToolCall{{Name: toolFQN(call.Plugin, call.Action), Arguments: call.Args}}
 }
 
 func (o *Orchestrator) toolsLoadedBy(call provider.ToolCall, allowed map[string]struct{}, allowedPlugins cachedAllowedPlugins) []string {
@@ -108,50 +78,11 @@ func (o *Orchestrator) toolsLoadedBy(call provider.ToolCall, allowed map[string]
 	return out
 }
 
-// toolIsNative reports whether an allowed action belongs to the native tools
-// array the model receives in native-tools mode: the always-include core plus
-// the tools the conversation has loaded (loadedTools). It is
-// the SINGLE predicate that decides native-vs-catalog — buildToolDefinitions
-// uses it to pick what to SEND the model, and renderToolCatalog uses its
-// negation to list the rest as catalog entries — so a tool is in exactly one of
-// the two surfaces. The tool-load gate then checks the actual SENT set (recorded
-// on ctx, see sentNativeToolsKey), so what the model saw and what the gate
-// admits are identical by construction, with no re-derivation.
-//
-// Profile / preparer / UserOnly filtering is orthogonal to "is native" and is
-// applied separately by every caller (buildToolDefinitions, renderToolCatalog,
-// and the plugin + user-only gates in executeCall), so it is deliberately NOT
-// folded in.
 func toolIsNative(action Action, fqn string, loaded map[string]bool) bool {
 	return action.AlwaysInclude || loaded[fqn]
 }
 
-// callToUnloadedTool reports whether a model-originated call targets a tool that
-// was NOT in the native tools array sent to the model this request — a catalog
-// tool the model has not loaded via _meta__load_tools, so it is inventing
-// arguments from the catalog's one-line summary (which carries no parameter
-// schema). It is the shared decision behind the tool-load gate, consulted by the
-// two sites that MUST agree:
-//   - executeCall answers the call without running it (answerUnloadedCall, the
-//     enforcement point in the agent loop);
-//   - maybeRequireConfirmation declines to raise an approval prompt for it — a
-//     call executeCall will not run must not cost the user a confirmation, so an
-//     unloaded write never even reaches the approval question.
-//
-// It checks membership in the set actually sent this request (sentNativeTools on
-// ctx), not a fresh derivation, so it cannot disagree with the array the model
-// saw: a tool loaded by an earlier call in the SAME response is not run until
-// its schema arrives on the next round. The action is
-// resolved canonically (resolveAction applies the same LLM-mangling
-// normalizations as executeCall), so the lookup keys off the registered name
-// regardless of separator drift or a dropped MCP prefix in the model's name.
-//
-// Returns false (i.e. "the model may call it") when:
-//   - no native array was sent for this request (text mode lists every tool in
-//     full inline; the sub-agent loop does the same; a non-agent-loop caller
-//     surfaced no tools) — nothing is "unloaded", so the gate is a no-op;
-//   - the action is unresolvable — executeCall's not-found path owns that error,
-//     so this gate must not mask it with a misleading "load it first".
+// A tool loaded earlier in the same response stays unloaded until the next round sends its schema.
 func (o *Orchestrator) callToUnloadedTool(ctx context.Context, call ToolCall) bool {
 	sent, ok := sentNativeToolsFromContext(ctx)
 	if !ok {
@@ -161,8 +92,8 @@ func (o *Orchestrator) callToUnloadedTool(ctx context.Context, call ToolCall) bo
 	if action == nil {
 		return false
 	}
-	_, isNative := sent[toolFQN(call.Plugin, action.Name)]
-	return !isNative
+	_, isSent := sent[toolFQN(call.Plugin, action.Name)]
+	return !isSent
 }
 
 // answerUnloadedCall answers a model-originated call to a tool that was not in
@@ -276,13 +207,8 @@ func (o *Orchestrator) renderToolCatalog(loaded map[string]bool, allowedPlugins 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].fqn < entries[j].fqn })
 
 	var sb strings.Builder
-	sb.WriteString("## Tool catalog — name + one-line summary\n")
-	fmt.Fprintf(&sb, "These tools are available but NOT yet loaded — they are separate from the tools already in your available tools list, "+
-		"which you call directly. Each line is a name + a one-line summary with NO parameter schema. "+
-		"You MUST call `%s(names=\"plugin__action,plugin__action2\")` to load a tool's full schema BEFORE you call it, "+
-		"then call it on your next step. Calling a catalog tool you have not loaded is REJECTED — you cannot see its "+
-		"parameters, so never guess them from the summary.\n",
-		toolFQN(metaPluginName, metaLoadTools))
+	sb.WriteString(strings.ReplaceAll(prompts.OrchestratorToolCatalog, "{{load_tools}}", toolFQN(metaPluginName, metaLoadTools)))
+	sb.WriteString("\n")
 	writeCatalogEntries(&sb, entries)
 	return sb.String()
 }

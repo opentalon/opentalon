@@ -27,7 +27,7 @@ const (
 // isRecording returns true when VCR_RECORD=1 is set.
 func isRecording() bool { return os.Getenv("VCR_RECORD") == "1" }
 
-func nativeModel(id string) []provider.ModelInfo {
+func toolCallingModel(id string) []provider.ModelInfo {
 	return []provider.ModelInfo{{ID: id, Features: []provider.Feature{provider.FeatureTools}}}
 }
 
@@ -55,7 +55,7 @@ func vcrLLM(t *testing.T, cassettePath string) (LLMClient, func()) {
 		if apiKey == "" {
 			t.Skip("VCR_RECORD=1 requires ANTHROPIC_API_KEY")
 		}
-		real := provider.NewAnthropicProvider("anthropic", "", apiKey, nativeModel(recordModelAnthropic))
+		real := provider.NewAnthropicProvider("anthropic", "", apiKey, toolCallingModel(recordModelAnthropic))
 		rec := vcr.NewRecorder(real, cassettePath, recordModelAnthropic)
 		return rec, func() {
 			if err := rec.Save(); err != nil {
@@ -75,7 +75,7 @@ func vcrLLMOpenRouter(t *testing.T, cassettePath string) (LLMClient, func()) {
 		if apiKey == "" {
 			t.Skip("VCR_RECORD=1 requires OPENROUTER_API_KEY for OpenRouter tests")
 		}
-		real := provider.NewOpenAIProvider("openrouter", openrouterBaseURL, apiKey, nativeModel(recordModelOpenRouter))
+		real := provider.NewOpenAIProvider("openrouter", openrouterBaseURL, apiKey, toolCallingModel(recordModelOpenRouter))
 		rec := vcr.NewRecorder(real, cassettePath, recordModelOpenRouter)
 		return rec, func() {
 			if err := rec.Save(); err != nil {
@@ -164,7 +164,7 @@ func TestVCRScenarios(t *testing.T) {
 				t.Run(prov.name, func(t *testing.T) {
 					llm, save := prov.llmFn(t, cassette)
 					defer save()
-					orch, sessID := setupOrchestrator(withModel(llm, prov.model), DefaultParser)
+					orch, sessID := setupOrchestrator(withModel(llm, prov.model))
 					result, err := orch.Run(prov.ctxFn(), sessID, s.Input)
 					if err != nil {
 						t.Fatal(err)
@@ -203,7 +203,7 @@ func TestVCRSelfIntroduction(t *testing.T) {
 		t.Run(prov.name, func(t *testing.T) {
 			llm, save := prov.llmFn(t, "testdata/vcr/"+prov.prefix+"self_introduction.json")
 			defer save()
-			orch, sessID := setupOrchestratorWithOpts(llm, DefaultParser, OrchestratorOpts{
+			orch, sessID := setupOrchestratorWithOpts(llm, OrchestratorOpts{
 				CustomRules: []string{"Your name is OpenTalon. You are an AI orchestration platform built by opentalon.ai."},
 			})
 			result, err := orch.Run(prov.ctxFn(), sessID, "present yourself")
@@ -234,7 +234,7 @@ func TestVCRSubprocessParallel(t *testing.T) {
 	llm, save := vcrLLM(t, "testdata/vcr/subprocess_parallel.json")
 	defer save()
 	children := &subagentLog{LLMClient: withModel(llm, recordModelAnthropic)}
-	orch, sessID := setupOrchestratorWithOpts(children, DefaultParser, OrchestratorOpts{
+	orch, sessID := setupOrchestratorWithOpts(children, OrchestratorOpts{
 		Subprocess: SubprocessConfig{
 			Enabled:        true,
 			MaxDepth:       2,
@@ -314,20 +314,6 @@ func (l *subagentLog) Complete(ctx context.Context, req *provider.CompletionRequ
 	return resp, err
 }
 
-func TestVCRReplayRefusesTheTextPath(t *testing.T) {
-	if isRecording() {
-		t.Skip("replay only")
-	}
-	// The anonymous struct keeps only Complete, so no native tool calling.
-	textOnly := struct{ LLMClient }{mustPlayer(t, "testdata/vcr/single_tool_call.json")}
-	orch, sessID := setupOrchestrator(textOnly, DefaultParser)
-	_, err := orch.Run(vcrCtx(), sessID, "analyze code in myrepo")
-	if err == nil || !strings.Contains(err.Error(), "interaction 1: request differs from the recorded one: tools [], recorded [") ||
-		!strings.HasSuffix(err.Error(), "; native preamble false, recorded true") {
-		t.Fatalf("Run error = %v, want the first request refused as off the recorded path", err)
-	}
-}
-
 // TestVCRFormatSlack verifies the orchestrator injects the Slack format hint and
 // the LLM honours it.
 func TestVCRFormatSlack(t *testing.T) {
@@ -336,7 +322,7 @@ func TestVCRFormatSlack(t *testing.T) {
 		t.Run(prov.name, func(t *testing.T) {
 			llm, save := prov.llmFn(t, "testdata/vcr/"+prov.prefix+"format_slack.json")
 			defer save()
-			orch, sessID := setupOrchestrator(llm, DefaultParser)
+			orch, sessID := setupOrchestrator(llm)
 			ctx := pkgchannel.WithCapabilities(prov.ctxFn(), pkgchannel.Capabilities{
 				ResponseFormat: pkgchannel.FormatSlack,
 			})
@@ -362,7 +348,7 @@ func TestVCRFormatTelegram(t *testing.T) {
 		t.Run(prov.name, func(t *testing.T) {
 			llm, save := prov.llmFn(t, "testdata/vcr/"+prov.prefix+"format_telegram.json")
 			defer save()
-			orch, sessID := setupOrchestrator(llm, DefaultParser)
+			orch, sessID := setupOrchestrator(llm)
 			ctx := pkgchannel.WithCapabilities(prov.ctxFn(), pkgchannel.Capabilities{
 				ResponseFormat: pkgchannel.FormatTelegram,
 			})

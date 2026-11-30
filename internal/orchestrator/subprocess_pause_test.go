@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 	"github.com/opentalon/opentalon/internal/state/store/events"
@@ -56,7 +57,7 @@ const pauseQuestion = "A sub-agent working on updating record 7 asks: may it wri
 
 func (l *narratingLLM) Complete(ctx context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
 	if len(req.Messages) == 2 && req.Messages[0].Role == provider.RoleSystem &&
-		strings.HasPrefix(req.Messages[0].Content, confirmationNarratePrompt) {
+		strings.HasPrefix(req.Messages[0].Content, prompts.ConfirmationNarrate) {
 		l.mu.Lock()
 		l.narrations = append(l.narrations, req.Messages[1].Content)
 		l.mu.Unlock()
@@ -125,7 +126,7 @@ func newPauseHarness(t *testing.T, sessions SessionStoreInterface, task string) 
 		}
 	}
 	sessions.Create(state.SessionParams{ID: "s1"})
-	h.orch = NewWithRules(h.llm, DefaultParser, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+	h.orch = NewWithRules(h.llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 		EventSink:          h.sink,
 		PluginCallObserver: h.observer,
 		Confirmation:       ConfirmationConfig{Plugin: "conf", Action: "check"},

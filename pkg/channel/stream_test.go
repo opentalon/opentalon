@@ -163,8 +163,7 @@ func TestStreamWriterFinalUpdate(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Simulate streaming with tool call blocks in the raw output.
-	sw.OnChunk(ctx, "[tool_call]{\"tool\":\"x.y\"}[/tool_call]", false)
+	sw.OnChunk(ctx, "Let me look that up. ", false)
 	sw.OnChunk(ctx, "The answer is 42.", true)
 
 	updatesBefore := ch.updateCount()

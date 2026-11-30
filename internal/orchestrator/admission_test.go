@@ -12,6 +12,7 @@ import (
 
 	"github.com/opentalon/opentalon/internal/actor"
 	"github.com/opentalon/opentalon/internal/profile"
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 	"github.com/opentalon/opentalon/internal/state/store/events"
@@ -87,7 +88,7 @@ func TestExecuteCall_AdmissionRefusalEvents(t *testing.T) {
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	sink := &recordingEventSink{}
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+	orch := NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 		EventSink:         sink,
 		PermissionChecker: stubPermissionChecker{denied: "locked", failing: "broken"},
 	})
@@ -102,7 +103,7 @@ func TestExecuteCall_AdmissionRefusalEvents(t *testing.T) {
 		result  ToolResult
 	}{
 		{"no plugin", base, ToolCall{Action: "write"},
-			"tool_call_not_found __write", ToolResult{Error: textWrongNameFormError}},
+			"tool_call_not_found __write", ToolResult{Error: prompts.OrchestratorWrongToolName}},
 		{"unknown plugin", base, ToolCall{Plugin: "ghost", Action: "write"},
 			"tool_call_not_found ghost__write", ToolResult{Error: `plugin "ghost" not found`}},
 		{"unknown action", base, ToolCall{Plugin: "p", Action: "nope"},
@@ -158,10 +159,6 @@ func TestExecuteCall_AdmissionRefusalEvents(t *testing.T) {
 	}
 }
 
-// executeCall dispatches the call under the action's registered name with the
-// host's context args, and leaves the caller's call as the model issued it: the
-// agent loop records that call in the history after the execution, and the
-// extracted event records the same.
 func TestExecuteCall_LeavesTheIssuedCallUnchanged(t *testing.T) {
 	exec := &recordingExecutor{}
 	registry := NewToolRegistry()
@@ -175,10 +172,10 @@ func TestExecuteCall_LeavesTheIssuedCallUnchanged(t *testing.T) {
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	sink := &recordingEventSink{}
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions,
+	orch := NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), sessions,
 		OrchestratorOpts{EventSink: sink})
 
-	call := ToolCall{ID: "c1", Plugin: "p", Action: "tag_item", Args: map[string]string{"name": "A"}, FromLLM: true}
+	call := ToolCall{ID: "c1", Plugin: "p", Action: "tag-item", Args: map[string]string{"name": "A"}, FromLLM: true}
 	issued := call
 	issued.Args = maps.Clone(call.Args)
 	if res := orch.executeCall(actor.WithSessionID(context.Background(), "s1"), call); res.Error != "" {
@@ -191,18 +188,15 @@ func TestExecuteCall_LeavesTheIssuedCallUnchanged(t *testing.T) {
 	ran := exec.snapshot()
 	if len(ran) != 1 || ran[0].Action != "tag-item" ||
 		!reflect.DeepEqual(ran[0].Args, map[string]string{"name": "A", contextargs.SessionID: "s1"}) {
-		t.Errorf("the plugin must get the registered name and the injected arg, got %+v", ran)
+		t.Errorf("the plugin must get the call with the injected arg, got %+v", ran)
 	}
 	extracted := findToolCallExtractedPayloads(t, sink.snapshot())
-	if len(extracted) != 1 || extracted[0].Action != "tag_item" ||
+	if len(extracted) != 1 || extracted[0].Action != "tag-item" ||
 		!reflect.DeepEqual(extracted[0].Arguments, map[string]string{"name": "A"}) {
 		t.Errorf("the extracted event must record the call as issued, got %+v", extracted)
 	}
 }
 
-// Admission works on a copy: the admitted call carries the action's registered
-// name and the injected context arg, and the call passed in, the one a caller
-// stores for approval, is unchanged.
 func TestAdmitCall_LeavesTheCallPassedInUnchanged(t *testing.T) {
 	registry := NewToolRegistry()
 	if err := registry.Register(PluginCapability{Name: "p", Actions: []Action{{
@@ -212,10 +206,10 @@ func TestAdmitCall_LeavesTheCallPassedInUnchanged(t *testing.T) {
 	}}}, &recordingExecutor{}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), state.NewSessionStore(""),
+	orch := NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), state.NewSessionStore(""),
 		OrchestratorOpts{})
 
-	call := ToolCall{ID: "c1", Plugin: "p", Action: "tag_item", Args: map[string]string{"name": "A"}, FromLLM: true}
+	call := ToolCall{ID: "c1", Plugin: "p", Action: "tag-item", Args: map[string]string{"name": "A"}, FromLLM: true}
 	issued := call
 	issued.Args = maps.Clone(call.Args)
 	admitted, refusal, ok := orch.admitCall(actor.WithSessionID(context.Background(), "s1"), call, time.Now())
@@ -228,42 +222,30 @@ func TestAdmitCall_LeavesTheCallPassedInUnchanged(t *testing.T) {
 	}
 	if admitted.call.Action != "tag-item" || admitted.action == nil || admitted.action.Name != "tag-item" ||
 		!reflect.DeepEqual(admitted.call.Args, map[string]string{"name": "A", contextargs.SessionID: "s1"}) {
-		t.Errorf("the admitted call must carry the registered name and the injected arg, got %+v (action %+v)",
+		t.Errorf("the admitted call must carry the action and the injected arg, got %+v (action %+v)",
 			admitted.call, admitted.action)
 	}
 }
 
-// For an action that is not read-only the user is asked first, as for any
-// write; the refusal of OpenTalon's own gates comes at the execution after the
-// approval, is recorded in the history as the call's result, and the plugin
-// never runs. With the repair step off, unknown argument names take the same
-// order.
 func TestRun_ConfirmationComesBeforeAdmissionRefusal(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		profile *profile.Profile
-		call    ToolCall
-		want    string
+		name string
+		call ToolCall
+		want string
 	}{
-		{"unknown argument names, repair off", nil,
+		{"unknown argument names, repair off",
 			ToolCall{Plugin: "inv", Action: "update-item", Args: map[string]string{"item_id": "42", "user_id": "7"}},
 			"unknown argument(s) for inv__update-item: user_id; allowed: item_id"},
-		{"permission denied", nil, ToolCall{Plugin: "locked", Action: "open"}, "permission denied"},
-		{"plugin outside the profile", &profile.Profile{Plugins: []string{"inv"}},
-			ToolCall{Plugin: "hidden", Action: "peek"}, `plugin "hidden" is not available for this profile`},
-		{"user-only action", nil, ToolCall{Plugin: "inv", Action: "wipe"},
-			`action "wipe" can only be invoked by the user, not the LLM`},
+		{"permission denied", ToolCall{Plugin: "locked", Action: "open"}, "permission denied"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exec := &countingExecutor{}
 			registry := NewToolRegistry()
 			for _, cap := range []PluginCapability{
 				{Name: "inv", Actions: []Action{
-					{Name: "update-item", Description: "Update an item.", Parameters: []Parameter{{Name: "item_id"}}},
-					{Name: "wipe", Description: "User-only action.", UserOnly: true},
+					alwaysIncluded(Action{Name: "update-item", Description: "Update an item.", Parameters: []Parameter{{Name: "item_id"}}}),
 				}},
-				{Name: "locked", Actions: []Action{{Name: "open"}}},
-				{Name: "hidden", Actions: []Action{{Name: "peek"}}},
+				{Name: "locked", Actions: []Action{alwaysIncluded(Action{Name: "open"})}},
 			} {
 				if err := registry.Register(cap, exec); err != nil {
 					t.Fatalf("register %s: %v", cap.Name, err)
@@ -276,21 +258,15 @@ func TestRun_ConfirmationComesBeforeAdmissionRefusal(t *testing.T) {
 			sessions.Create(state.SessionParams{ID: "s1"})
 			call := tc.call
 			call.ID = "tc-1"
-			parser := &fakeParser{parseFn: func(response string) []ToolCall {
-				if strings.Contains(response, "[tool_call]") {
-					return []ToolCall{call}
-				}
-				return nil
+			llm := &scriptedLLM{rounds: []provider.CompletionResponse{
+				callOf(call.ID, toolFQN(call.Plugin, call.Action), call.Args),
+				{Content: "Shall I do it?"}, {Content: "It was refused."},
 			}}
-			llm := &fakeLLM{responses: []string{"[tool_call] do it", "Shall I do it?", "It was refused."}}
-			orch := NewWithRules(llm, parser, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
+			orch := NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{
 				Confirmation:      ConfirmationConfig{Plugin: "conf", Action: "check"},
 				PermissionChecker: stubPermissionChecker{denied: "locked"},
 			})
 			ctx := actor.WithActor(context.Background(), "user:alice")
-			if tc.profile != nil {
-				ctx = profile.WithProfile(ctx, tc.profile)
-			}
 
 			first, err := orch.Run(ctx, "s1", "do it")
 			if err != nil {
@@ -312,8 +288,10 @@ func TestRun_ConfirmationComesBeforeAdmissionRefusal(t *testing.T) {
 			s, _ := sessions.Get("s1")
 			recorded := false
 			for i, m := range s.Messages {
-				if m.Role == provider.RoleAssistant && strings.HasPrefix(m.Content, "[tool_call] "+toolFQN(call.Plugin, call.Action)) &&
-					i+1 < len(s.Messages) && strings.Contains(s.Messages[i+1].Content, tc.want) {
+				if m.Role == provider.RoleAssistant && len(m.ToolCalls) == 1 && m.ToolCalls[0].ID == call.ID &&
+					m.ToolCalls[0].Name == toolFQN(call.Plugin, call.Action) && i+1 < len(s.Messages) &&
+					s.Messages[i+1].Role == provider.RoleTool && s.Messages[i+1].ToolCallID == call.ID &&
+					strings.Contains(s.Messages[i+1].Content, tc.want) {
 					recorded = true
 				}
 			}
@@ -345,13 +323,13 @@ func TestRun_MixedBatchStopsAtTheConfirmation(t *testing.T) {
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	sink := &recordingEventSink{}
-	llm := &scriptedNativeLLM{rounds: []provider.CompletionResponse{{ToolCalls: []provider.ToolCall{
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{{ToolCalls: []provider.ToolCall{
 		{ID: "r1", Name: "p__read", Arguments: map[string]string{}},
 		{ID: "x1", Name: "p__nope", Arguments: map[string]string{}},
 		{ID: "a1", Name: "p__write_a", Arguments: map[string]string{}},
 		{ID: "b1", Name: "p__write_b", Arguments: map[string]string{}},
 	}}}}
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
+	orch := NewWithRules(llm, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{
 			EventSink:    sink,
 			Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"},

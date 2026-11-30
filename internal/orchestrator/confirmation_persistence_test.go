@@ -15,7 +15,6 @@ func newConfirmationTestOrchestrator(t *testing.T) (*Orchestrator, string) {
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	orch := NewWithRules(&fakeLLM{responses: []string{"unused"}},
-		&fakeParser{parseFn: func(string) []ToolCall { return nil }},
 		NewToolRegistry(), memory, sessions, OrchestratorOpts{})
 	return orch, "s1"
 }

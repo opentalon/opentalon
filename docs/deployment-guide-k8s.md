@@ -116,6 +116,7 @@ models:
       models:
         - id: claude-haiku-4-5-20251001
           name: Claude Haiku 4.5
+          features: [tools]
           input: [text]
           context_window: 200000
           max_tokens: 8192
@@ -575,7 +576,7 @@ rather than a separate Ingress — they all resolve to the same Service/port.
 
 ### Adding LLM Providers
 
-Each provider is configured under `models.providers` in `config.yaml`. API keys use `${ENV_VAR}` syntax, resolved from environment variables injected via Kubernetes Secrets.
+Each provider is configured under `models.providers` in `config.yaml`. API keys use `${ENV_VAR}` syntax, resolved from environment variables injected via Kubernetes Secrets. Every model entry lists `tools` in its `features`: OpenTalon calls tools natively only, and the config is refused without it.
 
 #### Anthropic
 
@@ -588,6 +589,7 @@ models:
       models:
         - id: claude-haiku-4-5-20251001
           name: Claude Haiku 4.5
+          features: [tools]
           input: [text]
           context_window: 200000
           max_tokens: 8192
@@ -605,6 +607,7 @@ models:
       models:
         - id: gpt-4o
           name: GPT-4o
+          features: [tools]
           input: [text]
           context_window: 128000
           max_tokens: 4096
@@ -623,6 +626,7 @@ models:
       models:
         - id: deepseek-chat
           name: DeepSeek Chat
+          features: [tools]
           input: [text]
           context_window: 128000
           cost:
@@ -640,6 +644,7 @@ models:
       models:
         - id: mistralai/ministral-8b-2512
           name: Ministral 8B
+          features: [tools]
           input: [text]
           context_window: 262144
           max_tokens: 4096
@@ -660,13 +665,14 @@ Point `base_url` at the Ollama service in your cluster. No API key needed.
       models:
         - id: llama3.1
           name: Llama 3.1 8B
+          features: [tools]
           input: [text]
           context_window: 128000
 ```
 
 #### Model Catalog and Routing
 
-After defining providers, set up the catalog and routing (primary, fallback chain):
+After defining providers, set up the catalog and routing (primary, fallback chain). The primary and every fallback name a model entry declared above:
 
 ```yaml
   catalog:
@@ -961,6 +967,7 @@ Common causes:
 
 - **Missing API keys:** Secret not created or not referenced in `envFrom`. Check: `kubectl get secret opentalon-secrets -n <namespace> -o yaml`
 - **Invalid config.yaml:** Syntax errors. Logs show the exact parse error.
+- **Model entry without `tools`:** `features must include tools; OpenTalon calls tools natively only`, or a routing reference that names no declared model entry with `tools`. Add `features: [tools]` to every model entry and point `routing.primary` and `routing.fallbacks` at declared entries (see [Routing](configuration.md#routing)).
 - **Permission errors (UID mismatch):** PVC was created with a different `fsGroup`. The Dockerfile creates Alpine user at UID 100 / GID 101. Ensure: `runAsUser: 100`, `runAsGroup: 101`, `fsGroup: 101`.
 
 ### Channel "read channel spec ... no such file or directory"

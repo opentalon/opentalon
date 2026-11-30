@@ -42,7 +42,7 @@ func TestBuildToolDefinitions_CallableAndLoadable(t *testing.T) {
 	}
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
-	orch := NewWithRules(nativeToolsLLM{&fakeLLM{}}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions,
+	orch := NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), sessions,
 		OrchestratorOpts{
 			ContentPreparers: []ContentPreparerEntry{{Plugin: "p", Action: "prepare"}},
 		})

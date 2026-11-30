@@ -5,6 +5,8 @@ import (
 	"embed"
 	"encoding/hex"
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -38,11 +40,46 @@ func Hash() string {
 //go:embed orchestrator_preamble.txt
 var OrchestratorPreamble string
 
-//go:embed orchestrator_preamble_native.txt
-var OrchestratorPreambleNative string
+//go:embed orchestrator_output_format.txt
+var OrchestratorOutputFormat string
 
 //go:embed orchestrator_subprocess.txt
 var OrchestratorSubprocess string
+
+//go:embed orchestrator_answer_latest.txt
+var orchestratorAnswerLatestRaw string
+
+var OrchestratorAnswerLatest = strings.TrimRight(orchestratorAnswerLatestRaw, "\n")
+
+//go:embed orchestrator_empty_reply.txt
+var orchestratorEmptyReplyRaw string
+
+var OrchestratorEmptyReply = strings.TrimRight(orchestratorEmptyReplyRaw, "\n")
+
+//go:embed orchestrator_wrong_tool_name.txt
+var orchestratorWrongToolNameRaw string
+
+var OrchestratorWrongToolName = strings.TrimRight(orchestratorWrongToolNameRaw, "\n")
+
+//go:embed orchestrator_repeated_call.txt
+var orchestratorRepeatedCallRaw string
+
+var OrchestratorRepeatedCall = strings.TrimRight(orchestratorRepeatedCallRaw, "\n")
+
+//go:embed orchestrator_phantom_completion.txt
+var orchestratorPhantomCompletionRaw string
+
+var OrchestratorPhantomCompletion = strings.TrimRight(orchestratorPhantomCompletionRaw, "\n")
+
+//go:embed orchestrator_tool_catalog.txt
+var orchestratorToolCatalogRaw string
+
+var OrchestratorToolCatalog = strings.TrimRight(orchestratorToolCatalogRaw, "\n")
+
+//go:embed load_tools_continue.txt
+var loadToolsContinueRaw string
+
+var LoadToolsContinue = strings.TrimRight(loadToolsContinueRaw, "\n")
 
 //go:embed orchestrator_knowledge_instructions.txt
 var orchestratorKnowledgeInstructionsRaw string
@@ -85,6 +122,16 @@ var OrchestratorSpokenReply string
 //go:embed confirmation_spoken_question.txt
 var ConfirmationSpokenQuestion string
 
+//go:embed confirmation_narrate.txt
+var confirmationNarrateRaw string
+
+var ConfirmationNarrate = strings.TrimRight(confirmationNarrateRaw, "\n")
+
+//go:embed confirmation_hint.txt
+var confirmationHintRaw string
+
+var ConfirmationHint = strings.TrimRight(confirmationHintRaw, "\n")
+
 //go:embed confirmation_subagent_task.txt
 var confirmationSubagentTaskRaw string
 
@@ -100,6 +147,16 @@ var ConfirmationClassify = strings.TrimRight(confirmationClassifyRaw, "\n")
 var toolCallRepairRaw string
 
 var ToolCallRepair = strings.TrimRight(toolCallRepairRaw, "\n")
+
+//go:embed tool_call_repair_request.txt
+var toolCallRepairRequestRaw string
+
+var ToolCallRepairRequest = strings.TrimRight(toolCallRepairRequestRaw, "\n")
+
+//go:embed tool_call_repair_approved.txt
+var toolCallRepairApprovedRaw string
+
+var ToolCallRepairApproved = strings.TrimRight(toolCallRepairApprovedRaw, "\n")
 
 //go:embed orchestrator_tool_catalog_inline.txt
 var orchestratorToolCatalogInlineRaw string
@@ -176,9 +233,24 @@ func splitLines(s string) []string {
 // (raw, trailing-newline-trimmed, or line-split). ApplyOverrides uses it so
 // every built-in prompt is configurable without touching any call site.
 var promptSetters = map[string]func(string){
-	"orchestrator_preamble":        func(s string) { OrchestratorPreamble = s },
-	"orchestrator_preamble_native": func(s string) { OrchestratorPreambleNative = s },
-	"orchestrator_subprocess":      func(s string) { OrchestratorSubprocess = s },
+	"orchestrator_preamble":      func(s string) { OrchestratorPreamble = s },
+	"orchestrator_output_format": func(s string) { OrchestratorOutputFormat = s },
+	"orchestrator_subprocess":    func(s string) { OrchestratorSubprocess = s },
+	"orchestrator_answer_latest": func(s string) { OrchestratorAnswerLatest = strings.TrimRight(s, "\n") },
+	"orchestrator_empty_reply":   func(s string) { OrchestratorEmptyReply = strings.TrimRight(s, "\n") },
+	"orchestrator_wrong_tool_name": func(s string) {
+		OrchestratorWrongToolName = strings.TrimRight(s, "\n")
+	},
+	"orchestrator_repeated_call": func(s string) { OrchestratorRepeatedCall = strings.TrimRight(s, "\n") },
+	"orchestrator_phantom_completion": func(s string) {
+		OrchestratorPhantomCompletion = strings.TrimRight(s, "\n")
+	},
+	"orchestrator_tool_catalog": func(s string) { OrchestratorToolCatalog = strings.TrimRight(s, "\n") },
+	"load_tools_continue":       func(s string) { LoadToolsContinue = strings.TrimRight(s, "\n") },
+	"confirmation_narrate":      func(s string) { ConfirmationNarrate = strings.TrimRight(s, "\n") },
+	"confirmation_hint":         func(s string) { ConfirmationHint = strings.TrimRight(s, "\n") },
+	"tool_call_repair_request":  func(s string) { ToolCallRepairRequest = strings.TrimRight(s, "\n") },
+	"tool_call_repair_approved": func(s string) { ToolCallRepairApproved = strings.TrimRight(s, "\n") },
 	"orchestrator_knowledge_instructions": func(s string) {
 		OrchestratorKnowledgeInstructions = strings.TrimRight(s, "\n")
 	},
@@ -242,4 +314,24 @@ func ApplyOverrides(overrides map[string]string) (applied, unknown []string) {
 	sort.Strings(applied)
 	sort.Strings(unknown)
 	return applied, unknown
+}
+
+var placeholderPattern = regexp.MustCompile(`\{\{[a-z_]+\}\}`)
+
+func MissingPlaceholders(overrides map[string]string) map[string][]string {
+	missing := map[string][]string{}
+	for name, text := range overrides {
+		builtIn, err := promptFS.ReadFile(name + ".txt")
+		if err != nil || text == "" {
+			continue
+		}
+		placeholders := placeholderPattern.FindAllString(string(builtIn), -1)
+		sort.Strings(placeholders)
+		for _, placeholder := range slices.Compact(placeholders) {
+			if !strings.Contains(text, placeholder) {
+				missing[name] = append(missing[name], placeholder)
+			}
+		}
+	}
+	return missing
 }

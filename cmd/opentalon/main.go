@@ -774,6 +774,9 @@ func main() {
 		if len(unknown) > 0 {
 			slog.Warn("ignoring unknown prompt override keys", "keys", unknown, "valid", prompts.OverridableNames())
 		}
+		if missing := prompts.MissingPlaceholders(cfg.Orchestrator.PromptOverrides); len(missing) > 0 {
+			slog.Warn("prompt overrides lack placeholders of the built-in prompt, so the values they carry are left out", "missing", missing)
+		}
 	}
 
 	// Escalation reuses the usage store to pre-check a background turn against
@@ -803,7 +806,7 @@ func main() {
 		os.Exit(1) //nolint:gocritic // matches the other main()-level fatal config paths
 	}
 
-	orch := orchestrator.NewWithRules(llm, orchestrator.DefaultParser, toolRegistry, memory, sessions, orchestrator.OrchestratorOpts{
+	orch := orchestrator.NewWithRules(llm, toolRegistry, memory, sessions, orchestrator.OrchestratorOpts{
 		CustomRules:          cfg.Orchestrator.Rules,
 		ContentPreparers:     contentPreparers,
 		ResponseFormatters:   responseFormatters,

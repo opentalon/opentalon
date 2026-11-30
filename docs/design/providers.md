@@ -86,10 +86,20 @@ models:
     anthropic:
       api_key: "${ANTHROPIC_API_KEY}"
       api: anthropic-messages
+      models:
+        - id: claude-haiku-4
+          features: [tools]
+        - id: claude-sonnet-4
+          features: [tools]
+        - id: claude-opus-4-6
+          features: [tools]
 
     openai:
       api_key: "${OPENAI_API_KEY}"
       api: openai-completions
+      models:
+        - id: gpt-5.2
+          features: [tools]
 
     ovh:
       base_url: "${OVH_BASE_URL}"
@@ -99,6 +109,7 @@ models:
         - id: gpt-oss-120b
           name: GPT OSS 120B
           reasoning: true
+          features: [tools]
           input: [text]
           context_window: 131072
           max_tokens: 131072
@@ -112,6 +123,7 @@ models:
       models:
         - id: llama3
           name: Llama 3 8B
+          features: [tools]
           input: [text]
           context_window: 8192
           cost:
@@ -137,7 +149,7 @@ routing:
 
 - **YAML as primary format** — cleaner than JSON, supports comments, easier to read and edit
 - **Environment variable substitution** — secrets use `${VAR}` syntax, never hardcoded
-- **Custom providers** just need `base_url` + `api` format + optional `models[]` with cost info
+- **Custom providers** just need `base_url` + `api` format + `models[]`, each entry with `features: [tools]` and optional cost info; every routing reference resolves to such an entry
 
 ## Plugin Integration
 

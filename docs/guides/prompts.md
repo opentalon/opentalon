@@ -40,20 +40,42 @@ A prompt that carries a value holds a `{{name}}` placeholder, and the caller
 fills it with `strings.ReplaceAll`, never with a `fmt` verb: an override may be
 empty or contain `%`. `confirmation_subagent_task.txt` holds `{{task}}`, which
 `narrateConfirmation` replaces with the sub-agent's task;
-`orchestrator_compaction.txt` holds `{{words}}` and
-`orchestrator_compaction_tools.txt` holds `{{tools}}`.
+`orchestrator_compaction.txt` holds `{{words}}`,
+`orchestrator_compaction_tools.txt` holds `{{tools}}`,
+`orchestrator_output_format.txt` holds `{{format}}`,
+`orchestrator_tool_catalog.txt` holds `{{load_tools}}`,
+`confirmation_hint.txt` holds `{{hint}}`, `tool_call_repair_request.txt` holds
+`{{tool}}`, `{{args}}` and `{{error}}`, and `tool_call_repair_approved.txt`
+holds `{{prompt}}`.
+
+An override that leaves out a placeholder of the built-in prompt is applied as
+written, so the value the placeholder carries is left out of the prompt: an
+`orchestrator_output_format` without `{{format}}` no longer names the channel's
+format. Startup logs a warning that names each such override and the
+placeholders it lacks (`MissingPlaceholders`); an empty override, which removes
+the prompt, is not reported.
 
 ## A prompt edit is a behaviour change
 
 `Hash()` is the sha256 of every embedded `.txt`, sorted by filename, including
 the filename and its content. Every cassette stores that digest, so any prompt
-edit makes every cassette stale, also an edit to a prompt no replay sends: replays
-run native tool calling, so `orchestrator_preamble.txt` is never sent. Re-record
-them all in the same PR; `docs/vcr-cassettes.md` has the commands.
+edit makes every cassette stale, also an edit to a prompt no replay sends.
+Re-record them all in the same PR; `docs/vcr-cassettes.md` has the commands.
 
 > **Gotcha**: fixing a typo in `orchestrator_preamble.txt` and leaving the VCR
 > jobs failing, or re-recording on a different branch so the cassette carries a
 > digest that `master` no longer produces.
+
+## Why four prompts are worded as they are
+
+The reason is not in the prompt's own text, so an edit can undo it unnoticed.
+
+| Prompt | What its wording protects |
+|---|---|
+| `orchestrator_empty_reply.txt` | It allows a plain answer: a model whose task is done must not be pushed into repeating a write. |
+| `orchestrator_phantom_completion.txt` | It treats announcing a write as under way like reporting it done: the answer ends the turn, so both are false. |
+| `load_tools_continue.txt` | It asks to carry out the whole request: told only to call the loaded tool next, a model stops one step later instead of finishing. |
+| `confirmation_narrate.txt` | It names a single record's fields one by one: a count says nothing about values the user cannot see. |
 
 ## Advice
 

@@ -302,7 +302,7 @@ func TestOpenAIRejectsFileAttachments(t *testing.T) {
 	}
 }
 
-func TestNativeArgToString(t *testing.T) {
+func TestArgToString(t *testing.T) {
 	cases := []struct {
 		name string
 		v    interface{}
@@ -324,9 +324,9 @@ func TestNativeArgToString(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := nativeArgToString(tc.v)
+			got := argToString(tc.v)
 			if got != tc.want {
-				t.Errorf("nativeArgToString(%v) = %q, want %q", tc.v, got, tc.want)
+				t.Errorf("argToString(%v) = %q, want %q", tc.v, got, tc.want)
 			}
 		})
 	}

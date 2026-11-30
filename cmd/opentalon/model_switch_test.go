@@ -90,7 +90,9 @@ models:
         max_attempts: 1
       models:
         - id: gpt-oss-120b
+          features: [tools]
         - id: gpt-oss-20b
+          features: [tools]
     shared:
       api: openai-completions
       base_url: ` + fallback.URL + `
@@ -98,7 +100,9 @@ models:
         max_attempts: 1
       models:
         - id: gpt-oss-120b
+          features: [tools]
         - id: gpt-oss-20b
+          features: [tools]
 routing:
   primary: dedicated/gpt-oss-120b
   fallbacks: [shared/gpt-oss-120b]

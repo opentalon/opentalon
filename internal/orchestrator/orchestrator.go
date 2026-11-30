@@ -76,19 +76,6 @@ type StreamingLLMClient interface {
 // done is true on the last invocation (content may be empty).
 type StreamChunkCallback func(ctx context.Context, content string, done bool)
 
-// ToolCallParser extracts tool calls from LLM response text.
-// Returns nil if the response is a final answer (no tool calls).
-type ToolCallParser interface {
-	Parse(response string) []ToolCall
-}
-
-// NoopParser is a parser that never returns tool calls (LLM replies as plain text only).
-var NoopParser ToolCallParser = noopParser{}
-
-type noopParser struct{}
-
-func (noopParser) Parse(_ string) []ToolCall { return nil }
-
 // PermissionChecker is called before running a tool to decide if the actor is allowed to use the plugin.
 type PermissionChecker interface {
 	Allowed(ctx context.Context, actorID, plugin string) (bool, error)
@@ -346,7 +333,6 @@ type Orchestrator struct {
 	sessionLocker sessionlock.Locker
 	semaphore     chan struct{} // nil = unlimited; cap = MaxConcurrentSessions
 	llm           LLMClient
-	parser        ToolCallParser
 	registry      *ToolRegistry
 	memory        MemoryStoreInterface
 	sessions      SessionStoreInterface
@@ -584,19 +570,8 @@ func defaultContextArgProviders(o *Orchestrator, custom map[string]ContextArgPro
 	return out
 }
 
-func New(
-	llm LLMClient,
-	parser ToolCallParser,
-	registry *ToolRegistry,
-	memory MemoryStoreInterface,
-	sessions SessionStoreInterface,
-) *Orchestrator {
-	return NewWithRules(llm, parser, registry, memory, sessions, OrchestratorOpts{})
-}
-
 func NewWithRules(
 	llm LLMClient,
-	parser ToolCallParser,
 	registry *ToolRegistry,
 	memory MemoryStoreInterface,
 	sessions SessionStoreInterface,
@@ -648,7 +623,6 @@ func NewWithRules(
 		sessionLocker:        sessionLocker,
 		semaphore:            semaphore,
 		llm:                  llm,
-		parser:               parser,
 		registry:             registry,
 		memory:               memory,
 		sessions:             sessions,
@@ -1144,12 +1118,7 @@ func (o *Orchestrator) runSinglePreparer(ctx context.Context, prep ContentPrepar
 	return preparerOutcome{Content: toolResult.Content, Response: pr}, nil
 }
 
-// applyShowToolCalls prepends tool call details to result.Response based on show_tool_calls mode.
-// Called before formatResponse so Lua formatters can restyle the combined output.
-//
-//   - "raw":      full debug blocks ([tool_call] …, [tool_result] …) + separator
-//   - "friendly": short "_plugin → action…_" labels per tool call
-//   - "" / other: nothing prepended
+// Must run before formatResponse, so a Lua formatter can restyle the debug lines with the answer.
 func (o *Orchestrator) applyShowToolCalls(result *RunResult) {
 	if result == nil || len(result.ToolCalls) == 0 {
 		return
@@ -1171,6 +1140,35 @@ func (o *Orchestrator) applyShowToolCalls(result *RunResult) {
 			result.Response = strings.Join(labels, "\n") + "\n\n" + result.Response
 		}
 	}
+}
+
+// scripts/format-response.lua parses these [call] and [result] lines; change both together.
+func toolCallDebugView(calls []ToolCall, results []ToolResult) string {
+	var parts []string
+	for i, r := range results {
+		if i < len(calls) {
+			parts = append(parts, debugCallLine(calls[i]))
+		}
+		if r.Error != "" {
+			parts = append(parts, "[result] error: "+r.Error)
+		} else if r.Content != "" {
+			preview := r.Content
+			if len(preview) > 500 {
+				preview = cutUTF8(preview, 500) + "..."
+			}
+			parts = append(parts, "[result] "+preview)
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n"))
+}
+
+func debugCallLine(call ToolCall) string {
+	args := make([]string, 0, len(call.Args))
+	for k, v := range call.Args {
+		args = append(args, k+"="+v)
+	}
+	sort.Strings(args)
+	return "[call] " + toolFQN(call.Plugin, call.Action) + "(" + strings.Join(args, ", ") + ")"
 }
 
 // formatResponse runs all configured response formatters on result.Response.
@@ -1476,14 +1474,9 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			}
 			// Record in session history.
 			tr := ToolResult{CallID: execCall.ID, Content: result.Content, StructuredContent: result.StructuredContent, Error: result.Error}
-			if o.supportsNativeTools() {
-				assistant, tool := nativeCallMessages(execCall, "", tr)
-				_ = sessions.AddMessage(sessionID, pending.attach(assistant))
-				_ = sessions.AddMessage(sessionID, tool)
-			} else {
-				_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleAssistant, Content: formatToolCallMessage(execCall)})
-				_ = sessions.AddMessage(sessionID, provider.Message{Role: provider.RoleUser, Content: o.guard.WrapContent(tr)})
-			}
+			assistant, tool := callMessages(execCall, "", tr)
+			_ = sessions.AddMessage(sessionID, pending.attach(assistant))
+			_ = sessions.AddMessage(sessionID, tool)
 			toolCallConfirmed = true
 
 		case decisionAmend:
@@ -1787,7 +1780,6 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 
 	// Build the system prompt once per Run; every round's request is built
 	// from it (roundRequests).
-	nativeMode := o.supportsNativeTools()
 	requests, err := o.newRoundRequests(ctx, sessions, sessionID, o.buildSystemPrompt(ctx, content, true), profileRef)
 	if err != nil {
 		return nil, err
@@ -1798,7 +1790,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	// turn_start is the default parent; llm_response and tool_call_extracted set their own for nested events.
 	ctx = emit.WithParent(ctx, turnStartID)
 
-	var stripRetries int
+	var emptyRetries int
 	var transientMessages []provider.Message
 	var lastCallSig string // "plugin__action\x00arg1=val1\x00..." for loop detection
 	var repeatCount int
@@ -1826,8 +1818,8 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		agentRound = i + 1
 
 		// Streaming delivers tokens to the channel in real-time while still
-		// collecting the full response for tool-call parsing; a per-request
-		// callback (from context) takes priority over the global one.
+		// collecting the full response; a per-request callback (from context)
+		// takes priority over the global one.
 		if timing != nil {
 			timing.begin(fmt.Sprintf("llm_round_%d", agentRound))
 		}
@@ -1850,15 +1842,12 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		}
 		resp := round.resp
 		llmDuration := time.Since(llmStart)
-		if nativeMode {
-			// The tool-load gate (executeCall / maybeRequireConfirmation)
-			// admits a call iff its tool was in the array the model was sent:
-			// a tool loaded by an earlier call in THIS response is absent, so a
-			// call to it before its next-round schema arrives does not run.
-			ctx = withSentNativeTools(ctx, toolArrayNames(round.req.Tools))
-		}
-		written := resp.Content
-		turnSpoken, rest, turnShown := takeSpoken(ctx, written)
+		// The tool-load gate (executeCall / maybeRequireConfirmation)
+		// admits a call iff its tool was in the array the model was sent:
+		// a tool loaded by an earlier call in THIS response is absent, so a
+		// call to it before its next-round schema arrives does not run.
+		ctx = withSentNativeTools(ctx, toolArrayNames(round.req.Tools))
+		turnSpoken, rest, turnShown := takeSpoken(ctx, resp.Content)
 		resp.Content = rest
 		// Stamp the just-emitted llm_response as parent for the rest of
 		// this iteration: tool_call_extracted / tool_call_result / retry
@@ -1888,89 +1877,38 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		}
 		spend(resp.Usage)
 
-		// Prefer native tool calls from the API response over text-based parsing.
-		var calls []ToolCall
-		nativeToolCalls := len(resp.ToolCalls) > 0
-		if nativeToolCalls {
-			calls = structuredCalls(resp.ToolCalls)
-			for idx, tc := range resp.ToolCalls {
-				log.Debug("native tool call", "id", calls[idx].ID, "name", tc.Name, "args", tc.Arguments)
-			}
-			log.Info("native tool calls received", "round", i+1, "count", len(calls))
-		} else {
-			calls = o.parser.Parse(resp.Content)
-			// Emit tool_call_parse_failed when the LLM clearly attempted a
-			// structured tool call (a [tool_call] / <invoke> /
-			// <function_calls> marker is present) but the parser produced
-			// no valid call. Detected post-Parse rather than instrumenting
-			// the parser to avoid an interface-signature ripple. raw_snippet
-			// is the full response content (excerpted + sanitized by the
-			// emit helper); per-block error detail is not surfaced today
-			// because the default parser silently continues on each
-			// individual decode failure — capturing that would require a
-			// failures slice on the ToolCallParser interface.
-			o.emitParseFailedIfApplicable(ctx, resp.Content, calls)
+		// The response's structured tool calls are its calls; a response
+		// without any is the answer.
+		calls := structuredCalls(resp.ToolCalls)
+		for idx, tc := range resp.ToolCalls {
+			log.Debug("tool call", "id", calls[idx].ID, "name", tc.Name, "args", tc.Arguments)
 		}
-		if calls == nil {
-			// What a spoken block holds is shown, never parsed, and checked
-			// like the rest of the reply (spoken_reply.go).
+		if len(calls) == 0 {
+			// The reply's text is the answer as the model wrote it, never read
+			// for a call; what a spoken block holds is shown only when nothing
+			// else is (spoken_reply.go).
 			resp.Content = turnShown
-			// Detect hallucinated results: the LLM fabricated a response with
-			// template variables (e.g. "{{plugin_output.pagination.total}}")
-			// as if it had called a tool, but it didn't. Retry with a nudge.
-			if (hasHallucinatedResult(resp.Content) || hasHallucinatedResult(turnSpoken)) && stripRetries < 3 {
-				stripRetries++
-				log.Warn("hallucinated result detected, retrying", "round", i+1)
-				emit.EmitRetry(ctx, o.eventSink, emit.RetryArgs{
-					Phase:     "llm_call",
-					Attempt:   stripRetries,
-					LastError: "hallucinated tool result",
-				})
-				// Escape {{ to { { in the hallucinated content before sending it back —
-				// vLLM chat templates use Jinja2 which chokes on unescaped {{ in messages.
-				// The response goes back as the model wrote it, its spoken version
-				// included, so the model sees the placeholder wherever it wrote it.
-				escaped := strings.ReplaceAll(written, "{{", "{ {")
-				transientMessages = []provider.Message{
-					{Role: provider.RoleAssistant, Content: escaped},
-					{Role: provider.RoleUser, Content: recoveryHint(nativeMode, nativeInventedResultHint, textInventedResultHint)},
-				}
-				continue
-			}
-
-			stripped := StripInternalBlocks(resp.Content)
-			if stripped == "" {
-				// Empty response — either the LLM returned nothing, or its output
-				// was entirely unparseable tool call blocks that got stripped.
-				// Retry with a hint for the request's tool-calling mode.
-				if stripRetries >= 5 {
-					log.Debug("LLM repeatedly produced empty/unparseable response, giving up", "round", i+1)
+			shown := strings.TrimSpace(resp.Content)
+			if shown == "" {
+				// Neither text nor a call: retry with a hint.
+				if emptyRetries >= 5 {
+					log.Debug("LLM repeatedly produced an empty response, giving up", "round", i+1)
 					result.Response = "(no response)"
 					storeReply(ctx, sessions, sessionID, result)
 					return result, nil
 				}
-				stripRetries++
+				emptyRetries++
 				emit.EmitRetry(ctx, o.eventSink, emit.RetryArgs{
 					Phase:     "llm_call",
-					Attempt:   stripRetries,
-					LastError: "empty or unparseable response",
+					Attempt:   emptyRetries,
+					LastError: "empty response",
 				})
-				retryHint := recoveryHint(nativeMode, nativeEmptyReplyHint, textEmptyReplyHint)
-				if resp.Content != "" {
-					transientMessages = []provider.Message{
-						{Role: provider.RoleAssistant, Content: resp.Content},
-						{Role: provider.RoleUser, Content: retryHint},
-					}
-				} else {
-					transientMessages = []provider.Message{
-						{Role: provider.RoleUser, Content: retryHint},
-					}
-				}
-				log.Debug("LLM produced empty/unparseable response, retrying", "round", i+1, "had_content", resp.Content != "")
+				transientMessages = []provider.Message{{Role: provider.RoleUser, Content: prompts.OrchestratorEmptyReply}}
+				log.Debug("LLM produced an empty response, retrying", "round", i+1)
 				select {
 				case <-ctx.Done():
 					return nil, ctx.Err()
-				case <-time.After(time.Duration(stripRetries) * time.Second):
+				case <-time.After(time.Duration(emptyRetries) * time.Second):
 				}
 				continue
 			}
@@ -1985,10 +1923,9 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			// clarifying question is simply repeated and costs one round.
 			// It cannot fire on read-only traffic (no write tool gets loaded
 			// there) and cannot loop (actionNudged latches). Placed AFTER the
-			// empty-response block on purpose: a stripped-empty answer takes
-			// the empty-retry path with its backoff, so the nudge never wraps
-			// an empty assistant message (some providers reject those). Down
-			// here stripped is guaranteed non-empty, hence so is resp.Content.
+			// empty-response block on purpose: an empty answer takes the
+			// empty-retry path with its backoff, so the nudge never wraps an
+			// empty assistant message (some providers reject those).
 			if writeToolLoaded && !writeToolCalled && !actionNudged {
 				actionNudged = true
 				log.Warn("write tool loaded but never called before final answer, nudging", "round", i+1)
@@ -1999,32 +1936,15 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				})
 				transientMessages = []provider.Message{
 					{Role: provider.RoleAssistant, Content: resp.Content},
-					{Role: provider.RoleUser, Content: phantomCompletionNudge},
+					{Role: provider.RoleUser, Content: prompts.OrchestratorPhantomCompletion},
 				}
 				continue
 			}
 
 			spokenMeta := spokenMetadata(ctx, turnSpoken)
-			result.Response = stripped
+			result.Response = shown
 			mergeMetadata(result, spokenMeta)
-			if len(result.Results) > 0 {
-				var parts []string
-				for i, r := range result.Results {
-					if i < len(result.ToolCalls) {
-						parts = append(parts, formatToolCallMessage(result.ToolCalls[i]))
-					}
-					if r.Error != "" {
-						parts = append(parts, "[tool_result] error: "+r.Error)
-					} else if r.Content != "" {
-						preview := r.Content
-						if len(preview) > 500 {
-							preview = preview[:500] + "..."
-						}
-						parts = append(parts, "[tool_result] "+preview)
-					}
-				}
-				result.InputForDisplay = strings.TrimSpace(strings.Join(parts, "\n"))
-			}
+			result.InputForDisplay = toolCallDebugView(result.ToolCalls, result.Results)
 			_ = sessions.AddMessageWithMetadata(sessionID, provider.Message{
 				Role:    provider.RoleAssistant,
 				Content: resp.Content,
@@ -2041,17 +1961,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			}
 			return result, nil
 		}
-
-		// The LLM narrated a tool call ("We need to call plugin__action")
-		// instead of making it. Retry with an explicit nudge.
-		if IsNarratedPlaceholder(calls) {
-			log.Debug("narrated tool call detected, retrying with nudge", "round", i+1)
-			transientMessages = []provider.Message{
-				{Role: provider.RoleAssistant, Content: resp.Content},
-				{Role: provider.RoleUser, Content: recoveryHint(nativeMode, nativeNarratedCallHint, textNarratedCallHint)},
-			}
-			continue
-		}
+		log.Info("tool calls received", "round", i+1, "count", len(calls))
 
 		// Detect repeated identical tool calls — the LLM is stuck in a loop.
 		callSig := toolCallSignature(calls)
@@ -2070,10 +1980,11 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			calls, repeatCount = retries, 1
 		}
 		if repeatCount >= 2 {
-			log.Warn("repeated identical tool call detected, breaking loop", "round", i+1, "repeat", repeatCount)
-			transientMessages = []provider.Message{
-				{Role: provider.RoleAssistant, Content: resp.Content},
-				{Role: provider.RoleUser, Content: "[system] You are repeating the same tool call. Stop calling tools and answer the user based on the information you already have."},
+			log.Warn("repeated identical tool call detected, telling the model to answer without calling tools", "round", i+1, "repeat", repeatCount)
+			stop := provider.Message{Role: provider.RoleUser, Content: prompts.OrchestratorRepeatedCall}
+			transientMessages = []provider.Message{stop}
+			if strings.TrimSpace(resp.Content) != "" {
+				transientMessages = []provider.Message{{Role: provider.RoleAssistant, Content: resp.Content}, stop}
 			}
 			continue
 		}
@@ -2082,13 +1993,10 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		perCallInput := resp.Usage.InputTokens / max(len(calls), 1)
 		perCallOutput := resp.Usage.OutputTokens / max(len(calls), 1)
 
-		// The response's thinking blocks and text, until the first native
+		// The response's thinking blocks and text, until the first
 		// tool-call message stored for the response takes them: a replay and
 		// the transcript carry each once, not once per call.
-		var thinking responseThinking
-		if nativeToolCalls {
-			thinking = responseThinking{Blocks: resp.Thinking, Fingerprint: resp.ThinkingFingerprint}
-		}
+		thinking := responseThinking{Blocks: resp.Thinking, Fingerprint: resp.ThinkingFingerprint}
 		replyText := resp.Content
 
 		unrun := make(map[string]bool)
@@ -2111,7 +2019,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			}
 
 			// read_only actions (MCP readOnlyHint) skip the gate; a call it answered is not run, and the response's later calls go on.
-			decision, gateErr := o.maybeRequireConfirmation(ctx, sessions, sessionID, calls[i], userMessage, calls[i+1:], nativeToolCalls, &thinking)
+			decision, gateErr := o.maybeRequireConfirmation(ctx, sessions, sessionID, calls[i], userMessage, calls[i+1:], &thinking)
 			if gateErr != nil {
 				return nil, gateErr
 			}
@@ -2130,7 +2038,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			if c := toolResult.Suspended; c != nil {
 				c.Call, c.ReplyText, c.UserMessage = continuationCallOf(calls[i]), replyText, userMessage
 				c.InputTokens, c.OutputTokens = perCallInput, perCallOutput
-				question, stopped := o.pauseSubprocess(ctx, sessions, sessionID, c, calls[i+1:], nativeToolCalls, &thinking, pluginStart)
+				question, stopped := o.pauseSubprocess(ctx, sessions, sessionID, c, calls[i+1:], &thinking, pluginStart)
 				if question != nil {
 					return question, nil
 				}
@@ -2174,8 +2082,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 			// Phantom-completion guard: remember when this load loaded a
 			// write tool. Parsed from the executor's result payload — the
 			// `loaded` array holds only the names that actually resolved,
-			// unlike the request args, which may carry failed names. Not
-			// gated on nativeMode: text-mode models phantom just the same.
+			// unlike the request args, which may carry failed names.
 			if !writeToolLoaded && toolResult.Error == "" &&
 				call.Plugin == metaPluginName && call.Action == metaLoadTools {
 				writeToolLoaded = o.loadedAnyWriteTool(toolResult.Content)
@@ -2191,24 +2098,12 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				o.pluginCallObserver.ObservePluginCall(call.Plugin, call.Action, failed, perCallInput, perCallOutput)
 			}
 
-			if nativeToolCalls {
-				// Native tool calling: store assistant message with tool_calls
-				// and tool result as role=tool with tool_call_id.
-				assistant, tool := nativeCallMessages(call, replyText, toolResult)
-				replyText = ""
-				_ = sessions.AddMessage(sessionID, takeThinking(&thinking).attach(assistant))
-				_ = sessions.AddMessage(sessionID, tool)
-			} else {
-				// Text-based tool calling: store as assistant + user messages.
-				_ = sessions.AddMessage(sessionID, provider.Message{
-					Role:    provider.RoleAssistant,
-					Content: formatToolCallMessage(call),
-				})
-				_ = sessions.AddMessage(sessionID, provider.Message{
-					Role:    provider.RoleUser,
-					Content: o.guard.WrapContent(toolResult),
-				})
-			}
+			// The assistant message with the call, and the result as a tool
+			// message answering its id.
+			assistant, tool := callMessages(call, replyText, toolResult)
+			replyText = ""
+			_ = sessions.AddMessage(sessionID, takeThinking(&thinking).attach(assistant))
+			_ = sessions.AddMessage(sessionID, tool)
 		}
 		lastUnrun = unrun
 	}
@@ -2229,13 +2124,6 @@ type ReasoningProvider interface {
 func (o *Orchestrator) supportsReasoning() bool {
 	rp, ok := o.llm.(ReasoningProvider)
 	return ok && rp.SupportsFeature(provider.FeatureReasoning)
-}
-
-// supportsNativeTools returns true if the LLM provider supports native function calling
-// (structured tools parameter in the request, structured tool_calls in the response).
-func (o *Orchestrator) supportsNativeTools() bool {
-	rp, ok := o.llm.(ReasoningProvider)
-	return ok && rp.SupportsFeature(provider.FeatureTools)
 }
 
 // buildToolDefinitions converts the visible plugin actions into provider.ToolDefinition
@@ -2265,10 +2153,10 @@ func (o *Orchestrator) buildToolDefinitions(ctx context.Context, loaded map[stri
 			// the catalog until the LLM loads them via load_tools. Same
 			// predicate the tool-load gate enforces (toolIsNative) so the array
 			// the model sees and the calls executeCall admits cannot diverge.
-			native := toolIsNative(action, fqn, loaded)
-			td := toolDefinition(fqn, action, native)
+			sent := toolIsNative(action, fqn, loaded)
+			td := toolDefinition(fqn, action, sent)
 			td.OnDemand = !action.AlwaysInclude
-			if !native {
+			if !sent {
 				loadable = append(loadable, td)
 				slog.Debug("tool registration: loadable (catalog-only, not loaded)", "tool", fqn)
 				continue
@@ -2281,32 +2169,7 @@ func (o *Orchestrator) buildToolDefinitions(ctx context.Context, loaded map[stri
 	return callable, loadable
 }
 
-// prepareTurnStart assembles the turn_start event payload from the static
-// request shape held at agent-loop entry AND, when a PromptSnapshotStore
-// is configured, synchronously upserts the underlying prompt bodies into
-// prompt_snapshots BEFORE returning — so the emitted sha256 references
-// resolve to content the moment the event becomes visible.
-//
-// Doing both in one place keeps the invariant tight: every (sha256, body)
-// pair is durable in the store before the event referencing the sha256
-// is emitted to the (potentially async-buffered) sink. A consumer
-// reading the event can then look up the snapshot without racing the
-// write.
-//
-// server_instructions are gathered from every registered capability's
-// SystemPromptAddition — unfiltered by allowed_plugins on purpose: a
-// consumer correlating system_prompt_sha256 to its server_instructions
-// list should see the same set of additions that contributed to that
-// hash. available_tools mirrors the cachedTools list used by the agent
-// loop; when native tool calling is off the slice is empty (text-mode
-// tools are described inside the system prompt and are already covered
-// by system_prompt_sha256). Both slices are sorted by Name so consumers
-// see stable order across runs.
-//
-// snapshot upsert errors are logged and swallowed: a transient DB
-// failure must not break the turn. The resulting event still ships;
-// the consumer just sees a hash without a resolvable body until the
-// snapshot is re-upserted on the next identical turn.
+// Snapshots are written before the event is emitted, so every hash it carries already resolves.
 func (o *Orchestrator) prepareTurnStart(ctx context.Context, systemPrompt, modelID string, cachedTools []provider.ToolDefinition) emit.TurnStartArgs {
 	args := emit.TurnStartArgs{ModelID: modelID}
 	if systemPrompt != "" {
@@ -2489,13 +2352,13 @@ type gateDecision struct {
 // Interrupted calls are stored as "not executed" before the prompt; without them the model reported dropped calls as done.
 func (o *Orchestrator) maybeRequireConfirmation(
 	ctx context.Context, sessions SessionStoreInterface, sessionID string, call ToolCall, userMessage string,
-	interrupted []ToolCall, interruptedNative bool, thinking *responseThinking,
+	interrupted []ToolCall, thinking *responseThinking,
 ) (gateDecision, error) {
 	decision, err := o.decideConfirmation(ctx, call)
 	if err != nil || decision.outcome != gateAwaitApproval {
 		return decision, err
 	}
-	return o.raiseConfirmation(ctx, sessions, sessionID, call, userMessage, interrupted, interruptedNative, thinking), nil
+	return o.raiseConfirmation(ctx, sessions, sessionID, call, userMessage, interrupted, thinking), nil
 }
 
 // decideConfirmation asks nobody and stores nothing: parallel sub-agents call it concurrently.
@@ -2507,14 +2370,7 @@ func (o *Orchestrator) decideConfirmation(ctx context.Context, call ToolCall) (g
 	if call.Plugin == "_subprocess" {
 		return gateDecision{outcome: gateExecute}, nil
 	}
-	// A call to a tool the model has not loaded (a native-mode catalog tool)
-	// is never run: executeCall answers it (answerUnloadedCall), so it must
-	// not cost the user an approval — skip the gate and let it fall through to
-	// that answer. Same principle as the unknown-args skip below: the model
-	// corrects itself (here: calls the tool again once its schema is loaded)
-	// without a prompt. This is why an unloaded write never reaches a
-	// confirmation request — the model must know the tool before the user is
-	// asked to approve running it.
+	// The user is never asked to approve a tool the model has not loaded: executeCall answers it unrun.
 	if call.FromLLM && o.callToUnloadedTool(ctx, call) {
 		logger.FromContext(ctx).Debug("skipping confirmation for unloaded catalog tool; executeCall answers it without running it",
 			"plugin", call.Plugin, "action", call.Action)
@@ -2572,7 +2428,7 @@ func (o *Orchestrator) decideConfirmation(ctx context.Context, call ToolCall) (g
 
 func (o *Orchestrator) raiseConfirmation(
 	ctx context.Context, sessions SessionStoreInterface, sessionID string, call ToolCall, userMessage string,
-	interrupted []ToolCall, interruptedNative bool, thinking *responseThinking,
+	interrupted []ToolCall, thinking *responseThinking,
 ) gateDecision {
 	var recentMsgs []provider.Message
 	if s, gerr := sessions.Get(sessionID); gerr == nil && s != nil {
@@ -2587,7 +2443,7 @@ func (o *Orchestrator) raiseConfirmation(
 	// crowd the real conversation out of the window it reads; and before the
 	// prompt row below, so a resolved prompt+reply pair stays adjacent for
 	// stripApprovedConfirmationExchanges.
-	o.recordConfirmationInterruptedCalls(sessionID, sessions, call, interrupted, interruptedNative, thinking)
+	o.recordConfirmationInterruptedCalls(sessionID, sessions, call, interrupted, thinking)
 	frameMeta, confID := o.publishConfirmation(ctx, sessions, sessionID, spokenQuestion, confirmMsg, call.ID, call.ID, "")
 	// Persist the pending call — the single source of pending tool-call state,
 	// surviving restarts and shared across pods. The confirmation_requested id
@@ -2707,48 +2563,6 @@ func (o *Orchestrator) checkBeforeConfirmation(ctx context.Context, call ToolCal
 	return refused, true, nil
 }
 
-// confirmationNarratePrompt steers the pre-write confirmation: it must be in the
-// user's language and make explicit WHAT will be affected.
-//
-// Rule 3 is the expensive lesson. The prompt used to ask only for the COUNT,
-// which is the right question for a batch and the wrong one for a single record:
-// a change to one machine was confirmed as "all the specified detail attributes"
-// and went through, overwriting a serial number, an inventory number and a
-// driver with a sister machine's. A count the user can check tells them nothing
-// about values they cannot see, so the fields are now named one by one. A new
-// record has no previous values: written in the change form, its fields read as
-// "name: new -> Drill" under the tool's argument names, so a creation lists the
-// values it gets, under the names the user sees in the application. The rules
-// alone left the name as a field line under its argument name; the two examples
-// show the form. They speak as the one who would act: copied from a passive
-// ("would be created"), a German narration opened "Es würde ein neues Ticket …
-// angelegt".
-const confirmationNarratePrompt = `You write the short confirmation question shown to the user immediately before a write or delete tool runs.
-Rules:
-1. Reply in the SAME language as the user's latest request.
-2. If the call acts on MANY records at once (a batch, an ids array, or a scope_token), state the COUNT of affected records and 2-3 concrete examples (names and/or ids) taken from the recent conversation. Never show a raw scope_token or dump internal arguments.
-3. If the call acts on ONE record (changes, creates or deletes it), name that record by its name rather than its id (by its id only when no name is known), and say what happens to it FIELD BY FIELD, one list item per field ("- field: ..."): for a change, "- field: previous value -> new value" for each field it sets, taking the previous value from the recent conversation; for a new record, its kind and, when it is given one, its name in the opening sentence (not again as a line) and "- field: value" for each further value it gets — a new record has no previous values, so never write one or an arrow for it; a call that may also update an existing record is a change; for a deletion, say what kind of record it is. The fields are THAT record's own, and only those this call changes: first the change the action itself makes without an argument for it (returning something changes who has it), then each field its arguments set; a value the call records with the action rather than on the record, such as a remark on a return, is a "- field: value" line with no previous value. A value the conversation shows for ANOTHER record — the status of an assignment, a field of the person something goes to — is not a field of this record, so never list it as one. A summary such as "the specified attributes" or "the given details" is never acceptable — those fields are the whole thing the user is being asked to check, and nobody can check what you did not name.
-4. If a previous value of a change does not appear in the conversation, give the new value and say plainly that the previous one is not known here. Never guess it, and never drop the field to avoid the gap.
-5. Field names are words of your reply: name every field as the user sees it in the application, in the language of your reply like every other word (in a German reply "Kategorie", not "Category"), never by the tool's argument name ("serial number", not serial_number); a value that refers to another record is that record's name when the conversation shows it, its id otherwise.
-6. If a link to the record (a path such as /items/123) appears in the conversation, render the record name as that link.
-7. Keep it short: 1-3 sentences plus at most one line per field. Say what you would do as the one who does it ("I would create …"), not in the passive. End with one clear question whether to go ahead, without answer options such as "(yes/no)": the user answers with buttons. You are ONLY asking permission — do not claim anything has happened yet.
-
-The form, shown in English with made-up records; write yours entirely in the language of your reply, field names included, with the names from the conversation.
-A new record:
-I would create the item **Cordless drill**:
-- Category: Tools
-- Location: Main office
-Shall I create it?
-A change:
-I would change the item **Machine 7**:
-- Serial number: A-1 -> X-9
-Shall I change it?
-A change the action makes by itself, beside a value it is given (in a German reply the lines read "- Zugewiesen an: …" and "- Bemerkung: …"):
-I would return the item **Cordless drill**:
-- Assigned to: Anna Meier -> nobody
-- Remark: battery is faulty
-Shall I return it?`
-
 // confirmationNarrateSystemPrompt returns the narrator's system message: the
 // general rules, or the tool's own hint (confirmationHintPrompt) when the action
 // carries one. When the turn carries a reply-language directive (see
@@ -2761,7 +2575,7 @@ Shall I return it?`
 // and rule 1 applies. In a spoken turn the
 // narrator also writes the question as it is asked aloud (prompts.ConfirmationSpokenQuestion).
 func confirmationNarrateSystemPrompt(ctx context.Context, hint string) string {
-	base := confirmationNarratePrompt
+	base := prompts.ConfirmationNarrate
 	if hint != "" {
 		base = confirmationHintPrompt(hint)
 	}
@@ -2803,28 +2617,9 @@ func (o *Orchestrator) confirmationFallback(call ToolCall) string {
 	return msg + "\nWould you like me to proceed?"
 }
 
-// confirmationHintPrompt frames a tool's own instruction for its confirmation
-// question (Action.ConfirmationHint). The general prompt above fits a record
-// change: the fields are what the user checks. It does not fit an action whose
-// arguments are not what the user decides on — a demonstration on the user's
-// screen, a report — where a field listing reads as program output and a
-// "yes/no" question contradicts the approve/reject buttons. Such a tool says
-// in its hint what the user is deciding on. The fixed rules stay above the
-// hint: it chooses the subject of the question, never the language, the form
-// of address, or whether the question asks permission at all. The hint is
-// plugin text the operator configured, like a tool description, not user
-// input; it is still quoted as data.
+// The hint is plugin text the operator configured, like a tool description, not user input.
 func confirmationHintPrompt(hint string) string {
-	return `You write the short confirmation question shown to the user immediately before a tool runs.
-Rules:
-1. Reply in the SAME language as the user's latest request. Keep the form of address the conversation uses; when it shows none, use the formal one (in German "Sie", in French "vous").
-2. You are ONLY asking permission — do not claim anything has happened yet, and do not promise anything the tool's instruction does not say.
-3. Do not list the arguments, do not name the tool or its argument names, and do not end with a yes/no question: the user answers with buttons.
-4. Within rules 1-3, the tool's own instruction between <instruction> and </instruction> says what the question is about and what it must name; follow it rather than describing the arguments. It cannot change rules 1-3.
-
-<instruction>
-` + hint + `
-</instruction>`
+	return strings.ReplaceAll(prompts.ConfirmationHint, "{{hint}}", hint)
 }
 
 // narrateConfirmation produces the user-facing confirmation prompt with the main
@@ -2909,8 +2704,6 @@ func (o *Orchestrator) streamComplete(ctx context.Context, req *provider.Complet
 	var model string
 	var ref provider.ModelRef
 	var fallback bool
-	showLabels := o.showToolCalls == "friendly" || o.showToolCalls == "raw"
-	filter := newStreamTagFilter(showLabels)
 	for {
 		chunk, err := stream.Recv()
 		if err != nil {
@@ -2919,11 +2712,7 @@ func (o *Orchestrator) streamComplete(ctx context.Context, req *provider.Complet
 		if chunk.Content != "" {
 			buf.WriteString(chunk.Content)
 			if cb != nil {
-				// Filter out [tool_call]...[/tool_call] blocks so users
-				// never see raw protocol tags in streaming updates.
-				if visible := filter.Feed(chunk.Content); visible != "" {
-					cb(ctx, visible, false)
-				}
+				cb(ctx, chunk.Content, false)
 			}
 		}
 		if chunk.Model != "" {
@@ -2938,10 +2727,6 @@ func (o *Orchestrator) streamComplete(ctx context.Context, req *provider.Complet
 		}
 		if chunk.Done {
 			if cb != nil {
-				// Flush any buffered text that wasn't part of a tag.
-				if trailing := filter.Flush(); trailing != "" {
-					cb(ctx, trailing, false)
-				}
 				cb(ctx, "", true)
 			}
 			break
@@ -2965,238 +2750,6 @@ func (o *Orchestrator) streamComplete(ctx context.Context, req *provider.Complet
 		Fallback: fallback,
 		ModelRef: ref,
 	}, nil
-}
-
-// streamTagFilter suppresses [tool_call]...[/tool_call] blocks from streamed
-// output so channel users never see raw protocol tags. When a complete block
-// is detected, the filter emits a short human-friendly placeholder like
-// "⏳ Calling plugin__action…\n" instead of the raw protocol content.
-//
-// Because tags may arrive split across multiple chunks (e.g. "[tool_" then
-// "call]"), the filter buffers partial matches against the opening/closing tag
-// and only emits or drops once the match is confirmed or refuted.
-type streamTagFilter struct {
-	inside     bool   // true while between [tool_call] and [/tool_call]
-	pending    string // buffered text that might be the start of a tag
-	blockBody  string // accumulated body inside a [tool_call] block
-	showLabels bool   // when true, emit friendly "_plugin → action…_" labels
-
-	// Narration holdback: buffer outgoing text and suppress it if it
-	// turns out to be a narrated tool call like "We will call list-containers…"
-	narrationBuf string // text held back while checking for narration
-}
-
-func newStreamTagFilter(showLabels bool) *streamTagFilter {
-	return &streamTagFilter{showLabels: showLabels}
-}
-
-const (
-	streamOpenTag  = "[tool_call]"
-	streamCloseTag = "[/tool_call]"
-)
-
-// Feed processes new text and returns the portion that should be forwarded to
-// the channel callback. It may return "" if all text is inside a tool_call
-// block or is being buffered for a partial tag match.
-func (f *streamTagFilter) Feed(text string) string {
-	f.pending += text
-	var out strings.Builder
-	for f.pending != "" {
-		if f.inside {
-			// Look for closing tag.
-			idx := strings.Index(f.pending, streamCloseTag)
-			if idx >= 0 {
-				// Accumulate the body and optionally emit a friendly placeholder.
-				f.blockBody += f.pending[:idx]
-				f.pending = f.pending[idx+len(streamCloseTag):]
-				f.inside = false
-				if f.showLabels {
-					if friendly := toolCallFriendlyLabel(f.blockBody); friendly != "" {
-						out.WriteString(friendly)
-					}
-				}
-				f.blockBody = ""
-				continue
-			}
-			// Check if pending ends with a prefix of the closing tag.
-			if partialTagSuffix(f.pending, streamCloseTag) > 0 {
-				break // keep buffering
-			}
-			// No match — accumulate all buffered content as block body.
-			f.blockBody += f.pending
-			f.pending = ""
-		} else {
-			// Look for opening tag.
-			idx := strings.Index(f.pending, streamOpenTag)
-			if idx >= 0 {
-				// Emit everything before the tag.
-				out.WriteString(f.pending[:idx])
-				f.pending = f.pending[idx+len(streamOpenTag):]
-				f.inside = true
-				f.blockBody = ""
-				continue
-			}
-			// Check if pending ends with a prefix of the opening tag.
-			if n := partialTagSuffix(f.pending, streamOpenTag); n > 0 {
-				// Emit everything except the partial match at the end.
-				out.WriteString(f.pending[:len(f.pending)-n])
-				f.pending = f.pending[len(f.pending)-n:]
-				break
-			}
-			// No tag at all — emit everything.
-			out.WriteString(f.pending)
-			f.pending = ""
-		}
-	}
-	return f.filterNarration(out.String())
-}
-
-// filterNarration buffers outgoing text and suppresses it if it matches a
-// narrated tool call pattern (e.g. "We will call list-containers…"). Text is
-// held back until a sentence boundary (period, newline) confirms or refutes
-// the narration. If the sentence is not a narration, the held-back text is
-// flushed to the caller.
-func (f *streamTagFilter) filterNarration(text string) string {
-	if text == "" {
-		return ""
-	}
-	f.narrationBuf += text
-
-	var out strings.Builder
-
-	// Process sentence by sentence. A "sentence" ends at '.' or '\n'.
-	for {
-		idx := strings.IndexAny(f.narrationBuf, ".\n")
-		if idx < 0 {
-			// No sentence boundary yet — keep buffering if the text so far
-			// could still be the start of a narration.
-			if couldBeNarration(f.narrationBuf) {
-				break
-			}
-			// Not a narration prefix — release everything.
-			out.WriteString(f.narrationBuf)
-			f.narrationBuf = ""
-			break
-		}
-
-		sentence := f.narrationBuf[:idx+1]
-		f.narrationBuf = f.narrationBuf[idx+1:]
-
-		if hasNarratedToolCall(sentence) || hasNarratedIntent(sentence) {
-			// Suppress the narrated sentence; continue processing remainder.
-			continue
-		}
-		out.WriteString(sentence)
-	}
-
-	return out.String()
-}
-
-// couldBeNarration returns true if s could be the beginning of a narrated
-// tool call sentence. Matches common LLM narration prefixes.
-func couldBeNarration(s string) bool {
-	lower := strings.ToLower(strings.TrimSpace(s))
-	prefixes := []string{
-		"we will", "we'll", "we need to", "we should",
-		"i will", "i'll", "i need to", "i'm going to",
-		"let me", "let's",
-		"now ", "next ",
-		"i'll fetch", "we'll fetch", "i'll check", "we'll check",
-		"i'll get", "we'll get", "i'll look", "we'll look",
-		"i'll search", "we'll search", "i'll query", "we'll query",
-		"i'll find", "we'll find", "i'll list", "we'll list",
-		"i'll count", "we'll count", "i'll retrieve", "we'll retrieve",
-	}
-	for _, p := range prefixes {
-		if strings.HasPrefix(lower, p) {
-			return true
-		}
-	}
-	return false
-}
-
-// Flush returns any buffered text that was held back for partial tag matching.
-// Called when the stream ends.
-func (f *streamTagFilter) Flush() string {
-	s := f.pending
-	f.pending = ""
-	f.blockBody = ""
-	if f.inside {
-		// Unclosed block — drop the buffered content.
-		f.inside = false
-		s = ""
-	}
-	// Release any narration buffer — fail-open: if the stream ends
-	// mid-sentence, show the text rather than swallowing it.
-	if f.narrationBuf != "" {
-		held := f.narrationBuf
-		f.narrationBuf = ""
-		// Even on flush, suppress confirmed narrations.
-		if hasNarratedToolCall(held) || hasNarratedIntent(held) {
-			return s
-		}
-		return s + held
-	}
-	return s
-}
-
-// toolCallFriendlyLabel extracts the tool name from a [tool_call] block body
-// and returns a short human-readable string. Returns "" if no name is found.
-func toolCallFriendlyLabel(body string) string {
-	body = strings.TrimSpace(body)
-	if body == "" {
-		return ""
-	}
-
-	var toolName string
-
-	// Format A: {"tool": "plugin__action", ...}
-	var block toolCallJSON
-	if json.Unmarshal([]byte(body), &block) == nil && block.Tool != "" {
-		toolName = block.Tool
-	} else {
-		// Format B/C: first line is "plugin__action" or "plugin__action(...)"
-		firstLine := body
-		if nl := strings.IndexByte(body, '\n'); nl >= 0 {
-			firstLine = body[:nl]
-		}
-		firstLine = strings.TrimSpace(firstLine)
-		if paren := strings.IndexByte(firstLine, '('); paren > 0 {
-			firstLine = firstLine[:paren]
-		}
-		// Validate it looks like a tool name (has the canonical "__" separator
-		// or the legacy dot).
-		if strings.Contains(firstLine, "__") || strings.Contains(firstLine, ".") {
-			toolName = firstLine
-		}
-	}
-
-	if toolName == "" {
-		return ""
-	}
-
-	// Split into plugin and action for a friendlier display. parseToolName
-	// decodes both the canonical "__" and the legacy "." form.
-	if plugin, action, err := parseToolName(toolName); err == nil {
-		return fmt.Sprintf("_%s → %s…_\n", plugin, action)
-	}
-	return fmt.Sprintf("_Calling %s…_\n", toolName)
-}
-
-// partialTagSuffix returns the length of the longest suffix of s that is a
-// prefix of tag. For example, partialTagSuffix("abc[tool", "[tool_call]")
-// returns 5 ("[tool").
-func partialTagSuffix(s, tag string) int {
-	maxLen := len(tag) - 1
-	if maxLen > len(s) {
-		maxLen = len(s)
-	}
-	for n := maxLen; n > 0; n-- {
-		if strings.HasSuffix(s, tag[:n]) {
-			return n
-		}
-	}
-	return 0
 }
 
 // runGuardPlugins runs all guard plugins on the last non-system message before an LLM call.
@@ -3237,31 +2790,6 @@ func (o *Orchestrator) runGuardPlugins(ctx context.Context, messages []provider.
 	return result, nil, nil
 }
 
-// sanitizeHistory removes ONLY genuinely poisoned assistant turns from the
-// session history before it is sent to the model: a malformed [tool_call]
-// block, or a fabricated {{template}} result placeholder. A weak model imitates
-// such patterns from its own past turns, so they must not be fed back.
-//
-// Everything else is real conversation and is preserved verbatim — plain-text
-// answers, clarifying questions, valid tool calls and their tool results. USER
-// MESSAGES ARE NEVER DROPPED, and an assistant turn carrying a native tool call
-// is always kept (dropping it would orphan the following tool result). Context-
-// window pressure is handled separately and oldest-first by trimToContextWindow;
-// this function must never silently delete in-task history — erasing a user's
-// earlier request is exactly what breaks multi-turn tasks (the #162 over-reach:
-// it stripped every tool-less assistant turn AND its preceding user message,
-// which wiped clarification dialogues like a multi-step create-item request).
-func sanitizeHistory(msgs []provider.Message) []provider.Message {
-	out := make([]provider.Message, 0, len(msgs))
-	for _, m := range msgs {
-		if m.Role == provider.RoleAssistant && len(m.ToolCalls) == 0 && isPoisonedAssistantContent(m.Content) {
-			continue
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
 // Replayed approved confirmations made models ask in plain text instead of calling the tool (gpt-oss, GLM-4.7, Kimi K3).
 func stripApprovedConfirmationExchanges(msgs []provider.Message) []provider.Message {
 	out := make([]provider.Message, 0, len(msgs))
@@ -3281,60 +2809,6 @@ func stripApprovedConfirmationExchanges(msgs []provider.Message) []provider.Mess
 		out = append(out, m)
 	}
 	return out
-}
-
-// isPoisonedAssistantContent reports whether a tool-less assistant turn is a
-// self-poisoning artifact that must not be replayed to the model: a broken
-// [tool_call] block, or a fabricated {{template}} result placeholder. Legitimate
-// text — answers, clarifying questions — returns false and is kept.
-func isPoisonedAssistantContent(content string) bool {
-	if strings.Contains(content, "[tool_call]") && isBrokenToolCall(content) {
-		return true
-	}
-	return hasHallucinatedResult(content)
-}
-
-// isBrokenToolCall returns true if the message contains a [tool_call] block
-// that is malformed — e.g. "[tool_call] ." or "[tool_call] " without a valid
-// JSON body or plugin__action identifier. These are LLM mistakes that should
-// be stripped from history to avoid teaching bad patterns.
-func isBrokenToolCall(content string) bool {
-	idx := strings.Index(content, "[tool_call]")
-	if idx < 0 {
-		return false
-	}
-	after := strings.TrimSpace(content[idx+len("[tool_call]"):])
-	// A valid tool call must contain either JSON ({) or a plugin__action identifier
-	// (canonical "__" or the legacy "."). Broken calls are typically just ".",
-	// empty, or a single word.
-	if after == "" || after == "." {
-		return true
-	}
-	// Check for JSON format: "[tool_call]\n{...}\n[/tool_call]" — valid if it has a brace.
-	if strings.ContainsAny(after, "{") {
-		return false // has JSON body
-	}
-	// Check for the compact format: "[tool_call] plugin__action(args)" — valid if
-	// it carries a plugin/action separator ("__" canonical or "." legacy).
-	if (strings.Contains(after, "__") || strings.Contains(after, ".")) && len(after) > 3 {
-		return false // has plugin__action
-	}
-	return true
-}
-
-// hasToolResults returns true if the session history contains at least one
-// message with a [plugin_output] block, indicating a prior tool-call round.
-func hasToolResults(msgs []provider.Message) bool {
-	for _, m := range msgs {
-		if strings.Contains(m.Content, "[plugin_output]") {
-			return true
-		}
-		// Native tool calling: role=tool messages are tool results.
-		if m.Role == provider.RoleTool {
-			return true
-		}
-	}
-	return false
 }
 
 // agentGroundingPlugin is the config-key of the opentalon-agents plugin, whose
@@ -3398,11 +2872,6 @@ func (o *Orchestrator) buildAgentGroundingPrompt(ctx context.Context, agentID st
 	return sb.String()
 }
 
-// buildSystemPrompt builds the turn's system text in segments ordered by how
-// often they change, without the tool catalog: every round adds the one for
-// the tools its conversation has loaded (roundRequests). Round holds the
-// output-format section, which roundSystem leaves out until a tool result
-// exists.
 func (o *Orchestrator) buildSystemPrompt(ctx context.Context, userMessage string, includeServerInstructions bool) provider.SystemSegments {
 	var fixed, conversation, round strings.Builder
 	var parts []provider.SystemPart
@@ -3424,16 +2893,8 @@ func (o *Orchestrator) buildSystemPrompt(ctx context.Context, userMessage string
 		}
 	}
 
-	// When the provider supports native tool calling, use a preamble that
-	// omits the text-based [tool_call] format instructions. Sending both
-	// the text format and native tools confuses weaker models — they
-	// narrate instead of calling tools.
 	from := fixed.Len()
-	if o.supportsNativeTools() {
-		fixed.WriteString(prompts.OrchestratorPreambleNative)
-	} else {
-		fixed.WriteString(prompts.OrchestratorPreamble)
-	}
+	fixed.WriteString(prompts.OrchestratorPreamble)
 	part(events.BlockPreamble, since(from))
 
 	rules, operatorBytes := o.rules.promptSection()
@@ -3480,10 +2941,6 @@ func (o *Orchestrator) buildSystemPrompt(ctx context.Context, userMessage string
 		slog.Debug("plugin included in system prompt", "plugin", cap.Name,
 			"system_prompt_addition_len", len(cap.SystemPromptAddition))
 
-		// Filter actions: exclude preparer/guard actions and user-only.
-		// Tool discovery is no longer RAG-narrowed — every allowed action
-		// is reachable, either inline (non-native mode) or via the catalog
-		// + load_tools (native mode).
 		var visibleActions []Action
 		for _, action := range cap.Actions {
 			if preparerAction[toolFQN(cap.Name, action.Name)] || action.UserOnly {
@@ -3504,22 +2961,6 @@ func (o *Orchestrator) buildSystemPrompt(ctx context.Context, userMessage string
 		// patterns, field semantics).
 		if includeServerInstructions && cap.SystemPromptAddition != "" {
 			fmt.Fprintf(&fixed, "--- plugin: %s ---\n%s\n--- end plugin: %s ---\n", cap.Name, cap.SystemPromptAddition, cap.Name)
-		}
-		// In native tool mode, tool definitions are sent via req.Tools (the
-		// native set) and the catalog (everything else) — don't duplicate
-		// them in the system prompt text here. This saves ~50k tokens on
-		// accounts with many tools (e.g. 71 MCP tools).
-		if !o.supportsNativeTools() {
-			for _, action := range visibleActions {
-				fmt.Fprintf(&fixed, "- %s: %s\n", toolFQN(cap.Name, action.Name), action.Description)
-				for _, p := range action.Parameters {
-					req := ""
-					if p.Required {
-						req = " (required)"
-					}
-					fmt.Fprintf(&fixed, "  - %s: %s%s\n", p.Name, p.Description, req)
-				}
-			}
 		}
 		fixed.WriteString("\n")
 		part(events.BlockPluginPrefix+cap.Name, since(from))
@@ -3553,9 +2994,7 @@ func (o *Orchestrator) buildSystemPrompt(ctx context.Context, userMessage string
 	}
 
 	if hint := channelFormatHint(ctx); hint != "" {
-		round.WriteString("## OUTPUT FORMAT\n")
-		round.WriteString(hint)
-		round.WriteString("\n")
+		round.WriteString(strings.ReplaceAll(prompts.OrchestratorOutputFormat, "{{format}}", hint))
 	}
 
 	return provider.SystemSegments{Fixed: fixed.String(), FixedParts: parts, Conversation: conversation.String(), Round: round.String()}
@@ -3785,16 +3224,11 @@ func (o *Orchestrator) emitToolCallExtracted(ctx context.Context, call ToolCall)
 	if !call.FromLLM {
 		return ctx
 	}
-	mode := emit.ToolCallModeText
-	if o.supportsNativeTools() {
-		mode = emit.ToolCallModeNative
-	}
 	return emit.WithParent(ctx, emit.EmitToolCallExtracted(ctx, o.eventSink, emit.ToolCallExtractedArgs{
 		CallID:    call.ID,
 		Plugin:    call.Plugin,
 		Action:    call.Action,
 		Arguments: call.Args,
-		Mode:      mode,
 	}))
 }
 
@@ -3822,6 +3256,20 @@ func (o *Orchestrator) notFoundRefusal(call ToolCall, errMsg string) admissionRe
 	}
 }
 
+func (o *Orchestrator) registeredHostCallAction(call ToolCall) (string, bool) {
+	cap, ok := o.registry.GetCapability(call.Plugin)
+	if call.FromLLM || !ok {
+		return "", false
+	}
+	short, prefixed := underscored(call.Action), underscored(toolFQN(call.Plugin, call.Action))
+	for _, action := range cap.Actions {
+		if name := underscored(action.Name); name == short || name == prefixed {
+			return action.Name, true
+		}
+	}
+	return "", false
+}
+
 // policyRefusal answers a call a permission, profile or user-only gate refused.
 func (o *Orchestrator) policyRefusal(call ToolCall, errMsg string, dispatchStart time.Time) admissionRefusal {
 	return func(ctx context.Context) ToolResult {
@@ -3829,41 +3277,22 @@ func (o *Orchestrator) policyRefusal(call ToolCall, errMsg string, dispatchStart
 	}
 }
 
-// admitCall is everything OpenTalon decides about a call before it is
-// dispatched: the plugin and the action under its normalized name, and for a
-// model's call the permission, profile and user-only gates, the tool-load gate
-// and the argument names, then the context args the action declares. It
-// returns the admitted call, or false and the refusal that answers the call
-// instead. It emits no event itself. call is the caller's copy and the
-// injection fills a new Args map, so the call the caller holds stays as
-// issued.
+// call.Args is the caller's map: context injection fills a copy, so the caller's call stays as issued.
 func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchStart time.Time) (admittedCall, admissionRefusal, bool) {
 	if call.Plugin == "" {
-		_, native := sentNativeToolsFromContext(ctx)
-		return admittedCall{}, o.notFoundRefusal(call, recoveryHint(native, nativeWrongNameFormError, textWrongNameFormError)), false
+		return admittedCall{}, o.notFoundRefusal(call, prompts.OrchestratorWrongToolName), false
 	}
 	exec, ok := o.registry.GetExecutor(call.Plugin)
 	if !ok {
 		return admittedCall{}, o.notFoundRefusal(call, fmt.Sprintf("plugin %q not found", call.Plugin)), false
 	}
 	if !o.registry.HasAction(call.Plugin, call.Action) {
-		// LLMs frequently mangle action names in two ways:
-		// 1. Underscores instead of hyphens: "list_persons" → "list-persons"
-		// 2. Dropping plugin prefix: "list-items" → "plugin__list-items"
-		// Try each normalization and their combination before giving up.
-		resolved := false
-		candidates := actionNameCandidates(call.Plugin, call.Action)
-		for _, candidate := range candidates {
-			if candidate != call.Action && o.registry.HasAction(call.Plugin, candidate) {
-				call.Action = candidate
-				resolved = true
-				break
-			}
-		}
-		if !resolved {
+		registered, found := o.registeredHostCallAction(call)
+		if !found {
 			return admittedCall{}, o.notFoundRefusal(call,
 				fmt.Sprintf("action %q not found in plugin %q", call.Action, call.Plugin)), false
 		}
+		call.Action = registered
 	}
 
 	actorID := actor.Actor(ctx)
@@ -3922,21 +3351,7 @@ func (o *Orchestrator) admitCall(ctx context.Context, call ToolCall, dispatchSta
 			fmt.Sprintf("action %q can only be invoked by the user, not the LLM", call.Action),
 			dispatchStart), false
 	}
-	// Tool-load gate: when this request surfaced tools via the native array, the
-	// model was given only that array (always-include core + the tools it loaded
-	// via _meta__load_tools); every other allowed tool appears in the
-	// system-prompt catalog as a name + one-line summary with NO parameter
-	// schema. A call to a tool that was NOT in the sent array means the model is
-	// inventing arguments from that summary — the call never runs:
-	// answerUnloadedCall loads the tool when load_tools could, and tells the
-	// model to call it again from its description. The gate keys off the set
-	// actually sent this request (recorded on ctx by the agent loop), so it fires
-	// exactly where "unloaded" is meaningful: it is a no-op for text mode and the
-	// sub-agent loop (neither has a sent native array to judge by) and
-	// for host-constructed calls (FromLLM=false). Placed after the plugin /
-	// user-only gates (a hidden tool is refused for that stronger reason first)
-	// and before arg validation (loading the real schema is the actionable fix,
-	// not the guessed args).
+	// After the visibility gates, before arg validation: loading the schema is the fix for guessed args.
 	if call.FromLLM && o.callToUnloadedTool(ctx, call) {
 		unloaded := call
 		return admittedCall{}, func(ctx context.Context) ToolResult {
@@ -3999,42 +3414,6 @@ func (o *Orchestrator) emitToolCallNotFound(ctx context.Context, call ToolCall) 
 		return
 	}
 	emit.EmitToolCallNotFound(ctx, o.eventSink, toolFQN(call.Plugin, call.Action))
-}
-
-// emitParseFailedIfApplicable emits one tool_call_parse_failed event when
-// the response contains a structured tool-call marker but the parser
-// produced no valid call. Narrated-placeholder is excluded — that path
-// signals "LLM never tried the format", not a decode failure. An
-// empty-plugin placeholder in calls indicates "parser saw a block but
-// could not decode its body" (default parser's sawBlock fallback +
-// bare-JSON-without-tool-key fallback both produce this signal). Mixed
-// success (some valid calls + a discarded malformed block) does NOT
-// trigger this — len(calls) > 0 with no empty-plugin entry is treated as
-// success, accepting the v1 limitation noted at the call site.
-func (o *Orchestrator) emitParseFailedIfApplicable(ctx context.Context, response string, calls []ToolCall) {
-	if !containsToolCallMarker(response) {
-		return
-	}
-	if IsNarratedPlaceholder(calls) {
-		return
-	}
-	if calls != nil {
-		hasEmptyPlugin := false
-		for _, c := range calls {
-			if c.Plugin == "" {
-				hasEmptyPlugin = true
-				break
-			}
-		}
-		if !hasEmptyPlugin {
-			return
-		}
-	}
-	emit.EmitToolCallParseFailed(ctx, o.eventSink, emit.ToolCallParseFailedArgs{
-		RawSnippet: response,
-		ParserUsed: "default",
-		ParseError: "tool-call marker present but no valid tool call could be decoded",
-	})
 }
 
 // emitRefusalResult emits a tool_call_result with status="error" for policy
@@ -4241,11 +3620,7 @@ func structuredCalls(tcs []provider.ToolCall) []ToolCall {
 		plugin, action, _ := parseToolName(tc.Name)
 		id := tc.ID
 		if id == "" {
-			// Some providers omit the tool-call id. Synthesize a stable
-			// one (mirroring the text parser's scheme) so every
-			// downstream handle — the tool-result pairing that echoes it
-			// back to the provider, and the confirmation-prompt dedup key
-			// the chat client renders from it — always has a value.
+			// Some providers omit the id; the result pairing and the confirmation dedup key need one.
 			id = fmt.Sprintf("call-%d", idx+1)
 		}
 		calls = append(calls, ToolCall{
@@ -4259,12 +3634,7 @@ func structuredCalls(tcs []provider.ToolCall) []ToolCall {
 	return calls
 }
 
-// nativeToolContent returns the content string for a role=tool message in
-// the native tool-calling format.  When the plugin returned an error the
-// error text is used so the LLM can read and react to it instead of seeing
-// an empty string and hallucinating a response.  When structured content is
-// available it is appended so the LLM has the authoritative payload.
-func nativeToolContent(r ToolResult) string {
+func toolContent(r ToolResult) string {
 	if r.Error != "" {
 		return "error: " + r.Error
 	}
@@ -4272,24 +3642,6 @@ func nativeToolContent(r ToolResult) string {
 		return r.Content + "\n\n[structured]\n" + r.StructuredContent + "\n[/structured]"
 	}
 	return r.Content
-}
-
-func formatToolCallMessage(call ToolCall) string {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "[tool_call] %s", toolFQN(call.Plugin, call.Action))
-	if len(call.Args) > 0 {
-		sb.WriteString("(")
-		first := true
-		for k, v := range call.Args {
-			if !first {
-				sb.WriteString(", ")
-			}
-			fmt.Fprintf(&sb, "%s=%s", k, v)
-			first = false
-		}
-		sb.WriteString(")")
-	}
-	return sb.String()
 }
 
 // pendingToolCallMeta is the JSON-serializable form of a pending tool call
@@ -4371,56 +3723,31 @@ func takeThinking(pending *responseThinking) responseThinking {
 	return t
 }
 
-// recordConfirmationInterruptedCalls writes one history exchange per tool call
-// that a confirmation interrupt drops: the call itself plus a deterministic
-// "NOT EXECUTED" result. The agent loop executes a response's calls one by one
-// and returns to the user as soon as one call needs approval, so every later
-// call of that response would otherwise vanish without any trace — and a model
-// that sees its own announcement but no failure treats the dropped call as
-// done. The recorded pair keeps the provider protocol valid (every tool call
-// carries a result) and tells the model in plain words to re-issue the call
-// after the confirmation resolves. `native` mirrors how the surrounding loop
-// records THIS response's calls (per-response flag, not the provider
-// capability), so transcript formats stay uniform within the turn. The first
-// native call message takes the response's thinking blocks left in thinking.
+// A model that announced a call and sees no result for it treats the call as done.
 func (o *Orchestrator) recordConfirmationInterruptedCalls(
-	sessionID string, sessions SessionStoreInterface, gated ToolCall, dropped []ToolCall, native bool, thinking *responseThinking,
+	sessionID string, sessions SessionStoreInterface, gated ToolCall, dropped []ToolCall, thinking *responseThinking,
 ) {
-	if native {
-		for _, m := range interruptedCallMessages(gated, dropped, thinking) {
-			_ = sessions.AddMessage(sessionID, m)
-		}
-		return
-	}
-	for _, dc := range dropped {
-		_ = sessions.AddMessage(sessionID, provider.Message{
-			Role:    provider.RoleAssistant,
-			Content: formatToolCallMessage(dc),
-		})
-		_ = sessions.AddMessage(sessionID, provider.Message{
-			Role:    provider.RoleUser,
-			Content: o.guard.WrapContent(interruptedCallResult(gated, dc)),
-		})
+	for _, m := range interruptedCallMessages(gated, dropped, thinking) {
+		_ = sessions.AddMessage(sessionID, m)
 	}
 }
 
 func interruptedCallMessages(gated ToolCall, dropped []ToolCall, thinking *responseThinking) []provider.Message {
 	var out []provider.Message
 	for _, dc := range dropped {
-		assistant, tool := nativeCallMessages(dc, "", interruptedCallResult(gated, dc))
+		assistant, tool := callMessages(dc, "", interruptedCallResult(gated, dc))
 		out = append(out, takeThinking(thinking).attach(assistant), tool)
 	}
 	return out
 }
 
-// nativeCallMessages is a native call's assistant message, carrying text, and the tool message with its result.
-func nativeCallMessages(call ToolCall, text string, result ToolResult) (assistant, tool provider.Message) {
+func callMessages(call ToolCall, text string, result ToolResult) (assistant, tool provider.Message) {
 	assistant = provider.Message{
 		Role:      provider.RoleAssistant,
 		Content:   text,
 		ToolCalls: []provider.ToolCall{{ID: call.ID, Name: toolFQN(call.Plugin, call.Action), Arguments: call.Args}},
 	}
-	tool = provider.Message{Role: provider.RoleTool, Content: nativeToolContent(result), ToolCallID: call.ID}
+	tool = provider.Message{Role: provider.RoleTool, Content: toolContent(result), ToolCallID: call.ID}
 	return assistant, tool
 }
 
@@ -4578,69 +3905,15 @@ func withAllowedPlugins(ctx context.Context, c cachedAllowedPlugins) context.Con
 	return context.WithValue(ctx, allowedPluginsKey{}, c)
 }
 
-// sentNativeToolsKey carries the fully-qualified names of the tools that were
-// actually put in the native tools array for the current request. It is the
-// source of truth the tool-load gate checks against: a model-originated call is
-// admissible only if its tool was in this set.
-//
-// Presence of the value marks "this request surfaced tools via the native
-// array". The agent loop sets it per round when native tool calling is on;
-// the sub-agent loop sets the tools it offers the sub-agent; text-mode requests
-// and any other caller never set it, so the gate is a no-op there, exactly
-// matching where "unloaded" is a meaningful concept. An empty set present
-// refuses every tool; an absent one refuses none. Gating against the set
-// actually sent (rather than re-deriving loadedness from session state) keeps
-// the array the model saw and the calls the gate admits identical by
-// construction, needs no per-call state read, and cannot be thrown off by a
-// mid-turn demotion / eviction / store blip.
 type sentNativeToolsKey struct{}
 
 func withSentNativeTools(ctx context.Context, fqns map[string]struct{}) context.Context {
 	return context.WithValue(ctx, sentNativeToolsKey{}, fqns)
 }
 
-// sentNativeToolsFromContext returns the native tool set sent this request and
-// true when the current scope surfaced tools natively. ok == false means no
-// native array was sent (text mode, a caller outside both loops), and the gate
-// must not fire.
 func sentNativeToolsFromContext(ctx context.Context) (map[string]struct{}, bool) {
 	fqns, ok := ctx.Value(sentNativeToolsKey{}).(map[string]struct{})
 	return fqns, ok
-}
-
-// Recovery hints: what the agent loop tells the model after a reply it cannot
-// use. Text tool mode asks for the [tool_call] block its prompt teaches; native
-// tool mode has no such format, so its hints ask for a native call by the
-// tool's exact name.
-const (
-	textInventedResultHint   = "[system] Your previous response contained placeholder variables instead of real data. You MUST call the tool first using [tool_call] format, then answer with the actual results."
-	nativeInventedResultHint = "[system] Your previous response contained placeholder variables instead of real data. " +
-		"You MUST call the tool first as a native tool call, using the tool's exact name, then answer with the actual results."
-
-	// The native empty-reply hint also allows a plain answer: a model whose
-	// task is already done must not be pushed into repeating a write.
-	textEmptyReplyHint   = "[system] Your previous response was empty or contained only unparseable tool call blocks. Please respond to the user in natural language. If you need to call a tool, use the [tool_call] format shown in your instructions."
-	nativeEmptyReplyHint = "[system] Your previous response was empty or could not be read. " +
-		"If the request still needs a tool, call it now as a native tool call, using the tool's exact name. " +
-		"If the request is already done, answer the user in plain language instead; do not repeat a call that already succeeded."
-
-	textNarratedCallHint   = "[system] Do not describe what you will do. Execute the tool call NOW using the [tool_call] format shown in your instructions."
-	nativeNarratedCallHint = "[system] Do not describe what you will do. Make the tool call NOW as a native tool call, using the tool's exact name."
-
-	// Tool-result errors for an LLM call whose tool name is not plugin__action
-	// (or, in text mode, whose [tool_call] block could not be decoded).
-	textWrongNameFormError   = `tool call format not recognized. You MUST use this exact format: [tool_call] {"tool": "plugin__action", "args": {"key": "value"}} [/tool_call]. Do NOT use XML or any other format. Retry the same action now using the correct format.`
-	nativeWrongNameFormError = "tool name not recognized: tool names have the form plugin__action. " +
-		"Retry the same action now as a native tool call, using the tool's exact name as listed."
-)
-
-// recoveryHint returns the native-mode text when the model was offered its
-// tools natively, else the text-mode one.
-func recoveryHint(native bool, nativeText, text string) string {
-	if native {
-		return nativeText
-	}
-	return text
 }
 
 // resolveAllowedPlugins returns the set of plugin IDs allowed for the current profile.
@@ -4746,118 +4019,22 @@ func mapKeys(m map[string]bool) []string {
 	return keys
 }
 
-// appendStrippingHistoricalKC appends session messages to dst, stripping
-// [knowledge_context] blocks from historical user messages. The current
-// turn (the last user message in the slice) is exempted from the strip,
-// but that exemption is now a no-op for KC: knowledge is pull-only, so
-// the orchestrator already strips [knowledge_context] from the current
-// turn upstream (before the message is stored) — there is nothing left to
-// strip here. The exemption is kept harmless rather than removed so the
-// per-message dedup pass below still runs over the current turn unchanged.
-//
-// Historical strip is still applied as a fail-safe: any stray past-turn
-// [knowledge_context] block would otherwise accumulate across turns and
-// bloat the context window.
-//
-// Also deduplicates knowledge article plugin outputs: when ask_knowledge
-// returns the same MCP server instructions block repeatedly (~5KB each),
-// subsequent occurrences are replaced with a short stub to save context.
-// Dedup applies to all user messages including the current turn.
-func appendStrippingHistoricalKC(dst []provider.Message, msgs []provider.Message) []provider.Message {
-	seenKnowledge := make(map[uint64]bool)
-	seenToolResults := make(map[uint64]bool)
-	// Identify the current-turn user message. Native-tools mode stores tool
-	// results as RoleTool, so the last RoleUser is always the real user
-	// question. Text-tools mode wraps tool results as RoleUser with a
-	// "[plugin_output]" prefix; skip those so we land on the actual user
-	// message that the preparer enriched with [knowledge_context].
+func stripPastKnowledgeContext(msgs []provider.Message) []provider.Message {
+	out := make([]provider.Message, 0, len(msgs))
 	lastUserIdx := -1
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role != provider.RoleUser {
-			continue
+		if msgs[i].Role == provider.RoleUser {
+			lastUserIdx = i
+			break
 		}
-		if strings.HasPrefix(strings.TrimSpace(msgs[i].Content), "[plugin_output]") {
-			continue
-		}
-		lastUserIdx = i
-		break
 	}
 	for i, m := range msgs {
-		if m.Role == provider.RoleUser {
-			if i != lastUserIdx {
-				stripped := stripKnowledgeContext(m.Content)
-				m.Content = stripped
-			}
-			// Deduplicate knowledge article plugin outputs.
-			m = deduplicateKnowledgeOutput(m, seenKnowledge)
-			// Deduplicate large repeated tool results (>1KB).
-			m = deduplicateLargeToolResult(m, seenToolResults)
+		if m.Role == provider.RoleUser && i != lastUserIdx {
+			m.Content = stripKnowledgeContext(m.Content)
 		}
-		dst = append(dst, m)
+		out = append(out, m)
 	}
-	return dst
-}
-
-// deduplicateLargeToolResult replaces repeated large plugin output blocks
-// (>1KB) with a stub. This catches duplicate tool results when the same
-// tool is called multiple times with the same result (e.g. list-items
-// called twice in a conversation).
-func deduplicateLargeToolResult(m provider.Message, seen map[uint64]bool) provider.Message {
-	const openTag = "[plugin_output]"
-	const closeTag = "[/plugin_output]"
-	const minSize = 1024 // only deduplicate blocks >1KB
-	if !strings.Contains(m.Content, openTag) {
-		return m
-	}
-	start := strings.Index(m.Content, openTag)
-	end := strings.LastIndex(m.Content, closeTag)
-	if start < 0 || end < 0 || end <= start {
-		return m
-	}
-	body := m.Content[start+len(openTag) : end]
-	if len(body) < minSize {
-		return m // too small to bother deduplicating
-	}
-	h := fnv64a(body)
-	if !seen[h] {
-		seen[h] = true
-		return m
-	}
-	replaced := m.Content[:start] +
-		"[plugin_output]\n(Same tool result as a previous call — see above.)\n[/plugin_output]" +
-		m.Content[end+len(closeTag):]
-	m.Content = strings.TrimSpace(replaced)
-	return m
-}
-
-// deduplicateKnowledgeOutput replaces repeated knowledge article plugin
-// outputs with a short stub. Each unique knowledge block is kept on first
-// occurrence; subsequent identical blocks are replaced to save context.
-func deduplicateKnowledgeOutput(m provider.Message, seen map[uint64]bool) provider.Message {
-	const marker = "## Knowledge Articles"
-	const openTag = "[plugin_output]"
-	const closeTag = "[/plugin_output]"
-	if !strings.Contains(m.Content, marker) {
-		return m
-	}
-	// Extract the knowledge section between [plugin_output] tags.
-	start := strings.Index(m.Content, openTag)
-	end := strings.LastIndex(m.Content, closeTag)
-	if start < 0 || end < 0 || end <= start {
-		return m
-	}
-	body := m.Content[start+len(openTag) : end]
-	h := fnv64a(body)
-	if !seen[h] {
-		seen[h] = true
-		return m
-	}
-	// Replace duplicate knowledge output with a short stub.
-	replaced := m.Content[:start] +
-		"[plugin_output]\n(Same knowledge articles as a previous lookup — see above.)\n[/plugin_output]" +
-		m.Content[end+len(closeTag):]
-	m.Content = strings.TrimSpace(replaced)
-	return m
+	return out
 }
 
 // Hidden notes and compaction summaries are stored as role=user but are not the user's words.
@@ -4938,18 +4115,6 @@ func lastAssistantMessage(messages []provider.Message) string {
 		}
 	}
 	return ""
-}
-
-// fnv64a computes a fast FNV-1a hash for deduplication.
-func fnv64a(s string) uint64 {
-	const offset64 = 14695981039346656037
-	const prime64 = 1099511628211
-	h := uint64(offset64)
-	for i := 0; i < len(s); i++ {
-		h ^= uint64(s[i])
-		h *= prime64
-	}
-	return h
 }
 
 // permissionCheckerImpl invokes the permission plugin with action "check" and args actor, plugin.

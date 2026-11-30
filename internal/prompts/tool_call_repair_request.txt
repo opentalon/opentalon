@@ -1,0 +1,6 @@
+{{tool}}
+Failed arguments:
+{{args}}
+
+Error:
+{{error}}

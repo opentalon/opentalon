@@ -93,7 +93,7 @@ func budgetOrch(llm LLMClient, opts OrchestratorOpts) (*Orchestrator, *state.Ses
 	sessions.Create(state.SessionParams{ID: "s1"})
 	sessions.Create(state.SessionParams{ID: "s2"})
 	opts.DefaultModel = budgetDefault
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, NewToolRegistry(),
+	orch := NewWithRules(llm, NewToolRegistry(),
 		state.NewMemoryStore(""), sessions, opts)
 	return orch, sessions
 }

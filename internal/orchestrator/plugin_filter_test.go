@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/opentalon/opentalon/internal/profile"
+	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 )
 
@@ -58,7 +59,6 @@ func newFilterOrch(reg *ToolRegistry, lookup GroupPluginLookup) *Orchestrator {
 	sess := state.NewSessionStore("")
 	return NewWithRules(
 		&fakeLLM{responses: []string{"done"}},
-		&fakeParser{parseFn: func(_ string) []ToolCall { return nil }},
 		reg, mem, sess,
 		OrchestratorOpts{GroupPluginLookup: lookup},
 	)
@@ -300,7 +300,7 @@ func TestSystemPrompt_StrictMode_OnlyListedPluginsVisible(t *testing.T) {
 	sess.Create(state.SessionParams{ID: "s-prompt"})
 
 	llm := &capturingLLM{responses: []string{"done"}}
-	o := NewWithRules(llm, &fakeParser{parseFn: func(_ string) []ToolCall { return nil }},
+	o := NewWithRules(llm,
 		reg, mem, sess, OrchestratorOpts{})
 
 	p := &profile.Profile{EntityID: "u1", Plugins: []string{"mymcp"}}
@@ -351,8 +351,7 @@ func TestExecute_StrictMode_GuardNotInWhoAmI_StillRuns(t *testing.T) {
 	sess.Create(state.SessionParams{ID: "s-guard"})
 
 	llm := &capturingLLM{responses: []string{"done"}}
-	parser := &fakeParser{parseFn: func(_ string) []ToolCall { return nil }}
-	o := NewWithRules(llm, parser, reg, mem, sess, OrchestratorOpts{
+	o := NewWithRules(llm, reg, mem, sess, OrchestratorOpts{
 		ContentPreparers: []ContentPreparerEntry{
 			{Plugin: "xss-guard", Action: "check", Guard: true},
 		},
@@ -384,7 +383,7 @@ func TestSystemPrompt_StrictMode_MCPAliasVisible(t *testing.T) {
 	sess.Create(state.SessionParams{ID: "s-alias"})
 
 	llm := &capturingLLM{responses: []string{"done"}}
-	o := NewWithRules(llm, &fakeParser{parseFn: func(_ string) []ToolCall { return nil }},
+	o := NewWithRules(llm,
 		reg, mem, sess, OrchestratorOpts{})
 
 	// WhoAmI says plugins=["jira"] — which is an alias for "mcp".
@@ -418,7 +417,7 @@ func TestExecute_StrictMode_MCPAlias_ToolCallAllowed(t *testing.T) {
 	}}
 	_ = reg.Register(PluginCapability{
 		Name:    "mcp",
-		Actions: []Action{{Name: "search_issues", Description: "Search"}},
+		Actions: []Action{alwaysIncluded(Action{Name: "search_issues", Description: "Search"})},
 	}, mcpExec)
 	_ = reg.RegisterAlias("jira", "mcp")
 
@@ -426,16 +425,11 @@ func TestExecute_StrictMode_MCPAlias_ToolCallAllowed(t *testing.T) {
 	sess := state.NewSessionStore("")
 	sess.Create(state.SessionParams{ID: "s-alias-exec"})
 
-	callNum := 0
-	llm := &capturingLLM{responses: []string{"[tool] jira.search_issues", "done"}}
-	parser := &fakeParser{parseFn: func(_ string) []ToolCall {
-		callNum++
-		if callNum == 1 {
-			return []ToolCall{{ID: "c1", Plugin: "jira", Action: "search_issues", FromLLM: true}}
-		}
-		return nil
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
+		callOf("c1", "jira__search_issues", nil),
+		{Content: "done"},
 	}}
-	o := NewWithRules(llm, parser, reg, mem, sess, OrchestratorOpts{})
+	o := NewWithRules(llm, reg, mem, sess, OrchestratorOpts{})
 
 	// WhoAmI: plugins=["jira"]
 	p := &profile.Profile{EntityID: "u1", Plugins: []string{"jira"}}
@@ -466,16 +460,11 @@ func TestExecute_StrictMode_BlocksUnlistedPlugin(t *testing.T) {
 	sess := state.NewSessionStore("")
 	sess.Create(state.SessionParams{ID: "s-block"})
 
-	callNum := 0
-	llm := &capturingLLM{responses: []string{"[tool] public.go", "done"}}
-	parser := &fakeParser{parseFn: func(_ string) []ToolCall {
-		callNum++
-		if callNum == 1 {
-			return []ToolCall{{ID: "c1", Plugin: "public", Action: "go", FromLLM: true}}
-		}
-		return nil
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
+		callOf("c1", "public__go", nil),
+		{Content: "done"},
 	}}
-	o := NewWithRules(llm, parser, reg, mem, sess, OrchestratorOpts{})
+	o := NewWithRules(llm, reg, mem, sess, OrchestratorOpts{})
 
 	// Only mymcp is allowed; "public" has no AllowedGroups but must be blocked in strict mode.
 	p := &profile.Profile{EntityID: "u1", Plugins: []string{"mymcp"}}

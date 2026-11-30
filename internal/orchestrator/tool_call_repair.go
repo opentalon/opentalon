@@ -125,12 +125,11 @@ func repairToolCall(ctx context.Context, llm LLMClient, timeout time.Duration, r
 	if req.PromptOverride != "" {
 		instructions = req.PromptOverride
 	}
-	var b strings.Builder
-	b.WriteString(req.ToolDefinition)
-	fmt.Fprintf(&b, "\nFailed arguments:\n%s\n", formatPendingArgs(req.FailedArgs))
-	fmt.Fprintf(&b, "\nError:\n%s\n", req.ErrorText)
+	// One pass, so a value that reads like a placeholder is kept as written.
+	message := strings.NewReplacer("{{tool}}", req.ToolDefinition, "{{args}}", formatPendingArgs(req.FailedArgs),
+		"{{error}}", req.ErrorText).Replace(prompts.ToolCallRepairRequest) + "\n"
 	if req.ApprovedPrompt != "" {
-		fmt.Fprintf(&b, "\nThe user approved this action as:\n%s\n", req.ApprovedPrompt)
+		message += "\n" + strings.ReplaceAll(prompts.ToolCallRepairApproved, "{{prompt}}", req.ApprovedPrompt) + "\n"
 	}
 	// Keep this call FAST, mirroring classifyConfirmation: cap output and dial
 	// reasoning to low so a reasoning model can't blow the short repair timeout.
@@ -138,7 +137,7 @@ func repairToolCall(ctx context.Context, llm LLMClient, timeout time.Duration, r
 		Model: req.Model,
 		Messages: []provider.Message{
 			{Role: provider.RoleSystem, Content: instructions},
-			{Role: provider.RoleUser, Content: b.String()},
+			{Role: provider.RoleUser, Content: message},
 		},
 		MaxTokens:       repairMaxTokens,
 		ReasoningEffort: "low",
@@ -205,21 +204,14 @@ func isRepairableToolResult(r ToolResult) bool {
 	return r.ArgsInvalid && r.Error != ""
 }
 
-// resolveAction returns the declared Action for plugin/action, mirroring
-// executeCall's lookup: exact name first, then the LLM-mangling
-// normalizations from actionNameCandidates. nil when unresolvable.
 func (o *Orchestrator) resolveAction(pluginName, actionName string) *Action {
 	cap, ok := o.registry.GetCapability(pluginName)
 	if !ok {
 		return nil
 	}
-	names := []string{actionName}
-	names = append(names, actionNameCandidates(pluginName, actionName)...)
-	for _, name := range names {
-		for i := range cap.Actions {
-			if cap.Actions[i].Name == name {
-				return &cap.Actions[i]
-			}
+	for i := range cap.Actions {
+		if cap.Actions[i].Name == actionName {
+			return &cap.Actions[i]
 		}
 	}
 	return nil

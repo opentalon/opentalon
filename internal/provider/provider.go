@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 )
 
 type Role string
@@ -53,9 +52,8 @@ type Message struct {
 	LoadedTools      []string `json:"-"`
 }
 
-// IsToolResult reports whether m is a tool result: a native RoleTool message or a text-format [plugin_output] user message.
 func IsToolResult(m Message) bool {
-	return m.Role == RoleTool || (m.Role == RoleUser && strings.Contains(m.Content, "[plugin_output]"))
+	return m.Role == RoleTool
 }
 
 // VisibilityHidden is the Message.Visibility value marking a turn that is fed
@@ -118,7 +116,7 @@ func (s SystemSegments) Join() string {
 type CompletionRequest struct {
 	Model           string           `json:"model"`
 	Messages        []Message        `json:"messages"`
-	Tools           []ToolDefinition `json:"tools,omitempty"` // native tool definitions; nil = text-based tool calling
+	Tools           []ToolDefinition `json:"tools,omitempty"`
 	MaxTokens       int              `json:"max_tokens,omitempty"`
 	Temperature     *float64         `json:"temperature,omitempty"`
 	Stream          bool             `json:"stream,omitempty"`
@@ -156,7 +154,7 @@ type CompletionResponse struct {
 	ID        string     `json:"id"`
 	Model     string     `json:"model"`
 	Content   string     `json:"content"`
-	ToolCalls []ToolCall `json:"tool_calls,omitempty"` // native tool calls from LLM; nil = check Content for text-based calls
+	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
 	// Thinking holds the response's thinking and redacted_thinking blocks as
 	// returned (Anthropic only), for the message that stores its tool calls.
 	Thinking []json.RawMessage `json:"thinking,omitempty"`

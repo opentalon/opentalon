@@ -1053,7 +1053,7 @@ func anthToolUseToToolCall(b anthContentBlock) ToolCall {
 				if k == "" || v == nil {
 					continue
 				}
-				args[k] = nativeArgToString(v)
+				args[k] = argToString(v)
 			}
 		}
 	}

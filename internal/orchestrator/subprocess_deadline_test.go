@@ -49,7 +49,7 @@ func deadlineTestOrch(llm LLMClient, opts OrchestratorOpts) *Orchestrator {
 		Actions: []Action{{Name: "wait"}},
 	}, &sleepExecutor{delay: 300 * time.Millisecond})
 	opts.Subprocess.Enabled = true
-	return NewWithRules(nativeLLM{llm}, DefaultParser, registry, state.NewMemoryStore(""), state.NewSessionStore(""), opts)
+	return NewWithRules(llm, registry, state.NewMemoryStore(""), state.NewSessionStore(""), opts)
 }
 
 func parallelTasksArg(n int) map[string]string {
@@ -243,7 +243,7 @@ func slowLayaOrch(t *testing.T, delay, callbackTimeout time.Duration) *Orchestra
 	}))
 	t.Cleanup(srv.Close)
 	reg := decideprovider.NewRegistry(decideprovider.NewLayaProvider("laya-slow", srv.URL, ""))
-	return NewWithRules(&fakeLLM{}, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
+	return NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
 		OrchestratorOpts{Deciders: reg, CallbackTimeout: callbackTimeout})
 }
 

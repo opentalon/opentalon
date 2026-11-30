@@ -259,7 +259,7 @@ All LLM system prompt text lives in `internal/prompts/*.txt` and is loaded via `
 
 ### Structural integration tests
 
-`internal/orchestrator/integration_test.go` (build tag `integration`) hits the real Anthropic API at temperature=0 and asserts structural properties: correct tool selection, no hallucinated plugins, no max-iteration breach, no parser errors. Run before a release:
+`internal/orchestrator/integration_test.go` (build tag `integration`) hits the real Anthropic API at temperature=0 and asserts structural properties: correct tool selection, no hallucinated plugins, no max-iteration breach, no empty answer. Run before a release:
 
 ```bash
 ANTHROPIC_API_KEY=<key> make test-structural

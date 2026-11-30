@@ -74,7 +74,7 @@ func TestWarmKnowledgeCatalogPutsTheCatalogIntoTheFirstPrompt(t *testing.T) {
 		}
 		sessions := state.NewSessionStore("")
 		sessions.Create(state.SessionParams{ID: "s1"})
-		return NewWithRules(&fakeLLM{}, &fakeParser{}, registry, state.NewMemoryStore(""), sessions,
+		return NewWithRules(&fakeLLM{}, registry, state.NewMemoryStore(""), sessions,
 			OrchestratorOpts{SyncActionsPlugin: "knowledge", SyncActionsAction: "sync"})
 	}
 	ctx := actor.WithSessionID(context.Background(), "s1")

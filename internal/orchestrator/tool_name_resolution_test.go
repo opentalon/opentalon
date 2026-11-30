@@ -1,25 +1,15 @@
 package orchestrator
 
-import "testing"
+import (
+	"context"
+	"strings"
+	"testing"
 
-// A bridged MCP server registers its tools under the "<server>__<tool>" action
-// name (e.g. "depot__list-persons"), and the orchestrator prefixes the plugin,
-// so the canonical FQN offered to the model is "depot__depot__list-persons".
-// gpt-oss-class models routinely mangle that name two ways at once — dropping a
-// prefix and/or typing "_" where the canonical carries "-":
-//
-//	depot__depot__list-persons  (canonical)
-//	depot__depot__list_persons  (underscore — the variant proven to trigger the bug)
-//	depot__list-persons         (one prefix dropped)
-//	depot__list_persons
-//	list-persons                (both prefixes dropped)
-//	list_persons
-//
-// toolfqn.Split turns each into (plugin="depot", action=<remainder>). Every one
-// must resolve back to the registered "depot__list-persons". The regression:
-// the pre-fix candidate generator ran ReplaceAll(action, "_", "-") across the
-// whole string, corrupting the "__" separator ("depot__list_persons" ->
-// "depot--list-persons") so the read-only flag was missed.
+	"github.com/opentalon/opentalon/internal/actor"
+	"github.com/opentalon/opentalon/internal/state"
+)
+
+// A bridged MCP server registers each tool as action "<server>__<tool>", so readAction repeats readServer.
 
 const (
 	readServer  = "depot"
@@ -27,7 +17,7 @@ const (
 	writeAction = "depot__assign-item"  // registered mutating action
 )
 
-func toolNameRegistry(t *testing.T) *ToolRegistry {
+func toolNameRegistry(t *testing.T, exec PluginExecutor) *ToolRegistry {
 	t.Helper()
 	reg := NewToolRegistry()
 	cap := PluginCapability{
@@ -37,89 +27,35 @@ func toolNameRegistry(t *testing.T) *ToolRegistry {
 			{Name: writeAction, ReadOnly: false},
 		},
 	}
-	if err := reg.Register(cap, &mockExecutor{}); err != nil {
+	if err := reg.Register(cap, exec); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	return reg
 }
 
-// contains reports whether want is one of the generated candidates.
-func contains(candidates []string, want string) bool {
-	for _, c := range candidates {
-		if c == want {
-			return true
-		}
+func TestIsActionReadOnly_MangledReadToolNotFound(t *testing.T) {
+	reg := toolNameRegistry(t, &mockExecutor{})
+	if !reg.IsActionReadOnly(readServer, readAction) {
+		t.Errorf("IsActionReadOnly(%q, %q) = false; want true (canonical read tool)", readServer, readAction)
 	}
-	return false
-}
-
-// TestActionNameCandidates_SeparatorSafe pins the pure candidate generator:
-// every mangled spelling must yield the registered "depot__list-persons", and
-// the "__" separator must never be corrupted into "--".
-func TestActionNameCandidates_SeparatorSafe(t *testing.T) {
-	// (plugin, action) as toolfqn.Split would hand them over.
-	mangled := []string{
-		"depot__list-persons",
-		"depot__list_persons", // the proven bug trigger
-		"list-persons",
-		"list_persons",
-	}
-	for _, action := range mangled {
-		got := actionNameCandidates(readServer, action)
-		if !contains(got, readAction) {
-			t.Errorf("actionNameCandidates(%q, %q) = %v; missing canonical %q",
-				readServer, action, got, readAction)
-		}
-		if contains(got, "depot--list-persons") {
-			t.Errorf("actionNameCandidates(%q, %q) = %v; leaked separator-corrupted form",
-				readServer, action, got)
-		}
-		for _, c := range got {
-			if c == "" {
-				t.Errorf("actionNameCandidates(%q, %q) produced an empty candidate", readServer, action)
-			}
-		}
-	}
-}
-
-// TestActionNameCandidates_NoDuplicates keeps the candidate set tidy (the fix
-// dedups; a caller iterating them should not re-check the same name).
-func TestActionNameCandidates_NoDuplicates(t *testing.T) {
-	got := actionNameCandidates(readServer, "depot__list_persons")
-	seen := map[string]bool{}
-	for _, c := range got {
-		if seen[c] {
-			t.Errorf("duplicate candidate %q in %v", c, got)
-		}
-		seen[c] = true
-	}
-}
-
-// TestIsActionReadOnly_ResolvesMangledReadTool is the end-to-end regression for
-// the confirmation defect: a pure read must be recognised as read-only under
-// EVERY mangled spelling, so the confirmation gate short-circuits and never
-// raises a spurious Approve/Reject prompt.
-func TestIsActionReadOnly_ResolvesMangledReadTool(t *testing.T) {
-	reg := toolNameRegistry(t)
 	for _, action := range []string{
-		"depot__list-persons",
-		"depot__list_persons", // proven bug trigger — pre-fix returned false here
+		"depot__list_persons",
 		"list-persons",
 		"list_persons",
 	} {
-		if !reg.IsActionReadOnly(readServer, action) {
-			t.Errorf("IsActionReadOnly(%q, %q) = false; want true (read tool mis-flagged as write)",
+		if reg.HasAction(readServer, action) {
+			t.Errorf("HasAction(%q, %q) = true; want false (lookups are exact)", readServer, action)
+		}
+		if reg.IsActionReadOnly(readServer, action) {
+			t.Errorf("IsActionReadOnly(%q, %q) = true; want false (an unknown name fails closed)",
 				readServer, action)
 		}
 	}
 }
 
-// TestIsActionReadOnly_WriteToolNeverReadOnly is the safety property: no
-// mangling of a MUTATING tool may ever resolve to read-only, which would let a
-// write skip the confirmation gate. Toggling "_"<->"-" can only rewrite a name
-// into the SAME tool's other spelling, never into a different tool.
+// Read-only actions run without confirmation, so no spelling of a write may resolve to read-only.
 func TestIsActionReadOnly_WriteToolNeverReadOnly(t *testing.T) {
-	reg := toolNameRegistry(t)
+	reg := toolNameRegistry(t, &mockExecutor{})
 	for _, action := range []string{
 		"depot__assign-item",
 		"depot__assign_item",
@@ -137,7 +73,7 @@ func TestIsActionReadOnly_WriteToolNeverReadOnly(t *testing.T) {
 // or plugin is treated as a potential write (false), never optimistically
 // read-only.
 func TestIsActionReadOnly_UnknownFailsClosed(t *testing.T) {
-	reg := toolNameRegistry(t)
+	reg := toolNameRegistry(t, &mockExecutor{})
 	cases := []struct{ plugin, action string }{
 		{readServer, "totally-unknown"},
 		{readServer, "depot__does-not-exist"},
@@ -148,5 +84,82 @@ func TestIsActionReadOnly_UnknownFailsClosed(t *testing.T) {
 			t.Errorf("IsActionReadOnly(%q, %q) = true; want false (unknown must fail closed)",
 				tc.plugin, tc.action)
 		}
+	}
+}
+
+const (
+	restServer       = "rest"
+	underscoreServer = "my_depot"
+)
+
+func hostCallOrchestrator(t *testing.T) (*Orchestrator, *recordingExecutor, context.Context) {
+	t.Helper()
+	exec := &recordingExecutor{}
+	reg := toolNameRegistry(t, exec)
+	for _, cap := range []PluginCapability{
+		{Name: restServer, Actions: []Action{{Name: "assign_item"}}},
+		{Name: underscoreServer, Actions: []Action{{Name: "my_depot__list-persons"}}},
+	} {
+		if err := reg.Register(cap, exec); err != nil {
+			t.Fatalf("register %s: %v", cap.Name, err)
+		}
+	}
+	sessions := state.NewSessionStore("")
+	sessions.Create(state.SessionParams{ID: "s1"})
+	orch := NewWithRules(&fakeLLM{}, reg, state.NewMemoryStore(""), sessions, OrchestratorOpts{})
+	return orch, exec, actor.WithSessionID(context.Background(), "s1")
+}
+
+var otherSpellings = []struct{ plugin, action, registered string }{
+	{readServer, "list-persons", readAction},
+	{readServer, "list_persons", readAction},
+	{readServer, "depot__list_persons", readAction},
+	{restServer, "assign-item", "assign_item"},
+	{underscoreServer, "my_depot__list_persons", "my_depot__list-persons"},
+	{underscoreServer, "list_persons", "my_depot__list-persons"},
+}
+
+func TestRunAction_HostCallRunsTheRegisteredAction(t *testing.T) {
+	exact := []struct{ plugin, action, registered string }{
+		{readServer, readAction, readAction},
+		{restServer, "assign_item", "assign_item"},
+	}
+	for _, tt := range append(exact, otherSpellings...) {
+		t.Run(tt.plugin+"/"+tt.action, func(t *testing.T) {
+			orch, exec, ctx := hostCallOrchestrator(t)
+			if _, err := orch.RunAction(ctx, tt.plugin, tt.action, map[string]string{}); err != nil {
+				t.Fatalf("RunAction(%q, %q) = %v; want it to run %q", tt.plugin, tt.action, err, tt.registered)
+			}
+			ran := exec.snapshot()
+			if len(ran) != 1 || ran[0].Plugin != tt.plugin || ran[0].Action != tt.registered {
+				t.Fatalf("RunAction(%q, %q) ran %+v; want one call of %q", tt.plugin, tt.action, ran, tt.registered)
+			}
+		})
+	}
+}
+
+func TestRunAction_HostCallToAnUnregisteredActionIsNotFound(t *testing.T) {
+	orch, exec, ctx := hostCallOrchestrator(t)
+	_, err := orch.RunAction(ctx, readServer, "list-items", map[string]string{})
+	if want := `action "list-items" not found in plugin "depot"`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("RunAction of an unregistered action = %v; want an error containing %q", err, want)
+	}
+	if ran := exec.snapshot(); len(ran) != 0 {
+		t.Errorf("an unregistered action must not run, ran %+v", ran)
+	}
+}
+
+func TestExecuteCall_ModelCallRunsOnlyUnderTheRegisteredName(t *testing.T) {
+	for _, tt := range otherSpellings {
+		t.Run(tt.plugin+"/"+tt.action, func(t *testing.T) {
+			orch, exec, ctx := hostCallOrchestrator(t)
+			res := orch.executeCall(ctx, ToolCall{ID: "c1", Plugin: tt.plugin, Action: tt.action, FromLLM: true})
+			if want := `action "` + tt.action + `" not found in plugin "` + tt.plugin + `"`; res.Error != want {
+				t.Fatalf("a model call of %q got %q; want %q", tt.action, res.Error, want)
+			}
+			if ran := exec.snapshot(); len(ran) != 0 {
+				t.Errorf("a model call under another spelling must not run, ran %+v", ran)
+			}
+		})
 	}
 }

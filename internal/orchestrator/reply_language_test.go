@@ -403,10 +403,10 @@ func TestRun_ApprovalSummaryKeepsTheProfileConfirmedLanguage(t *testing.T) {
 	registry := NewToolRegistry()
 	_ = registry.Register(PluginCapability{
 		Name:    "items",
-		Actions: []Action{native(Action{Name: "create", Description: "Create an item"})},
+		Actions: []Action{alwaysIncluded(Action{Name: "create", Description: "Create an item"})},
 	}, exec)
 	_ = registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
+	orch := NewWithRules(llm, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check"}})
 	ctx := profile.WithProfile(context.Background(), &profile.Profile{ChannelID: "web", Language: "en"})
 	const pinned = "## Reply language\nReply in English."
@@ -461,7 +461,7 @@ func TestRun_FirstTurnProfileLanguageConfirmsUnsureDetection(t *testing.T) {
 			llm := &segmentsTestLLM{}
 			sessions := state.NewSessionStore("")
 			sessions.Create(state.SessionParams{ID: "s1"})
-			orch := NewWithRules(llm, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{})
+			orch := NewWithRules(llm, NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 			ctx := profile.WithProfile(context.Background(), &profile.Profile{ChannelID: "web", Language: tc.language})
 			if _, err := orch.Run(ctx, "s1", "How do I create a new item?"); err != nil {
 				t.Fatal(err)
@@ -563,7 +563,7 @@ func TestRun_HiddenTurnProfileLanguageConfirmsHistory(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			orch := NewWithRules(llm, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{})
+			orch := NewWithRules(llm, NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 			ctx := profile.WithProfile(context.Background(), &profile.Profile{ChannelID: "web", Language: "en"})
 			ctx = actor.WithVisibility(ctx, provider.VisibilityHidden)
 			if _, err := orch.Run(ctx, "s1", "[system] Automated update on the background job. Outcome: completed."); err != nil {

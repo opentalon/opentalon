@@ -121,13 +121,15 @@ models:
       base_url: ` + def.URL + `
       models:
         - id: default-model
-          features: [reasoning]
+          features: [reasoning, tools]
         - id: other-model
+          features: [tools]
     backup:
       api: openai-completions
       base_url: ` + backup.URL + `
       models:
         - id: backup-model
+          features: [tools]
     anthropic:
       api: anthropic-messages
       base_url: ` + anth.URL + `
@@ -135,10 +137,12 @@ models:
       prompt_cache: true
       models:
         - id: claude-x
+          features: [tools]
           thinking: adaptive
           reasoning_effort: medium
           cost: {input: 2.00, output: 10.00, cache_write: 2.50, cache_read: 0.20}
         - id: claude-plain
+          features: [tools]
 routing:
   primary: primary/default-model
   fallbacks: ` + setup.fallbacks + `
@@ -158,7 +162,7 @@ routing:
 					opts.OnStreamChunk = func(context.Context, string, bool) {}
 				}
 				orch := orchestrator.NewWithRules(&defaultModelClient{provider: prov, model: defaultModel},
-					orchestrator.DefaultParser, orchestrator.NewToolRegistry(), state.NewMemoryStore(""), sessions, opts)
+					orchestrator.NewToolRegistry(), state.NewMemoryStore(""), sessions, opts)
 				ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "e1", Model: tc.model})
 				if tc.effort != "" {
 					ctx = actor.WithReasoningEffort(ctx, tc.effort)
@@ -326,12 +330,14 @@ models:
       base_url: ` + def.URL + `
       models:
         - id: default-model
+          features: [tools]
     anthropic:
       api: anthropic-messages
       base_url: ` + anth.URL + `
       api_key: "${OPENTALON_TEST_PROFILE_MODEL_UNSET_KEY}"
       models:
         - id: claude-x
+          features: [tools]
 routing:
   primary: primary/default-model
 `))
@@ -346,7 +352,7 @@ routing:
 			sessions := state.NewSessionStore("")
 			sessions.Create(state.SessionParams{ID: "s1"})
 			orch := orchestrator.NewWithRules(&defaultModelClient{provider: prov, model: defaultModel},
-				orchestrator.DefaultParser, orchestrator.NewToolRegistry(), state.NewMemoryStore(""), sessions,
+				orchestrator.NewToolRegistry(), state.NewMemoryStore(""), sessions,
 				orchestrator.OrchestratorOpts{EventSink: sink, SessionTitlesEnabled: true})
 			ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "e1", Model: tc.model})
 

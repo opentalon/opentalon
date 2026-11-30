@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/opentalon/opentalon/internal/actor"
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 	"github.com/opentalon/opentalon/internal/state/store/events"
@@ -63,31 +64,6 @@ func (a confirmOnly) Execute(_ context.Context, call ToolCall) ToolResult {
 	return ToolResult{CallID: call.ID, Content: fmt.Sprintf(`{"requires_confirmation":%t,"confirm_before_step":0}`, need)}
 }
 
-// checkGateParser parses each line of a text-mode response: "LOAD" loads
-// p__tag and p__plain, "CALL <plugin> <action> [<name>]" calls the action,
-// with the id c<n> for the n-th line. A response without either is the
-// model's answer.
-func checkGateParser() *fakeParser {
-	return &fakeParser{parseFn: func(response string) []ToolCall {
-		var calls []ToolCall
-		for i, line := range strings.Split(response, "\n") {
-			f := strings.Fields(line)
-			switch {
-			case len(f) == 1 && f[0] == "LOAD":
-				calls = append(calls, ToolCall{ID: fmt.Sprintf("c%d", i+1), Plugin: metaPluginName, Action: metaLoadTools,
-					Args: map[string]string{"names": "p__tag,p__plain"}})
-			case len(f) >= 3 && f[0] == "CALL":
-				c := ToolCall{ID: fmt.Sprintf("c%d", i+1), Plugin: f[1], Action: f[2]}
-				if len(f) > 3 {
-					c.Args = map[string]string{"name": f[3]}
-				}
-				calls = append(calls, c)
-			}
-		}
-		return calls
-	}}
-}
-
 // checkGateOrch builds an orchestrator over the plugin p, run by exec: tag
 // declares a check and has the session id injected, plain is a write without
 // a check declaration and look a read that declares one. The plugin locked
@@ -126,7 +102,7 @@ func checkGateOrch(t *testing.T, exec, conf PluginExecutor, always bool, llm LLM
 	opts.EventSink = sink
 	opts.Confirmation.Plugin, opts.Confirmation.Action = "conf", "check"
 	opts.PermissionChecker = stubPermissionChecker{denied: "locked"}
-	orch := NewWithRules(llm, checkGateParser(), registry, state.NewMemoryStore(""), sessions, opts)
+	orch := NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, opts)
 	return orch, sessions, sink
 }
 
@@ -147,7 +123,6 @@ func toolEventsOf(t *testing.T, sink *recordingEventSink) ([]string, []emit.Even
 	return lines, evs
 }
 
-// exchangeRows returns the session's text-mode call and result rows.
 func exchangeRows(t *testing.T, sessions *state.SessionStore) []string {
 	t.Helper()
 	s, err := sessions.Get("s1")
@@ -156,8 +131,11 @@ func exchangeRows(t *testing.T, sessions *state.SessionStore) []string {
 	}
 	var rows []string
 	for _, m := range s.Messages {
-		if strings.HasPrefix(m.Content, "[tool_call]") || strings.HasPrefix(m.Content, "[plugin_output]") {
-			rows = append(rows, m.Content)
+		for _, c := range m.ToolCalls {
+			rows = append(rows, fmt.Sprintf("call %s %s %v", c.ID, c.Name, c.Arguments))
+		}
+		if m.Role == provider.RoleTool {
+			rows = append(rows, fmt.Sprintf("result %s %s", m.ToolCallID, m.Content))
 		}
 	}
 	return rows
@@ -217,11 +195,12 @@ func TestCheckGate_AgentLoopOutcomes(t *testing.T) {
 			if tc.check != nil {
 				exec = checker
 			}
-			responses := []string{"CALL p tag A", "Shall I tag A?", "Tagged A."}
+			tagA := callOf("c1", "p__tag", map[string]string{"name": "A"})
+			rounds := []provider.CompletionResponse{tagA, {Content: "Shall I tag A?"}, {Content: "Tagged A."}}
 			if tc.refused {
-				responses = []string{"CALL p tag A", "I cannot tag A: the name is taken."}
+				rounds = []provider.CompletionResponse{tagA, {Content: "I cannot tag A: the name is taken."}}
 			}
-			orch, sessions, sink := checkGateOrch(t, exec, nil, false, &fakeLLM{responses: responses}, OrchestratorOpts{})
+			orch, sessions, sink := checkGateOrch(t, exec, nil, true, &scriptedLLM{rounds: rounds}, OrchestratorOpts{})
 			if tc.name == "deadline" {
 				orch.guard.Timeout = 20 * time.Millisecond
 			}
@@ -254,8 +233,8 @@ func TestCheckGate_AgentLoopOutcomes(t *testing.T) {
 					t.Errorf("a refused call must not be executed, ran %+v", ran)
 				}
 				want := []string{
-					formatToolCallMessage(ToolCall{Plugin: "p", Action: "tag", Args: issued}),
-					orch.guard.WrapContent(ToolResult{Error: takenMessage}),
+					fmt.Sprintf("call c1 p__tag %v", issued),
+					"result c1 error: " + takenMessage,
 				}
 				if rows := exchangeRows(t, sessions); !reflect.DeepEqual(rows, want) {
 					t.Errorf("the history must pair the call with its refusal, got %q, want %q", rows, want)
@@ -297,8 +276,9 @@ func TestCheckGate_TurnCancelledDuringCheck(t *testing.T) {
 		<-ctx.Done()
 		return CheckResult{}, ctx.Err()
 	}}
-	orch, sessions, sink := checkGateOrch(t, exec, nil, false,
-		&fakeLLM{responses: []string{"CALL p tag A", "Shall I tag A?"}}, OrchestratorOpts{})
+	orch, sessions, sink := checkGateOrch(t, exec, nil, true, &scriptedLLM{rounds: []provider.CompletionResponse{
+		callOf("c1", "p__tag", map[string]string{"name": "A"}), {Content: "Shall I tag A?"},
+	}}, OrchestratorOpts{})
 
 	res, err := orch.Run(ctx, "s1", "tag A")
 	if !errors.Is(err, context.Canceled) {
@@ -321,7 +301,6 @@ func TestCheckGate_TurnCancelledDuringCheck(t *testing.T) {
 // A refused check is not repaired, an identical repeat of it is neither run
 // nor checked again, it counts as a failed call within the turn but not
 // toward the tool's demotion, and the plugin-call observer leaves it out.
-// Native mode: there a result row does not count as a new turn.
 func TestCheckGate_RefusedCheckMarks(t *testing.T) {
 	exec := &checkingExecutor{check: refuseTaken}
 	observer := &fakeObserver{}
@@ -330,7 +309,7 @@ func TestCheckGate_RefusedCheckMarks(t *testing.T) {
 			{ID: id, Name: "p__tag", Arguments: map[string]string{"name": name}},
 		}}
 	}
-	llm := &scriptedNativeLLM{rounds: []provider.CompletionResponse{
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		tagCall("n1", "A"), tagCall("n2", "A"), tagCall("n3", "B"), {Content: "Both names are taken."},
 	}}
 	orch, _, sink := checkGateOrch(t, exec, nil, true, llm, OrchestratorOpts{
@@ -388,30 +367,35 @@ func TestCheckGate_RefusedCheckMarks(t *testing.T) {
 // write tool, a refusal followed by the model's question ends the turn without
 // the completion guard's nudge, as does a refusal after an executed write.
 func TestCheckGate_RefusedCheckLeavesTheCompletionGuardQuiet(t *testing.T) {
-	question := "Which name should I use instead?"
+	question := provider.CompletionResponse{Content: "Which name should I use instead?"}
+	load := callOf("c1", "_meta__load_tools", map[string]string{"names": "p__tag,p__plain"})
 	for _, tc := range []struct {
-		name      string
-		responses []string
-		ran       int
+		name   string
+		rounds []provider.CompletionResponse
+		ran    int
 	}{
-		{"refused after loading the tool", []string{"LOAD", "CALL p tag A", question}, 0},
-		{"refused after an executed write", []string{"LOAD", "CALL p plain X", "CALL p tag A", question}, 1},
+		{"refused after loading the tool", []provider.CompletionResponse{
+			load, callOf("c2", "p__tag", map[string]string{"name": "A"}), question,
+		}, 0},
+		{"refused after an executed write", []provider.CompletionResponse{
+			load, callOf("c2", "p__plain", map[string]string{"name": "X"}), callOf("c3", "p__tag", map[string]string{"name": "A"}), question,
+		}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exec := &checkingExecutor{check: refuseTaken}
-			llm := &capturingLLM{responses: tc.responses}
+			llm := &scriptedLLM{rounds: tc.rounds}
 			orch, _, _ := checkGateOrch(t, exec, confirmOnly("tag"), false, llm, OrchestratorOpts{})
 
 			res, err := orch.Run(context.Background(), "s1", "tag A")
 			if err != nil {
 				t.Fatalf("Run: %v", err)
 			}
-			if res.Response != question || llm.callCount != len(tc.responses) {
-				t.Errorf("the question must end the turn without a nudge round, got %q after %d rounds", res.Response, llm.callCount)
+			if res.Response != question.Content || llm.calls != len(tc.rounds) {
+				t.Errorf("the question must end the turn without a nudge round, got %q after %d rounds", res.Response, llm.calls)
 			}
 			for _, req := range llm.requests {
 				for _, m := range req.Messages {
-					if m.Content == phantomCompletionNudge {
+					if m.Content == prompts.OrchestratorPhantomCompletion {
 						t.Fatal("the completion guard must not nudge after a refused check")
 					}
 				}
@@ -433,11 +417,12 @@ func TestCheckGate_AmendedCallRefusedByItsCheck(t *testing.T) {
 		}
 		return CheckResult{Verdict: CheckPassed}, nil
 	}}
-	llm := &fakeLLM{responses: []string{
-		"CALL p tag A", "Shall I tag A?",
-		`{"decision":"amend","requests_change":true,"reason":"use B"}`, "CALL p tag B", "B is taken too. Which name should I use?",
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
+		callOf("c1", "p__tag", map[string]string{"name": "A"}), {Content: "Shall I tag A?"},
+		{Content: `{"decision":"amend","requests_change":true,"reason":"use B"}`},
+		callOf("c2", "p__tag", map[string]string{"name": "B"}), {Content: "B is taken too. Which name should I use?"},
 	}}
-	orch, sessions, sink := checkGateOrch(t, exec, nil, false, llm, OrchestratorOpts{Confirmation: ConfirmationConfig{ClassifierEnabled: true}})
+	orch, sessions, sink := checkGateOrch(t, exec, nil, true, llm, OrchestratorOpts{Confirmation: ConfirmationConfig{ClassifierEnabled: true}})
 
 	if first, err := orch.Run(context.Background(), "s1", "tag A"); err != nil || first.Metadata["type"] != "confirmation" {
 		t.Fatalf("the first call must be confirmed, got %+v, %v", first, err)
@@ -472,7 +457,7 @@ func TestCheckGate_AmendedCallRefusedByItsCheck(t *testing.T) {
 // and the sibling asks and is pending.
 func TestCheckGate_RefusedCheckNextToASiblingQuestion(t *testing.T) {
 	exec := &checkingExecutor{check: refuseTaken}
-	llm := &scriptedNativeLLM{rounds: []provider.CompletionResponse{
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
 		{Content: "Doing both.", ToolCalls: []provider.ToolCall{
 			{ID: "n1", Name: "p__tag", Arguments: map[string]string{"name": "A"}},
 			{ID: "n2", Name: "p__plain", Arguments: map[string]string{"name": "X"}},
@@ -520,8 +505,9 @@ func TestCheckGate_RefusedCheckNextToASiblingQuestion(t *testing.T) {
 // permission check) is answered with that refusal: no check, no question.
 func TestCheckGate_PermissionDenialAnsweredWithoutCheck(t *testing.T) {
 	exec := &checkingExecutor{check: verdictOf(CheckResult{Verdict: CheckPassed}, nil)}
-	orch, sessions, sink := checkGateOrch(t, exec, nil, false,
-		&fakeLLM{responses: []string{"CALL locked open", "You may not open it."}}, OrchestratorOpts{})
+	orch, sessions, sink := checkGateOrch(t, exec, nil, false, &scriptedLLM{rounds: []provider.CompletionResponse{
+		callOf("c1", "locked__open", nil), {Content: "You may not open it."},
+	}}, OrchestratorOpts{})
 
 	res, err := orch.Run(actor.WithActor(context.Background(), "user:alice"), "s1", "open it")
 	if err != nil {
@@ -543,16 +529,20 @@ func TestCheckGate_PermissionDenialAnsweredWithoutCheck(t *testing.T) {
 // checked: the write asks as before, the read runs without a question.
 func TestCheckGate_ActionsNeverChecked(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		responses []string
-		asks      bool
+		name   string
+		rounds []provider.CompletionResponse
+		asks   bool
 	}{
-		{"write without a declaration", []string{"CALL p plain X", "Shall I write X?"}, true},
-		{"read-only action with a declaration", []string{"CALL p look", "Here it is."}, false},
+		{"write without a declaration", []provider.CompletionResponse{
+			callOf("c1", "p__plain", map[string]string{"name": "X"}), {Content: "Shall I write X?"},
+		}, true},
+		{"read-only action with a declaration", []provider.CompletionResponse{
+			callOf("c1", "p__look", nil), {Content: "Here it is."},
+		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exec := &checkingExecutor{check: refuseTaken}
-			orch, _, _ := checkGateOrch(t, exec, nil, false, &fakeLLM{responses: tc.responses}, OrchestratorOpts{})
+			orch, _, _ := checkGateOrch(t, exec, nil, true, &scriptedLLM{rounds: tc.rounds}, OrchestratorOpts{})
 
 			res, err := orch.Run(context.Background(), "s1", "go")
 			if err != nil {

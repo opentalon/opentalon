@@ -119,7 +119,6 @@ func TestBuildPromptSectionCustomMarked(t *testing.T) {
 
 func TestRulesInjectedIntoSystemPrompt(t *testing.T) {
 	llm := &fakeLLM{responses: []string{"Hello!"}}
-	parser := &fakeParser{parseFn: func(string) []ToolCall { return nil }}
 
 	registry := NewToolRegistry()
 	memory := state.NewMemoryStore("")
@@ -132,7 +131,7 @@ func TestRulesInjectedIntoSystemPrompt(t *testing.T) {
 		captured: &capturedMessages,
 	}
 
-	orch := NewWithRules(capturingLLM, parser, registry, memory, sessions, OrchestratorOpts{CustomRules: []string{"org-specific rule"}})
+	orch := NewWithRules(capturingLLM, registry, memory, sessions, OrchestratorOpts{CustomRules: []string{"org-specific rule"}})
 	_, err := orch.Run(context.Background(), "s1", "hello")
 	if err != nil {
 		t.Fatal(err)

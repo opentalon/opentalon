@@ -54,7 +54,7 @@ func newConcurrentOrch(t *testing.T, maxConcurrent int, llm LLMClient) (*Orchest
 	sessions := state.NewSessionStore("")
 	sessions.Create(state.SessionParams{ID: "s1"})
 	sessions.Create(state.SessionParams{ID: "s2"})
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry, memory, sessions,
+	orch := NewWithRules(llm, registry, memory, sessions,
 		OrchestratorOpts{MaxConcurrentSessions: maxConcurrent})
 	return orch, "s1", "s2"
 }
@@ -226,7 +226,7 @@ func TestConcurrencySessionLockCleanup(t *testing.T) {
 		sessions.Create(state.SessionParams{ID: string(rune('a' + i))})
 	}
 
-	orch := NewWithRules(&immediateLLM{resp: "ok"}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+	orch := NewWithRules(&immediateLLM{resp: "ok"},
 		registry, memory, sessions, OrchestratorOpts{MaxConcurrentSessions: 5})
 
 	var wg sync.WaitGroup

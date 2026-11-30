@@ -28,23 +28,17 @@ func (l *scriptedUsageLLM) Complete(_ context.Context, _ *provider.CompletionReq
 	return &resp, nil
 }
 
-// callOn returns a parser that reads a response equal to content as a call to
-// gitlab.analyze_code and any other response as the final answer.
-func callOn(content string) *fakeParser {
-	return &fakeParser{parseFn: func(response string) []ToolCall {
-		if response == content {
-			return []ToolCall{{ID: "call_1", Plugin: "gitlab", Action: "analyze_code"}}
-		}
-		return nil
-	}}
+func usageTestCall() []provider.ToolCall {
+	return []provider.ToolCall{{ID: "call_1", Name: "gitlab__analyze_code"}}
 }
 
 func TestRunRecordsTheSumOfTheProviderCosts(t *testing.T) {
 	llm := &scriptedUsageLLM{responses: []provider.CompletionResponse{
-		{Content: "call", Model: "m", Usage: provider.Usage{InputTokens: 1000, OutputTokens: 20, CacheReadTokens: 800, InputCost: 0.25, OutputCost: 0.125}},
+		{ToolCalls: usageTestCall(), Model: "m", Usage: provider.Usage{InputTokens: 1000, OutputTokens: 20, CacheReadTokens: 800, InputCost: 0.25, OutputCost: 0.125}},
 		{Content: "done", Model: "m", Usage: provider.Usage{InputTokens: 1100, OutputTokens: 30, CacheReadTokens: 900, InputCost: 0.5, OutputCost: 1}},
 	}}
-	orch, sessID := setupOrchestrator(llm, callOn("call"))
+	orch, sessID := setupOrchestrator(llm)
+	alwaysIncludePlugins(t, orch, "gitlab")
 	usage := &usageSpy{}
 	orch.usageRecorder = usage
 
@@ -58,17 +52,18 @@ func TestRunRecordsTheSumOfTheProviderCosts(t *testing.T) {
 	}
 }
 
-// TestRunOnOpenAICompatibleRecordsCostAsBefore checks a two-round turn on the
-// OpenAI-compatible provider, plain and streaming, against the figure the
-// usage recorder computed before the provider returned costs: the turn's
-// tokens times the model's price.
+// Chat-loop requests carry tools, and the orchestrator never streams a request with tools.
 func TestRunOnOpenAICompatibleRecordsCostAsBefore(t *testing.T) {
 	price := provider.ModelCost{Input: 2, Output: 8}
 	// Multiples of 15625 (1e6/64) keep every cost exact in floating point.
 	rounds := []struct {
-		content string
-		in, out int
-	}{{"call", 31250, 15625}, {"done", 46875, 15625}}
+		message, finish string
+		in, out         int
+	}{
+		{`{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function",` +
+			`"function":{"name":"gitlab__analyze_code","arguments":"{}"}}]}`, "tool_calls", 31250, 15625},
+		{`{"role":"assistant","content":"done"}`, "stop", 46875, 15625},
+	}
 
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
@@ -88,21 +83,18 @@ func TestRunOnOpenAICompatibleRecordsCostAsBefore(t *testing.T) {
 				}
 				mu.Unlock()
 				if req.Stream {
-					w.Header().Set("Content-Type", "text/event-stream")
-					_, _ = fmt.Fprintf(w, "data: {\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":%q}}]}\n\n", round.content)
-					_, _ = io.WriteString(w, "data: {\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
-					_, _ = fmt.Fprintf(w, "data: {\"model\":\"m\",\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":%d}}\n\n", round.in, round.out)
-					_, _ = io.WriteString(w, "data: [DONE]\n\n")
+					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = fmt.Fprintf(w, `{"model":"m","choices":[{"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],`+
-					`"usage":{"prompt_tokens":%d,"completion_tokens":%d}}`, round.content, round.in, round.out)
+				_, _ = fmt.Fprintf(w, `{"model":"m","choices":[{"message":%s,"finish_reason":%q}],`+
+					`"usage":{"prompt_tokens":%d,"completion_tokens":%d}}`, round.message, round.finish, round.in, round.out)
 			}))
 			defer server.Close()
 
 			llm := provider.NewOpenAIProvider("oai", server.URL, "key", []provider.ModelInfo{{ID: "m", Cost: price}})
-			orch, sessID := setupOrchestrator(llm, callOn("call"))
+			orch, sessID := setupOrchestrator(llm)
+			alwaysIncludePlugins(t, orch, "gitlab")
 			usage := &usageSpy{}
 			orch.usageRecorder = usage
 			if stream {
@@ -110,8 +102,12 @@ func TestRunOnOpenAICompatibleRecordsCostAsBefore(t *testing.T) {
 			}
 
 			ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "ent1", Model: "oai/m"})
-			if _, err := orch.Run(ctx, sessID, "Analyze my code"); err != nil {
+			result, err := orch.Run(ctx, sessID, "Analyze my code")
+			if err != nil {
 				t.Fatal(err)
+			}
+			if len(result.ToolCalls) != 1 || result.Results[0].Error != "" {
+				t.Fatalf("the first round must run the gitlab call, got calls %+v results %+v", result.ToolCalls, result.Results)
 			}
 			in, out := rounds[0].in+rounds[1].in, rounds[0].out+rounds[1].out
 			want := usageCall{entityID: "ent1", sessionID: sessID, modelID: "m", in: in, out: out,
@@ -119,8 +115,8 @@ func TestRunOnOpenAICompatibleRecordsCostAsBefore(t *testing.T) {
 			mu.Lock()
 			calls, streamedCalls := n, streamed
 			mu.Unlock()
-			if stream && streamedCalls != len(rounds) || !stream && streamedCalls != 0 {
-				t.Fatalf("%d of %d model calls streamed", streamedCalls, calls)
+			if streamedCalls != 0 {
+				t.Fatalf("%d of %d model calls streamed, want none", streamedCalls, calls)
 			}
 			if calls != len(rounds) || len(usage.calls) != 1 || usage.calls[0] != want {
 				t.Fatalf("after %d model calls usage = %+v, want %+v", calls, usage.calls, want)

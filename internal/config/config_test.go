@@ -16,9 +16,19 @@ models:
     anthropic:
       api_key: "${ANTHROPIC_API_KEY}"
       api: anthropic-messages
+      models:
+        - id: claude-haiku-4
+          features: [tools]
+        - id: claude-sonnet-4
+          features: [tools]
+        - id: claude-opus-4-6
+          features: [tools]
     openai:
       api_key: "${OPENAI_API_KEY}"
       api: openai-completions
+      models:
+        - id: gpt-5.2
+          features: [tools]
     ovh:
       base_url: "${OVH_BASE_URL}"
       api_key: "${OVH_API_KEY}"
@@ -27,6 +37,7 @@ models:
         - id: gpt-oss-120b
           name: GPT OSS 120B
           reasoning: true
+          features: [tools]
           input: [text]
           context_window: 131072
           max_tokens: 131072
@@ -39,6 +50,7 @@ models:
       models:
         - id: llama3
           name: Llama 3 8B
+          features: [tools]
           input: [text]
           context_window: 8192
           cost:
@@ -1220,6 +1232,9 @@ models:
       api: openai-completions
       headers:
         X-Any: v
+      models:
+        - id: any-model
+          features: [tools]
   catalog:
     any-provider/any-model: {}
   deciders:
@@ -1285,9 +1300,11 @@ models:
     p:
       models:
         - id: a
+          features: [tools]
           cost: &cost
             input: 1
         - id: b
+          features: [tools]
           cost:
             <<: *cost
             output: 2
@@ -1368,6 +1385,9 @@ models:
     gateway:
       base_url: "https://llm.example.com/v1"
       api: openai-completions
+      models:
+        - id: m
+          features: [tools]
       headers:
         cf-access-token: "${LLM_ACCESS_TOKEN}"
         X-Prefix: "Token ${LLM_ACCESS_TOKEN}"
@@ -1375,6 +1395,9 @@ models:
         X-Literal: "plain"
     plain:
       api: openai-completions
+      models:
+        - id: m
+          features: [tools]
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -1406,6 +1429,9 @@ func TestParseProviderHeadersUnsetVarKeepsLiteral(t *testing.T) {
 models:
   providers:
     gateway:
+      models:
+        - id: m
+          features: [tools]
       headers:
         cf-access-token: "${OPENTALON_TEST_UNSET_HEADER_VAR}"
 `))
@@ -1446,7 +1472,9 @@ func TestParseProviderHeadersValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			yaml := "models:\n  providers:\n    gw:\n      api: \"" + tc.api + "\"\n      headers:\n        " + tc.headers + "\n"
+			yaml := "models:\n  providers:\n    gw:\n      api: \"" + tc.api + "\"\n" +
+				"      models:\n        - id: m\n          features: [tools]\n" +
+				"      headers:\n        " + tc.headers + "\n"
 			_, err := Parse([]byte(yaml))
 			if tc.wantErr == "" {
 				if err != nil {
@@ -1474,6 +1502,9 @@ func TestProviderHeadersNeverPrinted(t *testing.T) {
 models:
   providers:
     gateway:
+      models:
+        - id: m
+          features: [tools]
       headers:
         cf-access-token: "${LLM_ACCESS_TOKEN}"
 `))
@@ -1548,6 +1579,9 @@ func TestParseProviderHeadersScalarKinds(t *testing.T) {
 models:
   providers:
     gw:
+      models:
+        - id: m
+          features: [tools]
       headers:
         X-Num: 123
         X-Bool: true
@@ -1555,6 +1589,9 @@ models:
         X-A: &tok shared-value
         X-B: *tok
     none:
+      models:
+        - id: m
+          features: [tools]
       headers:
 `))
 	if err != nil {
@@ -1596,7 +1633,7 @@ func TestParseConfig_OrchestratorCallbackLimits(t *testing.T) {
 }
 
 func TestParsePromptCache(t *testing.T) {
-	const priced = "\n      models:\n        - id: claude-x\n          cost: { input: 1, output: 5"
+	const priced = "\n      models:\n        - id: claude-x\n          features: [tools]\n          cost: { input: 1, output: 5"
 	cases := []struct {
 		name    string
 		api     string
@@ -1616,10 +1653,10 @@ func TestParsePromptCache(t *testing.T) {
 		{"priced model without cache_read", "anthropic-messages", "prompt_cache: true" + priced + ", cache_write: 1.25 }",
 			`model "claude-x": prompt_cache needs`},
 		{"prices of 0 without cache prices", "anthropic-messages",
-			"prompt_cache: true\n      models:\n        - id: claude-x\n          cost: { input: 0, output: 0 }",
+			"prompt_cache: true\n      models:\n        - id: claude-x\n          features: [tools]\n          cost: { input: 0, output: 0 }",
 			`model "claude-x": prompt_cache needs`},
 		{"cache prices set, 0 included", "anthropic-messages", "prompt_cache: true" + priced + ", cache_write: 1.25, cache_read: 0 }", ""},
-		{"model without a cost", "anthropic-messages", "prompt_cache: true\n      models:\n        - id: claude-x", ""},
+		{"model without a cost", "anthropic-messages", "prompt_cache: true\n      models:\n        - id: claude-x\n          features: [tools]", ""},
 		{"off on an openai-completions provider", "openai-completions", "prompt_cache: false" + priced + " }", ""},
 		{"off without cache prices", "anthropic-messages", "prompt_cache: false" + priced + " }", ""},
 	}
@@ -1664,7 +1701,8 @@ func TestParseThinking(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			yaml := "models:\n  providers:\n    p:\n      api: \"" + tc.api + "\"\n      models:\n        - id: claude-x\n          " + tc.fields + "\n"
+			yaml := "models:\n  providers:\n    p:\n      api: \"" + tc.api + "\"\n      models:\n        - id: claude-x\n          features: [tools]\n          " +
+				tc.fields + "\n"
 			cfg, err := Parse([]byte(yaml))
 			if tc.wantErr == "" {
 				if err != nil {
@@ -1683,23 +1721,31 @@ func TestParseThinking(t *testing.T) {
 }
 
 func TestParseModelFeatures(t *testing.T) {
+	const noTools = `models.providers.p: model "claude-x": features must include tools`
 	cases := []struct {
-		name  string
-		api   string
-		field string
-		want  string
+		name    string
+		api     string
+		field   string
+		want    string
+		wantErr string
 	}{
-		{"absent", "anthropic-messages", "", "[]"},
-		{"null", "anthropic-messages", "features: null", "[]"},
-		{"empty", "anthropic-messages", "features: []", "[]"},
-		{"an unknown name", "anthropic-messages", "features: [tools, inline-tools]", `["tools" "inline-tools"]`},
-		{"inline_tools", "anthropic-messages", "features: [tools, inline_tools]", `["tools" "inline_tools"]`},
-		{"inline_tools on an openai-completions provider", "openai-completions", "features: [tools, inline_tools]", `["tools" "inline_tools"]`},
+		{"absent", "anthropic-messages", "", "", noTools},
+		{"null", "anthropic-messages", "features: null", "", noTools},
+		{"empty", "anthropic-messages", "features: []", "", noTools},
+		{"an unknown name", "anthropic-messages", "features: [tools, inline-tools]", `["tools" "inline-tools"]`, ""},
+		{"inline_tools", "anthropic-messages", "features: [tools, inline_tools]", `["tools" "inline_tools"]`, ""},
+		{"inline_tools on an openai-completions provider", "openai-completions", "features: [tools, inline_tools]", `["tools" "inline_tools"]`, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			yaml := "models:\n  providers:\n    p:\n      api: \"" + tc.api + "\"\n      models:\n        - id: claude-x\n          " + tc.field + "\n"
 			cfg, err := Parse([]byte(yaml))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want it to contain %q", err, tc.wantErr)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -1719,9 +1765,13 @@ models:
       prompt_cache: true
       models:
         - id: claude-x
+          features: [tools]
           cost: { input: 1, output: 5, cache_write: 1.25, cache_read: 0.1 }
     plain:
       api: anthropic-messages
+      models:
+        - id: m
+          features: [tools]
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -1739,7 +1789,9 @@ models:
 }
 
 func TestPromptCacheMarshalsAsBoolean(t *testing.T) {
-	cfg, err := Parse([]byte("models:\n  providers:\n    cached:\n      api: anthropic-messages\n      prompt_cache: true\n    plain:\n      api: anthropic-messages\n"))
+	const model = "      models:\n        - id: m\n          features: [tools]\n"
+	cfg, err := Parse([]byte("models:\n  providers:\n    cached:\n      api: anthropic-messages\n      prompt_cache: true\n" + model +
+		"    plain:\n      api: anthropic-messages\n" + model))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1775,7 +1827,8 @@ func TestParseProviderTimeout(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := Parse([]byte("models:\n  providers:\n    p:\n      " + tc.field + "\n      api: anthropic-messages\n"))
+			cfg, err := Parse([]byte("models:\n  providers:\n    p:\n      " + tc.field + "\n      api: anthropic-messages\n" +
+				"      models:\n        - id: m\n          features: [tools]\n"))
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("error = %v, want it to contain %q", err, tc.wantErr)
@@ -1844,7 +1897,8 @@ func TestParseProviderCurrency(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, err := Parse([]byte("models:\n  providers:\n    p:\n      " + tc.field + "\n      api: anthropic-messages\n"))
+			cfg, err := Parse([]byte("models:\n  providers:\n    p:\n      " + tc.field + "\n      api: anthropic-messages\n" +
+				"      models:\n        - id: m\n          features: [tools]\n"))
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("error = %v, want it to contain %q", err, tc.wantErr)
@@ -1865,6 +1919,84 @@ func TestParseProviderCurrency(t *testing.T) {
 			if err != nil || again.Models.Providers["p"].Currency != tc.want {
 				t.Errorf("the marshalled provider parses again with currency %q (%v), want %q\n%s",
 					again.Models.Providers["p"].Currency, err, tc.want, out)
+			}
+		})
+	}
+}
+
+func TestParseRefusesModelsWithoutNativeToolCalling(t *testing.T) {
+	const tools = "\n          features: [tools]"
+	cases := []struct {
+		name      string
+		providers string
+		routing   string
+		wantErr   string
+	}{
+		{"an undeclared routing primary",
+			"    p:\n      models:\n        - id: a" + tools,
+			"  primary: p/b",
+			`routing.primary "p/b": model "b" is not declared in models.providers.p.models`},
+		{"a primary naming an unconfigured provider",
+			"    p:\n      models:\n        - id: a" + tools,
+			"  primary: nope/a",
+			`routing.primary "nope/a": provider "nope" is not configured in models.providers`},
+		{"a primary naming only a provider without model entries",
+			"    p:\n      api: openai-completions\n    q:\n      models:\n        - id: a" + tools,
+			"  primary: p",
+			`routing.primary "p": models.providers.p declares no model entries`},
+		{"a fallback without tools next to a valid primary",
+			"    p:\n      models:\n        - id: a" + tools + "\n    q:\n      models:\n        - id: b\n          features: [reasoning]",
+			"  primary: p/a\n  fallbacks: [q/b]",
+			`routing.fallbacks[0] "q/b": model "b" lacks the tools feature`},
+		{"a model entry without tools that no reference names",
+			"    p:\n      models:\n        - id: a" + tools + "\n        - id: c",
+			"  primary: p/a",
+			`models.providers.p: model "c": features must include tools`},
+		{"an empty primary with a provider without model entries",
+			"    p:\n      models:\n        - id: a" + tools + "\n    q:\n      api: openai-completions",
+			"",
+			`routing.primary "": an empty reference may select provider "q", which declares no model entries`},
+		{"a primary and a provider-only fallback resolving to entries with tools",
+			"    p:\n      models:\n        - id: a" + tools + "\n    q:\n      models:\n        - id: b\n          features: [reasoning, tools]\n        - id: c" + tools,
+			"  primary: p/a\n  fallbacks: [q]",
+			""},
+	}
+	for _, entry := range []struct{ name, yaml string }{
+		{"an omitted id", "- features: [tools]"},
+		{`id: ""`, `- id: ""` + tools},
+	} {
+		noID := "\n    q:\n      models:\n        " + entry.yaml
+		cases = append(cases,
+			struct{ name, providers, routing, wantErr string }{
+				"a provider-only primary over an entry with " + entry.name, strings.TrimPrefix(noID, "\n"), "  primary: q",
+				`models.providers.q.models[0]: id is empty`},
+			struct{ name, providers, routing, wantErr string }{
+				"an empty primary over an entry with " + entry.name, strings.TrimPrefix(noID, "\n"), "",
+				`models.providers.q.models[0]: id is empty`},
+			struct{ name, providers, routing, wantErr string }{
+				"a provider-only fallback over an entry with " + entry.name, "    p:\n      models:\n        - id: a" + tools + noID,
+				"  primary: p/a\n  fallbacks: [q]",
+				`models.providers.q.models[0]: id is empty`},
+		)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			yaml := "models:\n  providers:\n" + tc.providers + "\n"
+			if tc.routing != "" {
+				yaml += "routing:\n" + tc.routing + "\n"
+			}
+			cfg, err := Parse([]byte(yaml))
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.wantErr)
+			}
+			if cfg != nil {
+				t.Error("a failed parse returned a config")
 			}
 		})
 	}

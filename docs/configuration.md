@@ -4,7 +4,7 @@ OpenTalon uses a single YAML file for configuration. By default it lives at `~/.
 
 ## Quick Start
 
-The simplest possible config — one provider, one API key:
+The simplest possible config — one provider, one model, one API key:
 
 ```yaml
 models:
@@ -12,6 +12,9 @@ models:
     anthropic:
       api_key: "${ANTHROPIC_API_KEY}"
       api: anthropic-messages
+      models:
+        - id: claude-haiku-4-5
+          features: [tools]
 ```
 
 Set your key and run with the **console channel** in your config (see [Bundler-style plugins and channels](#bundler-style-plugins-and-channels) below). Example:
@@ -33,13 +36,14 @@ catalog models, deciders, plugins, channels, groups and `prompt_overrides`.
 
 ## Adding Providers
 
-Every provider needs three things:
+Every provider needs these things:
 
 | Field | What it does | Example |
 |---|---|---|
 | `api_key` | Your API key (always use `${ENV_VAR}`) | `"${OPENAI_API_KEY}"` |
 | `api` | Wire format — tells OpenTalon how to talk to the API | `openai-completions` or `anthropic-messages` |
 | `base_url` | API endpoint (optional — defaults to the official URL) | `"http://localhost:11434/v1"` |
+| `models` | The models it serves, each with `features: [tools]` (see [Custom Models](#custom-models)); routing reaches only these (see [Routing](#routing)) | `- id: gpt-5.2` |
 
 There are only **two API formats**:
 
@@ -57,22 +61,34 @@ models:
     anthropic:
       api_key: "${ANTHROPIC_API_KEY}"
       api: anthropic-messages
+      models:
+        - id: claude-haiku-4-5
+          features: [tools]
 
     # OpenAI — standard OpenAI format
     openai:
       api_key: "${OPENAI_API_KEY}"
       api: openai-completions
+      models:
+        - id: gpt-5.2
+          features: [tools]
 
     # Self-hosted Ollama — same format as OpenAI, different endpoint, no key
     ollama:
       base_url: "http://localhost:11434/v1"
       api: openai-completions
+      models:
+        - id: llama3
+          features: [tools]
 
     # OVH Cloud — OpenAI-compatible with a custom endpoint
     ovh:
       base_url: "${OVH_BASE_URL}"
       api_key: "${OVH_API_KEY}"
       api: openai-completions
+      models:
+        - id: gpt-oss-120b
+          features: [tools]
 ```
 
 ### Extra request headers
@@ -230,6 +246,7 @@ models:
       cache_diagnostics: false    # default false
       models:
         - id: claude-haiku-4-5
+          features: [tools]
           cost:
             input: 1.00
             output: 5.00
@@ -362,9 +379,6 @@ Which requests take this form:
   default chain answers the round with a warning and the provider stays in
   use, so the next round tries it again. Removing `inline_tools` from the
   model is the way back.
-- The feature acts only when the chat loop sends tools natively, which a
-  model with `features: [tools]` at the provider of `routing.primary` turns
-  on. Without that, its requests differ only by the beta value.
 - It does not need `prompt_cache: true`. Without it the system prompt is
   sent as one string with the same catalog, and nothing is cached.
 - Turning the feature on or off changes the tools and the system prompt of a
@@ -372,12 +386,14 @@ Which requests take this form:
   once and sends none of the earlier thinking blocks. The loaded tools are
   read from the conversation, so a conversation that gets the feature has
   its tools announced where they were loaded.
-- An absent `features`, `null` and `[]` turn nothing on, and a name OpenTalon
-  does not know (`inline-tools`) is ignored.
+- Without `inline_tools` in `features` the feature is off, and a name
+  OpenTalon does not know (`inline-tools`) is ignored. An absent `features`,
+  `null` and `[]` also lack `tools`, so config load refuses the model entry
+  (see [Routing](#routing)).
 
 ## Custom Models
 
-For well-known providers (Anthropic, OpenAI), the model catalog is built in. For custom or self-hosted providers, declare the models explicitly:
+Declare the models of every provider, well-known (Anthropic, OpenAI) or custom and self-hosted, under its `models`. Every entry lists `tools` in its `features`: OpenTalon calls tools natively only, and config load refuses an entry without it.
 
 ```yaml
 models:
@@ -388,6 +404,7 @@ models:
       models:
         - id: llama3
           name: Llama 3 8B
+          features: [tools]
           input: [text]
           context_window: 8192
           cost:
@@ -402,6 +419,7 @@ models:
         - id: gpt-oss-120b
           name: GPT OSS 120B
           reasoning: true
+          features: [tools]
           input: [text]
           context_window: 131072
           max_tokens: 131072
@@ -419,7 +437,7 @@ Model fields:
 | `reasoning` | no | Whether the model supports chain-of-thought |
 | `reasoning_effort` | no | Effort the model is asked for: `low`, `medium` or `high`; with `thinking: adaptive` also `xhigh` and `max`. Empty = the provider's default |
 | `thinking` | no | `adaptive` on an `anthropic-messages` provider, for Claude 4.6 and later. See "Adaptive thinking (Anthropic)" |
-| `features` | no | Capabilities of the model: `tools` (native tool calls), `reasoning` (the request asks for reasoning), `inline_tools` (see [Inline tools](#inline-tools)). Other names, `null` and `[]` turn nothing on |
+| `features` | yes | Capabilities of the model: `tools` (native tool calls; required, see [Routing](#routing)), `reasoning` (the request asks for reasoning), `inline_tools` (see [Inline tools](#inline-tools)). Other names are ignored |
 | `input` | no | Supported input types (`[text]`, `[text, image]`) |
 | `context_window` | no | Max context size in tokens |
 | `max_tokens` | no | Max output tokens |
@@ -442,6 +460,7 @@ models:
       api: anthropic-messages
       models:
         - id: claude-sonnet-5-5
+          features: [tools]
           thinking: adaptive
           reasoning_effort: high    # low, medium, high, xhigh or max
 ```
@@ -497,8 +516,20 @@ models:
 
 `models.catalog` lists models as `<provider>/<model>: {}`. A routing
 reference without a model part (`routing.primary: deepseek`) takes the
-provider's first `models` entry, or, when the provider lists no models, one
-of its catalog entries.
+provider's first `models` entry.
+
+OpenTalon calls tools natively only: the model's calls arrive as structured
+tool calls in the provider's response to a request that carries the tools.
+Config load therefore refuses, with an error naming the field:
+
+- a model entry whose `features` lack `tools`
+  (`models.providers.<id>: model "<model>": features must include tools; …`);
+- a `routing.primary` or `routing.fallbacks` entry that does not resolve to a
+  model entry with `tools`: a provider not in `models.providers`, a model not
+  declared in that provider's `models`, or a reference without a model part
+  to a provider that declares no model entries;
+- an empty `routing.primary` while any provider declares no model entries,
+  since an empty primary may select any provider.
 
 ### Failover chain
 
@@ -539,9 +570,7 @@ provider does not have to be part of `routing`:
 - A set `repair.model` keeps the repair call on that model. Sub-agents run
   on the model a host-side caller names, else on their parent's, else on
   the default chain, so a task the chat model starts never fans out onto
-  the profile's model. They call their tools natively only, which a model
-  with `features: [tools]` at the provider of `routing.primary` turns on;
-  without it a `_subprocess` call gets an error result and sends no request.
+  the profile's model.
 - The call uses the selected model's own entry: its `thinking` and
   `reasoning_effort`, reasoning only when it has `features: [reasoning]`, and
   the request form of [`inline_tools`](#inline-tools) only when it has that
@@ -741,6 +770,12 @@ orchestrator:
 - `classifier_enabled` has an LLM call read a typed reply to the question as
   approve, amend or reject. Without it only the Approve and Reject buttons
   decide, and a typed reply rejects the call.
+- The repair call (`repair`) never stands in for an approval. A call the
+  model made in the chat loop is repaired only when this check says it needs
+  no confirmation; otherwise its error goes back to the model, and the
+  corrected call is asked about like any other. A chat-loop call the user
+  approved is repaired within that approval and runs without a second
+  question.
 
 ### Tool errors
 
@@ -850,15 +885,24 @@ models:
     anthropic:
       api_key: "${ANTHROPIC_API_KEY}"
       api: anthropic-messages
+      models:
+        - id: claude-haiku-4
+          features: [tools]
+        - id: claude-sonnet-4
+          features: [tools]
     openai:
       api_key: "${OPENAI_API_KEY}"
       api: openai-completions
+      models:
+        - id: gpt-5.2
+          features: [tools]
     ollama:
       base_url: "http://localhost:11434/v1"
       api: openai-completions
       models:
         - id: llama3
           name: Llama 3 8B
+          features: [tools]
           input: [text]
           context_window: 8192
           cost:

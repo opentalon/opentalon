@@ -54,8 +54,6 @@ func (l *lumLLM) Complete(_ context.Context, req *provider.CompletionRequest) (*
 	return &r, nil
 }
 
-func (l *lumLLM) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureTools }
-
 // script replaces both queues before the next turn.
 func (l *lumLLM) script(main []provider.CompletionResponse, side ...string) {
 	l.mu.Lock()
@@ -77,15 +75,15 @@ func newLUMOrchestrator(llm LLMClient, exec PluginExecutor, sessions SessionStor
 	_ = registry.Register(PluginCapability{
 		Name: "store",
 		Actions: []Action{
-			native(Action{Name: "inspect", Description: "Show what would be removed", ReadOnly: true,
+			alwaysIncluded(Action{Name: "inspect", Description: "Show what would be removed", ReadOnly: true,
 				Parameters:        []Parameter{{Name: "scope", Description: "Which records"}},
 				InjectContextArgs: []string{contextargs.LastUserMessageID}}),
-			native(Action{Name: "purge", Description: "Remove records",
+			alwaysIncluded(Action{Name: "purge", Description: "Remove records",
 				InjectContextArgs: []string{contextargs.LastUserMessageID}}),
 		},
 	}, exec)
 	_ = registry.Register(PluginCapability{Name: "conf", Actions: []Action{{Name: "check"}}}, confirmingExecutor{})
-	return NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }}, registry,
+	return NewWithRules(llm, registry,
 		state.NewMemoryStore(""), sessions, OrchestratorOpts{
 			EventSink:    sink,
 			Confirmation: ConfirmationConfig{Plugin: "conf", Action: "check", ClassifierEnabled: classifier},
@@ -729,8 +727,8 @@ func TestExecuteCall_LastUserMessageIDIsHostOwned(t *testing.T) {
 		captured = append(captured, call)
 		return ToolResult{CallID: call.ID, Content: "ok"}
 	}})
-	orch := New(&fakeLLM{}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
-		registry, state.NewMemoryStore(""), state.NewSessionStore(""))
+	orch := NewWithRules(&fakeLLM{},
+		registry, state.NewMemoryStore(""), state.NewSessionStore(""), OrchestratorOpts{})
 	forged := func() map[string]string {
 		return map[string]string{"text": "x", contextargs.LastUserMessageID: "forged"}
 	}

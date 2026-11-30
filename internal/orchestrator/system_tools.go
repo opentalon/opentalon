@@ -5,57 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/opentalon/opentalon/internal/prompts"
 )
-
-// actionNameCandidates returns the forgiving normalizations of an LLM-supplied
-// action name (underscore<->hyphen, and the dropped "<plugin>__" prefix that a
-// bridged MCP server's tools carry). The execute path, load_tools, the
-// read-only gate and the repair phase all try these, so a tool resolves the
-// SAME way whether it is loaded, invoked, gated, or repaired.
-//
-// The "_"<->"-" toggling is SEPARATOR-SAFE: it is applied only within each
-// "__"-delimited segment, never across the "__" plugin/action separator a
-// bridged MCP action name embeds (e.g. "depot__list-persons", whose canonical
-// FQN is "depot__depot__list-persons"). A whole-string ReplaceAll would rewrite
-// that separator too — turning a model-emitted "depot__list_persons" into
-// "depot--list-persons", which matches no registered name — so a read-only tool
-// would miss its flag and fall through to a needless confirmation prompt.
-// Segment-wise toggling yields "depot__list-persons" and resolves. Because it
-// only swaps the two intra-name separator characters, it can never rewrite one
-// tool's name into a different tool's.
-func actionNameCandidates(plugin, action string) []string {
-	out := make([]string, 0, 6)
-	seen := make(map[string]bool, 6)
-	add := func(name string) {
-		if name != "" && !seen[name] {
-			seen[name] = true
-			out = append(out, name)
-		}
-	}
-	for _, variant := range separatorSafeToggles(action) {
-		add(variant)
-		add(plugin + "__" + variant)
-	}
-	return out
-}
-
-// separatorSafeToggles returns name plus its "_"<->"-" toggled forms, swapping
-// the two characters only within "__"-delimited segments so the "__" separator
-// itself is preserved (see actionNameCandidates for why that matters).
-func separatorSafeToggles(name string) []string {
-	segments := strings.Split(name, "__")
-	hyphenated := make([]string, len(segments))
-	underscored := make([]string, len(segments))
-	for i, segment := range segments {
-		hyphenated[i] = strings.ReplaceAll(segment, "_", "-")
-		underscored[i] = strings.ReplaceAll(segment, "-", "_")
-	}
-	return []string{
-		name,
-		strings.Join(hyphenated, "__"),
-		strings.Join(underscored, "__"),
-	}
-}
 
 // load_tools is the orchestrator-owned discovery meta-tool. The system
 // prompt renders a one-line CATALOG (name + first-line-of-description)
@@ -112,33 +64,6 @@ type loadToolsResult struct {
 	Failed      []string `json:"failed,omitempty"`
 	Instruction string   `json:"instruction,omitempty"`
 }
-
-// loadToolsContinueInstruction rides along in every successful load_tools
-// result (see loadToolsResult.Instruction). Wording matters: "call the
-// loaded tool next" alone only moved the premature stop one hop later (the
-// model resolved an id via a lookup, then quit) — so it explicitly demands
-// completion of the whole request.
-const loadToolsContinueInstruction = "Loaded tools are callable NOW. Keep executing the user's ORIGINAL " +
-	"request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) " +
-	"is not done: follow it with the call the request actually asked for. Never end the turn to report " +
-	"loaded tools or to ask in free text whether to proceed; write tools trigger the system's own " +
-	"confirmation when called."
-
-// phantomCompletionNudge is injected once per turn when the model loaded a
-// write tool, never attempted any write, and tried to end the turn in plain
-// text (see the guard in Run's calls==nil branch). Three legitimate ways out,
-// one illegitimate: reporting the action as done — or announcing it as under
-// way or imminent ("I will now run the deletion"), which is just as false
-// because the plain-text answer ends the turn and nothing runs after it. The
-// last sentence keeps an honest clarifying question cheap — the model just
-// repeats it — but only when the answer neither claims nor announces an action.
-const phantomCompletionNudge = "[system] Re-check your answer before it is sent: you prepared a write " +
-	"action this turn but no write was executed — nothing has been created, changed, assigned or deleted. " +
-	"Your answer ends the turn, so nothing more will run after it. If it reports such an action as done, " +
-	"or says it is being done or is about to be done, that is false. Either perform the action now by " +
-	"calling the tool (the system will ask the user to confirm it), or correct your answer to say what is " +
-	"still open. If something is unclear or missing, ask the user. Send your answer again unchanged only " +
-	"if it neither claims nor announces an action, for example when it is just a question."
 
 // loadedAnyWriteTool reports whether a successful load_tools result payload
 // loaded at least one non-read-only action. Feeds the phantom-completion
@@ -205,7 +130,7 @@ func (e *loadToolsExecutor) Execute(ctx context.Context, call ToolCall) ToolResu
 		Failed: failed,
 	}
 	if payload.Ready {
-		payload.Instruction = loadToolsContinueInstruction
+		payload.Instruction = prompts.LoadToolsContinue
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -252,29 +177,9 @@ func (o *Orchestrator) resolveVisibleTool(
 		}
 	}
 	if !found {
-		// Apply the same forgiving resolution as the execute path so a tool can
-		// be LOADED by every name it can be INVOKED by — notably a bridged MCP
-		// tool addressed as "<server>__<tool>" instead of the canonical
-		// "<server>__<server>__<tool>".
-		for _, candidate := range actionNameCandidates(plugin, action) {
-			for i := range cap.Actions {
-				if cap.Actions[i].Name == candidate {
-					action = candidate
-					found = true
-					break
-				}
-			}
-			if found {
-				break
-			}
-		}
-	}
-	if !found {
 		return "", false
 	}
-	// Re-compose the canonical FQN from the resolved (plugin, action) so the
-	// visibility check and the loaded set match allowedToolsSet's keys
-	// regardless of the separator (or dropped MCP prefix) the LLM passed in.
+	// The name may use the legacy dot separator; allowedToolsSet's keys are canonical.
 	canonical := toolFQN(plugin, action)
 	if _, visible := allowed[canonical]; !visible {
 		return "", false

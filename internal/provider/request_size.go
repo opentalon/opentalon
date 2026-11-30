@@ -119,7 +119,7 @@ func oaiRequestSize(req *CompletionRequest, oai oaiRequest, bodyBytes int) *even
 					parts = append(parts, lead...)
 				}
 			}
-		case IsToolResult(Message{Role: Role(m.Role), Content: text}):
+		case IsToolResult(Message{Role: Role(m.Role)}):
 			results.add(TextBytes(text))
 		default:
 			n := TextBytes(text)
@@ -204,7 +204,7 @@ func anthSystemBytes(system json.RawMessage) (n int, inBlocks bool) {
 
 func anthMessageBytes(m anthMessage) (n int, text string, result bool) {
 	if json.Unmarshal(m.Content, &text) == nil {
-		return len(text), text, IsToolResult(Message{Role: Role(m.Role), Content: text})
+		return len(text), text, false
 	}
 	var blocks []struct {
 		Type    string          `json:"type"`

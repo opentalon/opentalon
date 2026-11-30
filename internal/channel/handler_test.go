@@ -2059,7 +2059,7 @@ func newNoteHandler(store testStore, llm *gateLLM, override ...func(*HandlerConf
 			return orch.StoreNote(ctx, id, content, claim)
 		}
 	}}, override...)...)
-	orch = orchestrator.NewWithRules(llm, orchestrator.DefaultParser, orchestrator.NewToolRegistry(),
+	orch = orchestrator.NewWithRules(llm, orchestrator.NewToolRegistry(),
 		state.NewMemoryStore(""), rec.store, orchestrator.OrchestratorOpts{EventSink: rec})
 	return rec, orch, h
 }
@@ -2580,7 +2580,7 @@ func TestHandler_OpenSession_WaitingNoteRechecksItsReach(t *testing.T) {
 				return orch.StoreNote(ctx, id, content, claim)
 			}
 		})
-		orch = orchestrator.NewWithRules(newGateLLM(), orchestrator.DefaultParser, orchestrator.NewToolRegistry(),
+		orch = orchestrator.NewWithRules(newGateLLM(), orchestrator.NewToolRegistry(),
 			state.NewMemoryStore(""), rec.store, orchestrator.OrchestratorOpts{EventSink: rec})
 		chatTurn(h, chatMessage("chat", "websocket", "c1"))
 		held := time.Now()
@@ -2622,7 +2622,7 @@ func TestHandler_OpenSession_NoteWaitingForATurnIsRefusedUnderANewAccount(t *tes
 				return orch.StoreNote(ctx, id, content, claim)
 			}
 		}, signalStoring(storing))
-		orch = orchestrator.NewWithRules(llm, orchestrator.DefaultParser, orchestrator.NewToolRegistry(),
+		orch = orchestrator.NewWithRules(llm, orchestrator.NewToolRegistry(),
 			state.NewMemoryStore(""), rec.store, orchestrator.OrchestratorOpts{EventSink: rec})
 		chatTurn(h, chatMessage("chat", "websocket", "c1"))
 		release := sync.OnceFunc(holdTurn(t, orch, llm, chat))
@@ -2678,7 +2678,7 @@ func TestHandler_OpenSession_NoteWithAReplyWaitingForATurnIsRefusedUnderANewAcco
 		runner := &noteRunner{orch: &orch, running: make(chan struct{})}
 		rec, h := newMarkingHandler(kind.open(t), func(cfg *HandlerConfig) { cfg.Runner = runner })
 		runner.rec = rec
-		orch = orchestrator.NewWithRules(llm, orchestrator.DefaultParser, orchestrator.NewToolRegistry(),
+		orch = orchestrator.NewWithRules(llm, orchestrator.NewToolRegistry(),
 			state.NewMemoryStore(""), rec.store, orchestrator.OrchestratorOpts{EventSink: rec})
 		chatTurn(h, chatMessage("chat", "websocket", "c1"))
 		release := sync.OnceFunc(holdTurn(t, orch, llm, chat))

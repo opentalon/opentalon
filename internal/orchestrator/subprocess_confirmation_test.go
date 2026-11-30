@@ -47,7 +47,7 @@ func gatedSubprocessOrch(t *testing.T, llm LLMClient, opts OrchestratorOpts, ext
 	opts.EventSink = sink
 	opts.Confirmation.Plugin, opts.Confirmation.Action = "conf", "check"
 	opts.Subprocess = SubprocessConfig{Enabled: true, MaxDepth: 2}
-	return NewWithRules(llm, DefaultParser, registry, state.NewMemoryStore(""), sessions, opts), write, sink
+	return NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, opts), write, sink
 }
 
 func assertRefusedWithoutAsking(t *testing.T, orch *Orchestrator, llm *subagentLLM, write *countingExecutor, sink *recordingEventSink, tools []string) {
@@ -192,15 +192,14 @@ func TestInteractiveTurnMarksOnlyTheAgentLoopsCall(t *testing.T) {
 	llm.assertTools(t, 2, "probe__look")
 }
 
-// A sub-agent's call resolves as the agent loop's does: a name with underscores
-// for hyphens reaches the gate, while a tool it was not offered, or a name that
-// resolves to none, is refused without asking.
 func TestSubprocessCallNamesResolveAsTheAgentLoops(t *testing.T) {
 	const task = "remove item 7"
 	for _, tc := range []struct {
 		name, call, tools, refusal string
 	}{
-		{name: "underscores for hyphens", call: "depot__remove_item"},
+		{name: "the name in the tool list", call: "depot__remove-item"},
+		{name: "underscores for hyphens", call: "depot__remove_item",
+			refusal: "error: tool depot__remove_item not allowed in this subprocess"},
 		{name: "a tool not offered", call: "store__write", tools: "depot__remove-item",
 			refusal: "error: tool store__write not allowed in this subprocess"},
 		{name: "a name that resolves to none", call: "depot__purge",

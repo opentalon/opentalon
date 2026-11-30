@@ -253,7 +253,7 @@ func formatResponseScriptPath(t *testing.T) string {
 func TestFormatResponseSlackToolDebug(t *testing.T) {
 	path := formatResponseScriptPath(t)
 
-	input := "[tool_call] inventory.list-containers(page=1, per_page=1)\n[tool_result] {\"total\": 7}\n\n---\n\nYou have **7** containers."
+	input := "[call] inventory__list-containers(page=1, per_page=1)\n[result] {\"total\": 7}\n\n---\n\nYou have **7** containers."
 	result, err := RunFormat(path, input, "slack")
 	if err != nil {
 		t.Fatal(err)
@@ -262,23 +262,22 @@ func TestFormatResponseSlackToolDebug(t *testing.T) {
 	if !strings.Contains(result, "> :wrench:") {
 		t.Errorf("expected Slack wrench emoji in blockquote, got:\n%s", result)
 	}
-	if !strings.Contains(result, "`inventory.list-containers(page=1, per_page=1)`") {
+	if !strings.Contains(result, "`inventory__list-containers(page=1, per_page=1)`") {
 		t.Errorf("expected tool call in code block, got:\n%s", result)
 	}
 	// Response should be Slack-formatted (bold: *text* not **text**)
 	if !strings.Contains(result, "*7*") {
 		t.Errorf("expected Slack bold formatting, got:\n%s", result)
 	}
-	// Should not contain raw [tool_call] tags
-	if strings.Contains(result, "[tool_call]") {
-		t.Errorf("raw [tool_call] tag should be removed, got:\n%s", result)
+	if strings.Contains(result, "[call]") {
+		t.Errorf("raw [call] tag should be removed, got:\n%s", result)
 	}
 }
 
 func TestFormatResponseSlackToolDebugError(t *testing.T) {
 	path := formatResponseScriptPath(t)
 
-	input := "[tool_call] jira.get-issue(id=123)\n[tool_result] error: not found\n\n---\n\nI could not find that issue."
+	input := "[call] jira__get-issue(id=123)\n[result] error: not found\n\n---\n\nI could not find that issue."
 	result, err := RunFormat(path, input, "slack")
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +290,7 @@ func TestFormatResponseSlackToolDebugError(t *testing.T) {
 func TestFormatResponseMarkdownToolDebug(t *testing.T) {
 	path := formatResponseScriptPath(t)
 
-	input := "[tool_call] inventory.list-containers(page=1)\n[tool_result] {\"total\": 7}\n\n---\n\nYou have **7** containers."
+	input := "[call] inventory__list-containers(page=1)\n[result] {\"total\": 7}\n\n---\n\nYou have **7** containers."
 	result, err := RunFormat(path, input, "markdown")
 	if err != nil {
 		t.Fatal(err)
@@ -308,7 +307,7 @@ func TestFormatResponseMarkdownToolDebug(t *testing.T) {
 func TestFormatResponseHTMLToolDebug(t *testing.T) {
 	path := formatResponseScriptPath(t)
 
-	input := "[tool_call] inventory.list-containers(page=1)\n[tool_result] ok\n\n---\n\nDone."
+	input := "[call] inventory__list-containers(page=1)\n[result] ok\n\n---\n\nDone."
 	result, err := RunFormat(path, input, "html")
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +315,7 @@ func TestFormatResponseHTMLToolDebug(t *testing.T) {
 	if !strings.Contains(result, "<blockquote>") {
 		t.Errorf("expected HTML blockquote, got:\n%s", result)
 	}
-	if !strings.Contains(result, "<code>inventory.list-containers(page=1)</code>") {
+	if !strings.Contains(result, "<code>inventory__list-containers(page=1)</code>") {
 		t.Errorf("expected HTML code tag, got:\n%s", result)
 	}
 }

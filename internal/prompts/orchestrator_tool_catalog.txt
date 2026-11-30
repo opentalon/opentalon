@@ -1,0 +1,2 @@
+## Tool catalog — name + one-line summary
+These tools are available but NOT yet loaded — they are separate from the tools already in your available tools list, which you call directly. Each line is a name + a one-line summary with NO parameter schema. You MUST call `{{load_tools}}(names="plugin__action,plugin__action2")` to load a tool's full schema BEFORE you call it, then call it on your next step. Calling a catalog tool you have not loaded is REJECTED — you cannot see its parameters, so never guess them from the summary.

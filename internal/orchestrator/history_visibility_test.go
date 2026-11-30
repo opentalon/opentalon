@@ -89,7 +89,7 @@ func TestMaybeGenerateTitle_IgnoresHiddenTurns(t *testing.T) {
 				_ = sessions.AddMessage("sess", m)
 			}
 			llm := &promptRecordingLLM{fakeLLM: fakeLLM{responses: []string{"Tickets tour"}}}
-			orch := NewWithRules(llm, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), sessions,
+			orch := NewWithRules(llm, NewToolRegistry(), state.NewMemoryStore(""), sessions,
 				OrchestratorOpts{SessionTitlesEnabled: true})
 
 			orch.maybeGenerateTitle(context.Background(), "sess")
@@ -121,7 +121,6 @@ func TestRun_StoresAClaimedTurnUnderItsClaim(t *testing.T) {
 				t.Fatalf("OpenSession: %v", err)
 			}
 			orch := NewWithRules(&fakeLLM{responses: []string{"Noted."}},
-				&fakeParser{parseFn: func(string) []ToolCall { return nil }},
 				NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 			now := time.Now()
 			if result, err := sessions.ClaimOpener(context.Background(), "s1", now, time.Minute); err != nil || result != state.ClaimWon {
@@ -163,7 +162,7 @@ func TestRun_ClaimTakenOverStopsTheTurn(t *testing.T) {
 		t.Fatalf("OpenSession: %v", err)
 	}
 	llm := &promptRecordingLLM{fakeLLM: fakeLLM{responses: []string{"Hello."}}}
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+	orch := NewWithRules(llm,
 		NewToolRegistry(), state.NewMemoryStore(""), sessions, OrchestratorOpts{})
 	lost := time.Now()
 	for _, at := range []time.Time{lost, lost.Add(2 * time.Minute)} {
@@ -245,7 +244,7 @@ func claimedTurnFixture(t *testing.T, registry *ToolRegistry, opts OrchestratorO
 	if result, err := sessions.ReserveNote(context.Background(), "s1", "chapter-2", now, time.Minute); err != nil || result != state.ClaimWon {
 		t.Fatalf("ReserveNote = %v, %v", result, err)
 	}
-	orch := NewWithRules(&fakeLLM{responses: responses}, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+	orch := NewWithRules(&fakeLLM{responses: responses},
 		registry, state.NewMemoryStore(""), sessions, opts)
 	return orch, sessions, now
 }

@@ -112,17 +112,12 @@ func isInteractiveTurn(ctx context.Context) bool {
 	return interactive
 }
 
-const subprocessNeedsNativeTools = "sub-agents need native tool calling, which this deployment's models do not support"
-
 // subprocessExecutor implements PluginExecutor for the built-in _subprocess plugin.
 type subprocessExecutor struct {
 	orch *Orchestrator
 }
 
 func (s *subprocessExecutor) Execute(ctx context.Context, call ToolCall) ToolResult {
-	if !s.orch.supportsNativeTools() {
-		return ToolResult{CallID: call.ID, Error: subprocessNeedsNativeTools}
-	}
 	ctx = s.orch.withPluginStage(ctx, call)
 	if call.Action == "parallel" {
 		return s.executeParallel(ctx, call)
@@ -350,7 +345,7 @@ func (o *Orchestrator) continueSubprocess(ctx context.Context, child subprocessC
 
 		calls := structuredCalls(resp.ToolCalls)
 		if len(calls) == 0 {
-			result.Response = StripInternalBlocks(resp.Content)
+			result.Response = strings.TrimSpace(resp.Content)
 			result.Iterations = i + 1
 			log.Info("subprocess completed", "iterations", result.Iterations)
 			return result, nil
@@ -380,7 +375,7 @@ func (o *Orchestrator) continueSubprocess(ctx context.Context, child subprocessC
 			if outcome == gateExecute {
 				result.Ran = append(result.Ran, ranCall{continuationCall: continuationCallOf(call), Error: toolResult.Error})
 			}
-			assistant, tool := nativeCallMessages(call, text, toolResult)
+			assistant, tool := callMessages(call, text, toolResult)
 			messages = append(messages, takeThinking(&thinking).attach(assistant), tool)
 			text = ""
 		}

@@ -42,7 +42,7 @@ func newLockerTestOrch(locker *recordingLocker, llm LLMClient) (*Orchestrator, *
 	registry := NewToolRegistry()
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
-	orch := NewWithRules(llm, &fakeParser{parseFn: func(string) []ToolCall { return nil }},
+	orch := NewWithRules(llm,
 		registry, memory, sessions, OrchestratorOpts{SessionLocker: locker})
 	return orch, sessions
 }

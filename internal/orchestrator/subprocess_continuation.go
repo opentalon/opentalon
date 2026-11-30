@@ -150,7 +150,7 @@ func (c *subprocessContinuation) stoppedResult(why string) ToolResult {
 // The record is stored before anything is published, so a sub-agent the session cannot store asks nothing.
 func (o *Orchestrator) pauseSubprocess(
 	ctx context.Context, sessions SessionStoreInterface, sessionID string,
-	c *subprocessContinuation, later []ToolCall, laterNative bool, thinking *responseThinking, dispatchStart time.Time,
+	c *subprocessContinuation, later []ToolCall, thinking *responseThinking, dispatchStart time.Time,
 ) (*RunResult, ToolResult) {
 	log := logger.FromContext(ctx)
 	// The response's thinking goes on its first stored message: a later call's, else the outer call's when it ends.
@@ -185,7 +185,7 @@ func (o *Orchestrator) pauseSubprocess(
 		return nil, o.stopSubprocess(ctx, c, "it waited for the user's approval, and the session could not store it", dispatchStart)
 	}
 
-	o.recordConfirmationInterruptedCalls(sessionID, sessions, c.Call.toolCall(), later, laterNative, thinking)
+	o.recordConfirmationInterruptedCalls(sessionID, sessions, c.Call.toolCall(), later, thinking)
 	frameMeta, _ := o.publishConfirmation(ctx, sessions, sessionID, spoken, question, c.questionID(), waiting.ID, confID)
 	return &RunResult{Response: question, Metadata: frameMeta}, ToolResult{}
 }
@@ -212,7 +212,7 @@ func (o *Orchestrator) resumeSubprocess(ctx context.Context, sessions SessionSto
 		if err == nil && res.Paused != nil {
 			*child = *res.Paused
 			thinking := c.responseThinking
-			return o.pauseSubprocess(ctx, sessions, sessionID, c, nil, true, &thinking, start)
+			return o.pauseSubprocess(ctx, sessions, sessionID, c, nil, &thinking, start)
 		}
 		child.finish(res, err)
 		if c.Asking = c.waitingChild(); c.Asking < 0 {
@@ -243,7 +243,7 @@ func (o *Orchestrator) resumeChild(ctx context.Context, child subprocessChild, a
 	if outcome == gateExecute {
 		child.Ran = append(child.Ran, ranCall{continuationCall: waiting.continuationCall, Error: result.Error})
 	}
-	assistant, tool := nativeCallMessages(waiting.toolCall(), waiting.Text, result)
+	assistant, tool := callMessages(waiting.toolCall(), waiting.Text, result)
 	child.Messages = append(child.Messages, waiting.attach(assistant), tool)
 	// The resume runs inside the turn's lock, so the sub-agent may ask again.
 	return o.continueSubprocess(withInteractiveTurn(ctx), child)
@@ -252,9 +252,6 @@ func (o *Orchestrator) resumeChild(ctx context.Context, child subprocessChild, a
 func (o *Orchestrator) subprocessUnavailable(ctx context.Context, req subprocessRequest) string {
 	if !o.subprocessConfig.Enabled {
 		return "sub-agents are switched off"
-	}
-	if !o.supportsNativeTools() {
-		return subprocessNeedsNativeTools
 	}
 	if _, err := o.resolveSubprocessModel(ctx, ToolCall{}, req.Model); err != nil {
 		return err.Error()
@@ -269,7 +266,7 @@ type endedSubprocess struct {
 
 func (o *Orchestrator) settleSubprocess(sessions SessionStoreInterface, sessionID string, c *subprocessContinuation, result ToolResult) *endedSubprocess {
 	call := c.Call.toolCall()
-	assistant, tool := nativeCallMessages(call, c.ReplyText, result)
+	assistant, tool := callMessages(call, c.ReplyText, result)
 	_ = sessions.AddMessage(sessionID, c.attach(assistant))
 	_ = sessions.AddMessage(sessionID, tool)
 	if o.pluginCallObserver != nil {

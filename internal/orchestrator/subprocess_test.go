@@ -18,10 +18,6 @@ import (
 	"github.com/opentalon/opentalon/internal/state"
 )
 
-type nativeLLM struct{ LLMClient }
-
-func (nativeLLM) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureTools }
-
 type subagentLLM struct {
 	mu       sync.Mutex
 	parent   []provider.CompletionResponse
@@ -47,8 +43,6 @@ func (l *subagentLLM) Complete(_ context.Context, req *provider.CompletionReques
 	}
 	return reply, nil
 }
-
-func (*subagentLLM) SupportsFeature(f provider.Feature) bool { return f == provider.FeatureTools }
 
 func popReply(script *[]provider.CompletionResponse) *provider.CompletionResponse {
 	if len(*script) == 0 {
@@ -127,7 +121,7 @@ func setupSubprocessOrchestrator(llm LLMClient) *Orchestrator {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 
-	return NewWithRules(nativeLLM{llm}, DefaultParser, registry, memory, sessions, OrchestratorOpts{
+	return NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
 		Subprocess: SubprocessConfig{
 			Enabled:        true,
 			MaxDepth:       2,
@@ -163,7 +157,7 @@ func TestSubprocessBasicFork(t *testing.T) {
 	}
 }
 
-func TestSubprocess_ClearsInheritedNativeSentSet(t *testing.T) {
+func TestSubprocess_ClearsInheritedSentSet(t *testing.T) {
 	// A subprocess derives its ctx from the caller, which — on a native parent
 	// round — carries the parent's sent native tool set. The subprocess sends
 	// its own native tools and dispatches child calls as FromLLM,
@@ -184,7 +178,7 @@ func TestSubprocess_ClearsInheritedNativeSentSet(t *testing.T) {
 		callOf("c1", "search__query", map[string]string{"q": "x"}),
 		{Content: "found it"},
 	}}}
-	orch := NewWithRules(llm, DefaultParser, registry, state.NewMemoryStore(""), sessions,
+	orch := NewWithRules(llm, registry, state.NewMemoryStore(""), sessions,
 		OrchestratorOpts{Subprocess: SubprocessConfig{Enabled: true, MaxDepth: 2}})
 
 	// Simulate a native parent round whose sent set does NOT contain
@@ -243,13 +237,6 @@ func TestSubprocessWithToolCalls(t *testing.T) {
 	if got := llm.requests[1].Messages[2:]; !reflect.DeepEqual(got, want) {
 		t.Errorf("sub-agent messages after the task =\n%+v\nwant\n%+v", got, want)
 	}
-	for i, req := range llm.requests {
-		for _, m := range req.Messages {
-			if strings.Contains(m.Content, "[tool_call]") || strings.Contains(m.Content, "[plugin_output]") {
-				t.Errorf("request %d carries text protocol: %q", i, m.Content)
-			}
-		}
-	}
 }
 
 func TestSubprocessDepthLimit(t *testing.T) {
@@ -302,7 +289,7 @@ func TestSubprocessRequestOffersThePermittedTools(t *testing.T) {
 		callOf("c1", "search__query", map[string]string{"q": "x"}),
 		{Content: "found"},
 	}}}
-	orch := NewWithRules(llm, DefaultParser, registry, state.NewMemoryStore(""), state.NewSessionStore(""), OrchestratorOpts{
+	orch := NewWithRules(llm, registry, state.NewMemoryStore(""), state.NewSessionStore(""), OrchestratorOpts{
 		ContentPreparers: []ContentPreparerEntry{{Plugin: "prep", Action: "enrich"}, {Plugin: "guard", Action: "scan", Guard: true}},
 		Subprocess:       SubprocessConfig{Enabled: true},
 	})
@@ -358,19 +345,17 @@ func TestSubprocessToolAllowlist(t *testing.T) {
 	}
 }
 
-// A sub-agent's tool names resolve as the agent loop's call names do, and a
-// name that is not a tool the sub-agent can be given fails the call before the
-// sub-agent starts, as an unknown model does.
 func TestSubprocessToolNamesResolveAsTheAgentLoops(t *testing.T) {
 	for _, tt := range []struct {
 		name, action, tools, refused string
 		plugins                      []string
 		wantTools                    []string
 	}{
-		{name: "the plugin left out, underscores for hyphens", tools: "depot__remove_item",
+		{name: "the name in the tool list", tools: "depot__depot__remove-item",
 			wantTools: []string{"depot__depot__remove-item"}},
-		{name: "a parallel task's names resolve the same", action: "parallel", tools: "depot__remove_item",
+		{name: "a parallel task's names resolve the same", action: "parallel", tools: "depot__depot__remove-item",
 			wantTools: []string{"depot__depot__remove-item"}},
+		{name: "the plugin left out, underscores for hyphens", tools: "depot__remove_item", refused: "depot__remove_item"},
 		{name: "a name that resolves to no tool", tools: "search__query,depot__purge", refused: "depot__purge"},
 		{name: "a tool the caller may not use", plugins: []string{"search"}, tools: "search__query,math__calculate",
 			refused: "math__calculate"},
@@ -441,7 +426,7 @@ func TestSubprocessDisabled(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 
-	orch := NewWithRules(&fakeLLM{}, DefaultParser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(&fakeLLM{}, registry, memory, sessions, OrchestratorOpts{
 		Subprocess: SubprocessConfig{Enabled: false},
 	})
 
@@ -455,33 +440,12 @@ func TestSubprocessEnabled(t *testing.T) {
 	memory := state.NewMemoryStore("")
 	sessions := state.NewSessionStore("")
 
-	orch := NewWithRules(&fakeLLM{}, DefaultParser, registry, memory, sessions, OrchestratorOpts{
+	orch := NewWithRules(&fakeLLM{}, registry, memory, sessions, OrchestratorOpts{
 		Subprocess: SubprocessConfig{Enabled: true},
 	})
 
 	if _, ok := orch.registry.GetExecutor("_subprocess"); !ok {
 		t.Error("expected _subprocess to be registered when enabled")
-	}
-}
-
-func TestSubprocessNeedsNativeToolCalling(t *testing.T) {
-	for _, call := range []ToolCall{
-		{ID: "o1", Plugin: "_subprocess", Action: "run", Args: map[string]string{"task": "t"}},
-		{ID: "o2", Plugin: "_subprocess", Action: "parallel", Args: map[string]string{"tasks": `[{"task":"a"},{"task":"b"}]`}},
-	} {
-		t.Run(call.Action, func(t *testing.T) {
-			llm := &modelLLM{}
-			orch := NewWithRules(llm, DefaultParser, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
-				OrchestratorOpts{Subprocess: SubprocessConfig{Enabled: true}})
-
-			res := (&subprocessExecutor{orch: orch}).Execute(context.Background(), call)
-			if !strings.Contains(res.Error, "sub-agents need native tool calling") {
-				t.Errorf("result = %+v, want an error saying sub-agents need native tool calling", res)
-			}
-			if len(llm.models) != 0 {
-				t.Errorf("the model received %d request(s), want none", len(llm.models))
-			}
-		})
 	}
 }
 

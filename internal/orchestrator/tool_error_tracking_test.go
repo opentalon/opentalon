@@ -9,7 +9,7 @@ import (
 )
 
 func TestRecordToolOutcome(t *testing.T) {
-	orch := NewWithRules(&fakeLLM{}, &fakeParser{}, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
+	orch := NewWithRules(&fakeLLM{}, NewToolRegistry(), state.NewMemoryStore(""), state.NewSessionStore(""),
 		OrchestratorOpts{ToolErrorHandling: ToolErrorHandlingConfig{LoopCapPerTurn: 2}})
 	a, b := ToolCall{Plugin: "p", Action: "a"}, ToolCall{Plugin: "p", Action: "b"}
 	failed, ok := ToolResult{Error: "boom"}, ToolResult{Content: "fine"}

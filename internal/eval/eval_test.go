@@ -82,7 +82,7 @@ func newOrchestrator(llm orchestrator.LLMClient) (*orchestrator.Orchestrator, st
 	sessions := state.NewSessionStore("")
 	sessID := "eval-session"
 	sessions.Create(state.SessionParams{ID: sessID})
-	return orchestrator.New(llm, orchestrator.DefaultParser, registry, memory, sessions), sessID
+	return orchestrator.NewWithRules(llm, registry, memory, sessions, orchestrator.OrchestratorOpts{}), sessID
 }
 
 type echoExecutor struct{}

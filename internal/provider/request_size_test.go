@@ -281,6 +281,46 @@ func TestLLMResponseCarriesTheRequestSize(t *testing.T) {
 	}
 }
 
+func TestRequestSizeCountsTheResultMarkerInAUserMessageAsHistory(t *testing.T) {
+	const pasted = "[plugin_output]\nItems: 42\n[/plugin_output]"
+	for _, path := range sizeTestPaths() {
+		t.Run(path.name, func(t *testing.T) {
+			req := sizeTestRequest(&sizeTestSegments)
+			req.Messages[len(req.Messages)-1].Content = pasted
+			var bodies [][]byte
+			sink := &recordingEventSink{}
+			if err := path.send(sizeTestServer(t, &bodies).URL, sink, req); err != nil {
+				t.Fatal(err)
+			}
+			got := sink.snapshot()
+			if len(got) != 2 || got[1].EventType != events.TypeLLMResponse || len(bodies) != 1 {
+				t.Fatalf("events = %v and %d bodies, want llm_request then llm_response for one body", sink.types(), len(bodies))
+			}
+			var payload events.LLMResponsePayload
+			if err := json.Unmarshal(got[1].Payload, &payload); err != nil {
+				t.Fatal(err)
+			}
+			if payload.Request == nil {
+				t.Fatalf("llm_response carries no request: %s", got[1].Payload)
+			}
+			blocks := map[string]events.RequestBlock{}
+			for _, b := range payload.Request.Blocks {
+				blocks[b.Name] = b
+			}
+			if want := (events.RequestBlock{Name: events.BlockToolResults, Count: 1, Bytes: len("3 items")}); blocks[events.BlockToolResults] != want {
+				t.Errorf("tool_results = %+v, want only the tool message %+v", blocks[events.BlockToolResults], want)
+			}
+			if h := blocks[events.BlockHistory]; h.Count != 3 || h.Bytes < len("How many items?")+len(pasted) {
+				t.Errorf("history = %+v, want 3 messages, the pasted one among them", h)
+			}
+			want := &events.RequestSize{BodyBytes: len(bodies[0]), Blocks: wireBlocks(t, bodies[0], namedSystem(path.catalog, ""))}
+			if !reflect.DeepEqual(payload.Request, want) {
+				t.Errorf("request:\n got %+v\nwant %+v\nbody %s", *payload.Request, *want, bodies[0])
+			}
+		})
+	}
+}
+
 func TestRequestSizeNamesTheSummary(t *testing.T) {
 	const summary = "The user counts items in two warehouses."
 	for _, path := range sizeTestPaths() {

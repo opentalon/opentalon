@@ -52,9 +52,6 @@ func (r toolPairingReport) empty() bool {
 //     reconstruct it from;
 //   - a call with an empty or repeated id cannot be answered and is dropped
 //     (an assistant message left with neither calls nor text goes with it).
-//
-// Text-format [plugin_output] turns are plain messages to the provider and are
-// left alone.
 func pairToolMessages(msgs []provider.Message) ([]provider.Message, toolPairingReport) {
 	var report toolPairingReport
 

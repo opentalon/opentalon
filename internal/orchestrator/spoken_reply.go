@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"context"
-	"encoding/json"
 	"maps"
 	"regexp"
 	"strings"
@@ -13,30 +12,7 @@ import (
 	"github.com/opentalon/opentalon/internal/provider"
 )
 
-// A turn the person spoke (actor.SpokenReply, set from a channel's inbound
-// metadata["reply"] == "spoken") gets its answer read aloud. The model writes a
-// short spoken version at the start of its reply to the user, between markers
-// (prompts.OrchestratorSpokenReply, added to the per-round system segment in every round
-// by roundSystem, so the cached prefix stays the same). Run takes it out
-// of every response the moment it arrives (takeSpoken), so tool parsing, the
-// checks on the response, what is stored and what is shown never see the
-// markers. What a spoken block holds is speech only: never parsed for a call,
-// and shown only when a reply is nothing else (or the block was never closed);
-// a protocol block and a bare {"tool": ...} call are the parser's and kept as
-// written (splitSpoken). The spoken version of the final reply goes into the
-// result's metadata and onto the stored reply (spokenMetadata), and a final
-// reply without one is stored with spoken_missing and stays silent. The
-// confirmation question is written by its own narrator, which in a spoken turn
-// writes the question as it is asked aloud the same way
-// (prompts.ConfirmationSpokenQuestion). Text no model wrote a spoken version for (a
-// confirmation the narrator wrote without one, any other way a turn ends) is its own spoken version when it is short enough
-// (speakAsIs; Run applies it to every result that carries neither key, and a
-// reply it stores carries the same, storeReply). An error result is never read,
-// like an error frame. A protocol block (protocolTags) is never read, and a
-// spoken block inside one is not a spoken version; whatever is read goes
-// through speakable: what a screen shows and an ear cannot take (lists, field
-// changes, markdown) is never read. Spoken turns are not streamed: the spoken
-// version must be out before anything is shown.
+// Spoken turns are not streamed: the spoken version must be out before anything is shown.
 
 const (
 	// SpokenMetadataKey carries the spoken version on the result and the stored reply.
@@ -56,28 +32,6 @@ const (
 	spokenLimit = 400
 )
 
-// protocolTags are the blocks a response carries for the orchestrator, not for
-// the person, which the shown text drops (StripInternalBlocks): the
-// internalBlockTags and a bare <invoke>, opened as the parser finds it
-// (findNextInvoke), which runs it as a call.
-var protocolTags = append(internalBlockTags[:len(internalBlockTags):len(internalBlockTags)],
-	[2]string{"<invoke ", invokeClose}, [2]string{"<invoke>", invokeClose})
-
-const invokeClose = "</invoke>"
-
-// protocolBlock is where a protocol block lies in a text: it opens at at, what
-// follows its opening tag starts at body, and the text goes on at end. A block
-// never closed (closed false) runs to the end of the text. invoke marks a bare
-// <invoke>.
-type protocolBlock struct {
-	at, body, end  int
-	closed, invoke bool
-}
-
-// textScan finds the markers and tags of one text. It keeps where it found each
-// one last, so a scan that moves on through the text searches it for each of
-// them once, however many blocks the text holds: a search from scratch at every
-// block would read the rest of the text again for each tag it does not hold.
 type textScan struct {
 	s     string
 	found map[string][2]int // what -> {searched from, found at (-1: nowhere after)}
@@ -100,93 +54,12 @@ func (x *textScan) index(what string, from int) int {
 	return at
 }
 
-// nextProtocolBlock finds the first protocol block opening at or after from; ok
-// is false when there is none. It is the one place that says where a protocol
-// block ends, for what is taken out of a response (splitSpoken) and for what is
-// never read (withoutProtocol), so the two cannot cut a text differently: after
-// the first closing tag of its kind, every tag in between part of it; an
-// <invoke> whose opening tag ends in "/>" right there, as the parser reads it
-// (extractInvokeBody); one never closed at the end of the text.
-func (x *textScan) nextProtocolBlock(from int) (b protocolBlock, ok bool) {
-	closing := ""
-	b.at = -1
-	for _, tags := range protocolTags {
-		if j := x.index(tags[0], from); j >= 0 && (b.at < 0 || j < b.at) {
-			b.at, b.body, closing = j, j+len(tags[0]), tags[1]
-		}
-	}
-	if b.at < 0 {
-		return b, false
-	}
-	if b.invoke = closing == invokeClose; b.invoke {
-		if gt := x.index(">", b.at); gt > b.at && x.s[gt-1] == '/' {
-			b.end, b.closed = gt+1, true
-			return b, true
-		}
-	}
-	if j := x.index(closing, b.body); j >= 0 {
-		b.end, b.closed = j+len(closing), true
-	} else {
-		b.end = len(x.s)
-	}
-	return b, true
-}
-
-// withoutProtocol is s without its protocol blocks (nextProtocolBlock). With
-// keepOpenInvoke, a bare <invoke> never closed stays as written, as the shown
-// text keeps it (StripInternalBlocks): prose that mentions the tag loses
-// nothing; what is read drops it.
-func withoutProtocol(s string, keepOpenInvoke bool) string {
-	x := newTextScan(s)
-	var out strings.Builder
-	for i := 0; ; {
-		b, ok := x.nextProtocolBlock(i)
-		if !ok {
-			out.WriteString(s[i:])
-			return out.String()
-		}
-		if keepOpenInvoke && b.invoke && !b.closed {
-			out.WriteString(s[i:b.body])
-			i = b.body
-			continue
-		}
-		out.WriteString(s[i:b.at])
-		i = b.end
-	}
-}
-
-// splitSpoken returns the first spoken version a response carries, the rest of
-// the response for the parser, and the text the response shows. Every spoken
-// block goes from rest with whatever it holds (a nested one, too, and one never
-// closed up to the end of the response): a call or a protocol block in one is
-// never run, and is not read either. A block never closed is no spoken version:
-// its text is shown instead. A closed protocol block (nextProtocolBlock) is kept
-// as it is, a spoken block in it too: the parser reads it, the shown text drops
-// it, nothing of it is read. A protocol block never closed runs to the end of
-// the response: it stays in rest as written, but a spoken block in it still goes
-// from rest, and none is read. An unpaired closing marker goes. Where a marker
-// or block that went leaves two words touching, a space separates them, except
-// after a protocol block never closed, whose text stays as written. shown
-// is rest plus an unclosed block's text, or the spoken version when both are
-// empty.
-//
-// The parser also runs a response that is one {"tool": ...} object without any
-// tags (bareToolCall). When the text from the first character outside the
-// spoken blocks opens with such an object and nothing but spoken blocks and
-// space follows it (onlySpeech), rest and shown are that object as the model
-// wrote it: markers in its arguments are the arguments' own.
 func splitSpoken(response string) (spoken, rest, shown string) {
 	x := newTextScan(response)
 	var kept strings.Builder
 	unclosed := ""
-	afterUnclosedProtocol, cut := false, false
-	outsideAt, spokenAt := -1, -1
+	cut := false
 	keep := func(from, to int) {
-		if outsideAt < 0 {
-			if k := strings.IndexFunc(response[from:to], func(r rune) bool { return !unicode.IsSpace(r) }); k >= 0 {
-				outsideAt = from + k
-			}
-		}
 		if cut && from < to {
 			if touching(kept.String(), response[from:to]) {
 				kept.WriteByte(' ')
@@ -196,45 +69,26 @@ func splitSpoken(response string) (spoken, rest, shown string) {
 		kept.WriteString(response[from:to])
 	}
 	for i := 0; i < len(response); {
-		at, marker, block := x.next(i)
+		at, marker := x.next(i)
 		if at < 0 {
 			keep(i, len(response))
 			break
 		}
 		keep(i, at)
-		switch marker {
-		case spokenClose: // unpaired
-			i, cut = at+len(spokenClose), !afterUnclosedProtocol
-		case spokenOpen:
-			cut = !afterUnclosedProtocol
-			body, end, closed := x.spokenBlock(at)
-			text := markers.Replace(withoutProtocol(body, false))
-			switch {
-			case !closed:
-				unclosed = text
-			case spoken == "" && !afterUnclosedProtocol:
-				spoken, spokenAt = strings.TrimSpace(text), at
-			}
-			i = end
-		default: // a protocol block, kept whole
-			if !block.closed {
-				keep(at, block.body)
-				afterUnclosedProtocol = true
-				i = block.body
-				continue
-			}
-			keep(at, block.end)
-			i = block.end
+		cut = true
+		if marker == spokenClose {
+			i = at + len(spokenClose)
+			continue
 		}
-	}
-	if outsideAt >= 0 {
-		if n, ok := bareToolCall(response[outsideAt:]); ok && x.onlySpeech(outsideAt+n) {
-			if spokenAt > outsideAt {
-				spoken = ""
-			}
-			rest = response[outsideAt : outsideAt+n]
-			return spoken, rest, rest
+		body, end, closed := x.spokenBlock(at)
+		text := markers.Replace(body)
+		switch {
+		case !closed:
+			unclosed = text
+		case spoken == "":
+			spoken = strings.TrimSpace(text)
 		}
+		i = end
 	}
 	rest = strings.TrimSpace(kept.String())
 	if cut && touching(kept.String(), unclosed) {
@@ -254,92 +108,43 @@ func touching(a, b string) bool {
 	return a != "" && b != "" && !unicode.IsSpace(last) && !unicode.IsSpace(first)
 }
 
-// onlySpeech reports whether the text from from on holds nothing but space,
-// spoken blocks (spokenBlock, closed or not) and unpaired closing markers: what
-// splitSpoken leaves no rest of. It stops at the first other character.
-func (x *textScan) onlySpeech(from int) bool {
-	for i := from; ; {
-		i = len(x.s) - len(strings.TrimLeftFunc(x.s[i:], unicode.IsSpace))
-		switch {
-		case i == len(x.s):
-			return true
-		case strings.HasPrefix(x.s[i:], spokenOpen):
-			_, i, _ = x.spokenBlock(i)
-		case strings.HasPrefix(x.s[i:], spokenClose):
-			i += len(spokenClose)
-		default:
-			return false
-		}
-	}
-}
-
-// spokenBlock returns the body of the spoken block that opens at at, where the
-// response goes on after it, and whether it is closed: a nested block is part of
-// it, a marker inside a closed protocol block in it does not count (one in a
-// protocol block never closed does, so that block ends with the spoken one), and
-// a block never closed runs to the end of the text.
 func (x *textScan) spokenBlock(at int) (body string, end int, closed bool) {
 	s := x.s
 	depth := 0
 	for i := at; ; {
-		next, marker, block := x.next(i)
+		next, marker := x.next(i)
 		switch {
 		case next < 0:
 			return s[at+len(spokenOpen):], len(s), false
 		case marker == spokenOpen:
 			depth++
 			i = next + len(spokenOpen)
-		case marker == spokenClose:
+		default:
 			if depth--; depth == 0 {
 				return s[at+len(spokenOpen) : next], next + len(spokenClose), true
 			}
 			i = next + len(spokenClose)
-		case block.closed:
-			i = block.end
-		default:
-			i = block.body
 		}
 	}
 }
 
-// next finds the first spoken marker or protocol block at or after from: its
-// position, and the marker, or "" and the block for a protocol block. at is -1
-// when there is neither.
-func (x *textScan) next(from int) (at int, marker string, block protocolBlock) {
+func (x *textScan) next(from int) (at int, marker string) {
 	at = -1
-	if b, ok := x.nextProtocolBlock(from); ok {
-		at, block = b.at, b
-	}
 	for _, m := range []string{spokenOpen, spokenClose} {
 		if j := x.index(m, from); j >= 0 && (at < 0 || j < at) {
 			at, marker = j, m
 		}
 	}
-	return at, marker, block
+	return at, marker
 }
 
 var markers = strings.NewReplacer(spokenOpen, "", spokenClose, "")
 
-// takeSpoken takes the spoken version out of a model response in a spoken turn
-// (splitSpoken): rest goes to the parser, shown is what the response shows once
-// nothing in rest is a call. In any other turn the response stays as it is.
 func takeSpoken(ctx context.Context, response string) (spoken, rest, shown string) {
 	if !actor.SpokenReply(ctx) || (!strings.Contains(response, spokenOpen) && !strings.Contains(response, spokenClose)) {
 		return "", response, response
 	}
 	return splitSpoken(response)
-}
-
-// bareToolCall reports whether s opens with a {"tool": ..., "args": ...} object,
-// which the parser runs as a call without any tags when nothing else is left
-// around it, and the object's length. What follows the object is not read.
-func bareToolCall(s string) (n int, ok bool) {
-	dec := json.NewDecoder(strings.NewReader(s))
-	var block toolCallJSON
-	if dec.Decode(&block) != nil || block.Tool == "" {
-		return 0, false
-	}
-	return int(dec.InputOffset()), true
 }
 
 // spokenMetadata is the metadata of a final reply in a spoken turn: its spoken
@@ -367,18 +172,14 @@ func markUnspoken(ctx context.Context, result *RunResult) {
 	result.Metadata = speakAsIs(ctx, result.Response, result.Metadata)
 }
 
-// speakAsIs adds to meta, in a spoken turn, what of the text can be read aloud
-// (speakable) as its spoken version when it is short enough, or spoken_missing
-// when it is not or nothing is left (cut in the middle of a sentence, it would
-// say less than silence). A protocol block in the text is not read
-// (withoutProtocol). meta comes back as is in any other turn.
+// Text too long to read is never cut: stopped mid-sentence, it would say less than silence.
 func speakAsIs(ctx context.Context, text string, meta map[string]string) map[string]string {
 	if !actor.SpokenReply(ctx) {
 		return meta
 	}
 	out := make(map[string]string, len(meta)+1)
 	maps.Copy(out, meta)
-	text = speakable(withoutProtocol(text, false))
+	text = speakable(text)
 	if text != "" && len([]rune(text)) <= spokenLimit {
 		out[SpokenMetadataKey] = text
 	} else {

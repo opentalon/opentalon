@@ -305,7 +305,7 @@ func cutUTF8(s string, n int) string {
 func toolsCalled(stored []provider.Message) []string {
 	called := map[string]bool{}
 	for _, m := range stored {
-		for _, tc := range callsOf(m) {
+		for _, tc := range m.ToolCalls {
 			if !strings.HasPrefix(tc.Name, metaPluginName+"__") {
 				called[tc.Name] = true
 			}

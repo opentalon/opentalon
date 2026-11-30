@@ -239,41 +239,15 @@ func (r *ToolRegistry) ListCapabilities() []PluginCapability {
 	return caps
 }
 
-// IsActionReadOnly reports whether the named action on the named plugin
-// is declared read-only in its capability manifest. Unknown plugin or
-// unknown action returns false — the confirmation gate then runs as
-// usual (fail-safe: an action the registry doesn't recognise is treated
-// as a potential write).
-//
-// Used by the per-call confirmation path in orchestrator.Run to skip
-// the "I'm about to execute X" prompt + narration LLM round-
-// trip for pure-query actions. The metadata originates from the plugin
-// manifest (e.g. an MCP tool with `annotations.readOnlyHint = true`)
-// and flows through pluginpb.Action.ReadOnly into Action.ReadOnly.
-//
-// Action-name lookup mirrors the normalization that executeCall's
-// resolve loop applies later in the dispatch path: the LLM may emit
-// the bare action ("list-items") while the manifest carries the
-// mcp-plugin-style prefixed form ("depot__list-items"), and
-// hyphen/underscore variants are tolerated either way. Without this
-// matching the short-circuit would silently miss every mcp-plugin
-// tool — the data would flow through end-to-end but the gate would
-// still fire because the lookup couldn't see it.
+// An action the registry does not know is not read-only: it counts as a write and needs approval.
 func (r *ToolRegistry) IsActionReadOnly(plugin, action string) bool {
 	cap, ok := r.GetCapability(plugin)
 	if !ok {
 		return false
 	}
-	// The bare action plus the forgiving normalizations shared with the
-	// execute / load_tools paths (actionNameCandidates) — one candidate
-	// generator so a tool resolves the SAME way whether it is gated, inspected,
-	// or invoked. The leading bare `action` covers the already-canonical name.
-	candidates := append([]string{action}, actionNameCandidates(plugin, action)...)
-	for _, name := range candidates {
-		for _, a := range cap.Actions {
-			if a.Name == name {
-				return a.ReadOnly
-			}
+	for _, a := range cap.Actions {
+		if a.Name == action {
+			return a.ReadOnly
 		}
 	}
 	return false
