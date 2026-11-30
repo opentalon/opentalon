@@ -110,8 +110,8 @@ models:
 
 How they behave:
 
-- They are sent with every request to that provider, streaming or not, and
-  with its health check: the routing health check (`routing.health`) when
+- They are sent with every request to that provider and with its health
+  check: the routing health check (`routing.health`) when
   the provider is the primary, the probe after a failure when a profile
   selected it (see [Model from the profile](#model-from-the-profile)).
 - Values support `${ENV_VAR}` like the rest of the config. As everywhere
@@ -153,7 +153,7 @@ Header values are treated like API keys:
 - If the endpoint echoes a value back (for example
   `invalid token: <value>`), every occurrence in the response is replaced
   with `[redacted]` before OpenTalon logs, records or returns it. This covers
-  error replies, replies that are retried, and streamed replies. For a value
+  error replies and replies that are retried. For a value
   of the form `Bearer <token>`, `Basic <token>` or `Token <token>`, the token
   on its own is replaced too. Values shorter than 8 characters are not
   replaced, because they are too short to be credentials and replacing them
@@ -174,8 +174,7 @@ Known limits:
 - Treat header values exactly like `api_key`: as secrets. Replacing them in
   replies is a safety net for an endpoint that echoes the exact value, not
   a guarantee. A value that comes back encoded (for example `&` written as
-  `\u0026` in JSON), or split across two parts of a streamed reply, is not
-  recognised.
+  `\u0026` in JSON) is not recognised.
 - A YAML syntax error found before OpenTalon reads the `headers` map (for
   example an unquoted value that starts with `*`) can quote the text in the
   error, just as for `api_key`. Put values in quotes, as in the example
@@ -192,16 +191,14 @@ models:
       timeout: 45s
 ```
 
-- `timeout` is the longest one call to the provider that does not stream
-  may take, its retries and their waits included. Without it such a call
-  has 120 seconds. A streamed call (`openai-completions` only) is not bounded
-  by it.
+- `timeout` is the longest one call to the provider may take, its retries
+  and their waits included. Without it a call has 120 seconds.
 - It takes a Go duration above 0, such as `45s` or `1m30s`. A `timeout`
   without a value, `null`, `~`, `""`, `0`, a negative duration or a number
   without a unit stops the start with an error naming the key.
-- A call that does not stream and reaches it fails like a provider that
-  cannot be reached: the primary of a failover chain hands the request to
-  its fallbacks, a model from the profile to the default chain.
+- A call that reaches it fails like a provider that cannot be reached: the
+  primary of a failover chain hands the request to its fallbacks, a model
+  from the profile to the default chain.
 - Retries count against it. By default a call answered 429, 500, 502, 503
   or 504, or failing on the way, is tried up to 4 times with at most 30
   seconds of waiting; `retry: {max_attempts: 1}` makes one attempt.
@@ -579,8 +576,6 @@ provider does not have to be part of `routing`:
   model without `inline_tools` gets every loaded tool in a flat `tools` array
   and the catalog of the tools not loaded. A turn's `reasoning_effort` still
   replaces the model's effort.
-- A provider that cannot stream (`anthropic-messages`) answers a round that
-  would stream with its non-streaming call.
 - The usage row names the model that answered the run's first round, and each
   round's cost comes from the price list of the provider that served it,
   cache prices included. The row counts the chat loop's rounds only. Every
@@ -625,8 +620,6 @@ While a provider is marked unhealthy:
   account may spend. When the probes answer but every call is refused, each
   return costs one refused call, and the default chain answers every
   request.
-- A provider that cannot stream (`anthropic-messages`) is not marked for it;
-  its non-streaming call serves the round.
 
 ## API Keys & Secrets
 

@@ -126,45 +126,6 @@ func (s *selectingProvider) Complete(ctx context.Context, req *CompletionRequest
 	return resp, err
 }
 
-// Stream returns the selected provider's error when that provider cannot
-// stream, so the caller's Complete serves the request there.
-func (s *selectingProvider) Stream(ctx context.Context, req *CompletionRequest) (ResponseStream, error) {
-	sel, m, def := s.route(req)
-	if sel != nil {
-		cp := selectedRequest(req, m)
-		cp.Stream = true
-		stream, err := sel.prov.Stream(ctx, cp)
-		if err == nil || errors.Is(err, ErrStreamingNotImplemented) {
-			return stream, err
-		}
-		if err := s.failed(ctx, sel, m, err); err != nil {
-			return nil, err
-		}
-	}
-	stream, err := s.def.Stream(ctx, def)
-	if err == nil && def.Model != req.Model {
-		stream = fallbackStream{stream}
-	}
-	return stream, err
-}
-
-type fallbackStream struct{ ResponseStream }
-
-func (f fallbackStream) Recv() (StreamChunk, error) {
-	c, err := f.ResponseStream.Recv()
-	c.Fallback = true
-	return c, err
-}
-
-// EventID is the wrapped stream's, for the caller that reads it after the
-// stream ends.
-func (f fallbackStream) EventID() string {
-	if e, ok := f.ResponseStream.(interface{ EventID() string }); ok {
-		return e.EventID()
-	}
-	return ""
-}
-
 func (s *selectingProvider) failed(ctx context.Context, sel *selected, m ModelInfo, err error) error {
 	if ctx.Err() != nil || IsContextOverflow(err) {
 		return err

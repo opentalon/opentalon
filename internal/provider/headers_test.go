@@ -22,8 +22,7 @@ type capturedRequest struct {
 }
 
 // headerServer records every request and answers with a valid OpenAI-style
-// reply: an SSE stream when the request asked for one, plain JSON otherwise,
-// or an Anthropic reply when the path is /v1/messages.
+// reply, or an Anthropic reply when the path is /v1/messages.
 type headerServer struct {
 	*httptest.Server
 	mu   sync.Mutex
@@ -43,10 +42,6 @@ func newHeaderServer(t *testing.T) *headerServer {
 		case r.URL.Path == anthropicMessagesPath:
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"id":"msg_1","model":"claude-test","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`)
-		case strings.Contains(string(body), `"stream":true`):
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = fmt.Fprintln(w, `data: {"id":"1","model":"m","choices":[{"index":0,"delta":{"content":"ok"}}]}`)
-			_, _ = fmt.Fprintln(w, `data: [DONE]`)
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"id":"1","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}]}`)
@@ -71,28 +66,11 @@ var testCompletion = &CompletionRequest{
 	Messages: []Message{{Role: RoleUser, Content: "hi"}},
 }
 
-// callProvider runs one request through p, streaming or not, and drains it.
-func callProvider(t *testing.T, p Provider, stream bool) error {
+// callProvider runs one request through p.
+func callProvider(t *testing.T, p Provider) error {
 	t.Helper()
-	ctx := context.Background()
-	if !stream {
-		_, err := p.Complete(ctx, testCompletion)
-		return err
-	}
-	s, err := p.Stream(ctx, testCompletion)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = s.Close() }()
-	for {
-		c, err := s.Recv()
-		if err != nil {
-			return err
-		}
-		if c.Done {
-			return nil
-		}
-	}
+	_, err := p.Complete(context.Background(), testCompletion)
+	return err
 }
 
 func TestOpenAIHeaders(t *testing.T) {
@@ -133,37 +111,33 @@ func TestOpenAIHeaders(t *testing.T) {
 			want:    map[string]string{"Authorization": "Bearer sk-test"},
 		},
 	}
-	for _, stream := range []bool{false, true} {
-		for _, tc := range cases {
-			t.Run(fmt.Sprintf("%s/stream=%v", tc.name, stream), func(t *testing.T) {
-				hs := newHeaderServer(t)
-				p := NewOpenAIProvider("gw", hs.URL, tc.apiKey, nil, WithOpenAIHeaders(tc.headers))
-				if err := callProvider(t, p, stream); err != nil {
-					t.Fatalf("request: %v", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hs := newHeaderServer(t)
+			p := NewOpenAIProvider("gw", hs.URL, tc.apiKey, nil, WithOpenAIHeaders(tc.headers))
+			if err := callProvider(t, p); err != nil {
+				t.Fatalf("request: %v", err)
+			}
+			got := hs.last(t).header
+			for name, want := range tc.want {
+				if want == "" {
+					if v, ok := got[http.CanonicalHeaderKey(name)]; ok {
+						t.Errorf("%s = %q, want absent", name, v)
+					}
+					continue
 				}
-				got := hs.last(t).header
-				for name, want := range tc.want {
-					if want == "" {
-						if v, ok := got[http.CanonicalHeaderKey(name)]; ok {
-							t.Errorf("%s = %q, want absent", name, v)
-						}
-						continue
-					}
-					if g := got.Get(name); g != want {
-						t.Errorf("%s = %q, want %q", name, g, want)
-					}
-					if n := len(got.Values(name)); n != 1 {
-						t.Errorf("%s sent %d times, want once", name, n)
-					}
+				if g := got.Get(name); g != want {
+					t.Errorf("%s = %q, want %q", name, g, want)
 				}
-			})
-		}
+				if n := len(got.Values(name)); n != 1 {
+					t.Errorf("%s sent %d times, want once", name, n)
+				}
+			}
+		})
 	}
 }
 
 func TestAnthropicHeaders(t *testing.T) {
-	// The Anthropic provider has no streaming path yet (Stream returns an
-	// error), so Complete is its only request.
 	cases := []struct {
 		name    string
 		headers map[string]string
@@ -194,7 +168,7 @@ func TestAnthropicHeaders(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			hs := newHeaderServer(t)
 			p := NewAnthropicProvider("gw", hs.URL, "sk-ant-test", nil, WithAnthropicHeaders(tc.headers))
-			if err := callProvider(t, p, false); err != nil {
+			if err := callProvider(t, p); err != nil {
 				t.Fatalf("Complete: %v", err)
 			}
 			got := hs.last(t).header
@@ -224,44 +198,41 @@ func TestNoHeadersLeavesRequestsUnchanged(t *testing.T) {
 	}
 	type build func(url string, h map[string]string, with bool) Provider
 	providers := []struct {
-		name    string
-		build   build
-		streams []bool
+		name  string
+		build build
 	}{
 		{"openai", func(url string, h map[string]string, with bool) Provider {
 			if !with {
 				return NewOpenAIProvider("p", url, "sk", nil)
 			}
 			return NewOpenAIProvider("p", url, "sk", nil, WithOpenAIHeaders(h))
-		}, []bool{false, true}},
+		}},
 		{"anthropic", func(url string, h map[string]string, with bool) Provider {
 			if !with {
 				return NewAnthropicProvider("p", url, "sk", nil)
 			}
 			return NewAnthropicProvider("p", url, "sk", nil, WithAnthropicHeaders(h))
-		}, []bool{false}},
+		}},
 	}
 	for _, pv := range providers {
-		for _, stream := range pv.streams {
-			hs := newHeaderServer(t)
-			if err := callProvider(t, pv.build(hs.URL, nil, false), stream); err != nil {
-				t.Fatalf("%s baseline: %v", pv.name, err)
-			}
-			baseline := hs.last(t)
-			for vname, h := range variants {
-				t.Run(fmt.Sprintf("%s/stream=%v/%s", pv.name, stream, vname), func(t *testing.T) {
-					if err := callProvider(t, pv.build(hs.URL, h, true), stream); err != nil {
-						t.Fatalf("request: %v", err)
-					}
-					got := hs.last(t)
-					if !reflect.DeepEqual(got.header, baseline.header) {
-						t.Errorf("headers changed:\n got  %v\n want %v", got.header, baseline.header)
-					}
-					if string(got.body) != string(baseline.body) {
-						t.Errorf("body changed:\n got  %s\n want %s", got.body, baseline.body)
-					}
-				})
-			}
+		hs := newHeaderServer(t)
+		if err := callProvider(t, pv.build(hs.URL, nil, false)); err != nil {
+			t.Fatalf("%s baseline: %v", pv.name, err)
+		}
+		baseline := hs.last(t)
+		for vname, h := range variants {
+			t.Run(fmt.Sprintf("%s/%s", pv.name, vname), func(t *testing.T) {
+				if err := callProvider(t, pv.build(hs.URL, h, true)); err != nil {
+					t.Fatalf("request: %v", err)
+				}
+				got := hs.last(t)
+				if !reflect.DeepEqual(got.header, baseline.header) {
+					t.Errorf("headers changed:\n got  %v\n want %v", got.header, baseline.header)
+				}
+				if string(got.body) != string(baseline.body) {
+					t.Errorf("body changed:\n got  %s\n want %s", got.body, baseline.body)
+				}
+			})
 		}
 	}
 }
@@ -271,7 +242,7 @@ func TestWithHeadersCopiesTheMap(t *testing.T) {
 	h := map[string]string{"X-Gateway": "before"}
 	p := NewOpenAIProvider("p", hs.URL, "", nil, WithOpenAIHeaders(h))
 	h["X-Gateway"] = "after"
-	if err := callProvider(t, p, false); err != nil {
+	if err := callProvider(t, p); err != nil {
 		t.Fatal(err)
 	}
 	if got := hs.last(t).header.Get("X-Gateway"); got != "before" {
@@ -290,7 +261,7 @@ func TestFromConfigPassesHeaders(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := callProvider(t, p, false); err != nil {
+			if err := callProvider(t, p); err != nil {
 				t.Fatal(err)
 			}
 			if got := hs.last(t).header.Get("cf-access-token"); got != "gateway-token" {
@@ -366,20 +337,18 @@ func TestHeaderValuesNeverLeak(t *testing.T) {
 	}
 
 	var errs []string
-	for _, stream := range []bool{false, true} {
-		if err := callProvider(t, newOAI(ok.URL), stream); err != nil {
-			t.Fatalf("openai ok stream=%v: %v", stream, err)
-		}
-		if err := callProvider(t, newOAI(failing.URL), stream); err == nil {
-			t.Fatalf("openai failing stream=%v: want an error", stream)
-		} else {
-			errs = append(errs, err.Error())
-		}
+	if err := callProvider(t, newOAI(ok.URL)); err != nil {
+		t.Fatalf("openai ok: %v", err)
 	}
-	if err := callProvider(t, newAnth(ok.URL), false); err != nil {
+	if err := callProvider(t, newOAI(failing.URL)); err == nil {
+		t.Fatal("openai failing: want an error")
+	} else {
+		errs = append(errs, err.Error())
+	}
+	if err := callProvider(t, newAnth(ok.URL)); err != nil {
 		t.Fatalf("anthropic ok: %v", err)
 	}
-	if err := callProvider(t, newAnth(failing.URL), false); err == nil {
+	if err := callProvider(t, newAnth(failing.URL)); err == nil {
 		t.Fatal("anthropic failing: want an error")
 	} else {
 		errs = append(errs, err.Error())
@@ -387,7 +356,7 @@ func TestHeaderValuesNeverLeak(t *testing.T) {
 	// Transport failure: the error names the URL, never the headers.
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
-	if err := callProvider(t, newAnth(closed.URL), false); err == nil {
+	if err := callProvider(t, newAnth(closed.URL)); err == nil {
 		t.Fatal("closed server: want an error")
 	} else {
 		errs = append(errs, err.Error())

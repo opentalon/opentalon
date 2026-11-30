@@ -1546,18 +1546,6 @@ func (c *defaultModelClient) Complete(ctx context.Context, req *provider.Complet
 	return c.provider.Complete(ctx, req)
 }
 
-// Stream implements orchestrator.StreamingLLMClient by delegating to the
-// underlying provider's Stream method, filling in the default model if needed.
-func (c *defaultModelClient) Stream(ctx context.Context, req *provider.CompletionRequest) (provider.ResponseStream, error) {
-	if req.Model == "" {
-		cp := *req
-		cp.Model = c.model
-		cp.Stream = true
-		req = &cp
-	}
-	return c.provider.Stream(ctx, req)
-}
-
 func (c *defaultModelClient) ModelChain(ref provider.ModelRef) []provider.ModelInfo {
 	model := ref.Model()
 	if model == "" {

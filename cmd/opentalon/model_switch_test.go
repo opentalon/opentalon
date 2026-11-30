@@ -62,13 +62,6 @@ func TestHealthGateFallbackEmitsModelSwitch(t *testing.T) {
 			_, err := p.Complete(ctx, &provider.CompletionRequest{Model: model, Messages: []provider.Message{{Role: provider.RoleUser, Content: "hi"}}})
 			return err
 		}},
-		{"stream", "data: [DONE]\n\n", func(ctx context.Context, p provider.Provider, model string) error {
-			s, err := p.Stream(ctx, &provider.CompletionRequest{Model: model, Messages: []provider.Message{{Role: provider.RoleUser, Content: "hi"}}})
-			if err != nil {
-				return err
-			}
-			return s.Close()
-		}},
 	}
 	for _, call := range calls {
 		for _, tc := range cases {

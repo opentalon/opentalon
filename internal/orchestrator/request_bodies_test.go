@@ -1,7 +1,6 @@
 package orchestrator
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,10 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 
@@ -49,11 +46,7 @@ func (s *bodyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	answer := s.answers[min(len(s.bodies), len(s.answers)-1)]
 	s.bodies = append(s.bodies, body)
 	s.mu.Unlock()
-	if strings.HasPrefix(answer, "data: ") {
-		w.Header().Set("Content-Type", "text/event-stream")
-	} else {
-		w.Header().Set("Content-Type", "application/json")
-	}
+	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, answer)
 }
 
@@ -76,17 +69,12 @@ func TestRun_RequestBodiesStayTheSame(t *testing.T) {
 		name     string
 		answers  []string
 		provider func(url string) provider.Provider
-		stream   bool
 	}{
 		{
-			name: "openai",
-			answers: append(slices.Clone(segmentsOpenAIAnswers),
-				"data: {\"id\":\"r3\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Two items.\"}}]}\n\n"+
-					"data: [DONE]\n\n"),
+			name: "openai", answers: segmentsOpenAIAnswers,
 			provider: func(url string) provider.Provider {
 				return provider.NewOpenAIProvider("oai", url, "key", []provider.ModelInfo{{ID: "m", Features: tools}})
 			},
-			stream: true,
 		},
 		{name: "anthropic", answers: segmentsAnthropicAnswers, provider: anthropic(tools)},
 		{name: "anthropic prompt cache", answers: segmentsAnthropicAnswers, provider: anthropic(tools, provider.WithAnthropicPromptCache(true))},
@@ -110,25 +98,6 @@ func TestRun_RequestBodiesStayTheSame(t *testing.T) {
 		if len(llm.requests) != 2 {
 			ts.Close()
 			t.Fatalf("%s: chat loop made %d model calls, want 2", v.name, len(llm.requests))
-		}
-		if v.stream {
-			streamed := *llm.requests[1]
-			streamed.Model = "m"
-			stream, err := p.Stream(context.Background(), &streamed)
-			if err != nil {
-				ts.Close()
-				t.Fatalf("%s stream: %v", v.name, err)
-			}
-			for {
-				chunk, err := stream.Recv()
-				if err != nil {
-					t.Fatalf("%s stream: %v", v.name, err)
-				}
-				if chunk.Done {
-					break
-				}
-			}
-			_ = stream.Close()
 		}
 		ts.Close()
 		for i, body := range server.sent() {

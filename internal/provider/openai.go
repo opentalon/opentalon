@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -14,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/opentalon/opentalon/internal/state/store/events"
 	"github.com/opentalon/opentalon/internal/state/store/events/emit"
 )
 
@@ -131,7 +129,7 @@ func NewOpenAIProvider(id, baseURL, apiKey string, models []ModelInfo, opts ...O
 	for _, o := range opts {
 		o(p)
 	}
-	// Retry lives in the transport, so it is transparent to Complete/Stream and
+	// Retry lives in the transport, so it is transparent to Complete and
 	// applies to whatever client the options ended up setting.
 	p.secrets = redactionSecrets(p.headers)
 	p.client = withRetry(guardClient(p.client, p.headers), p.retry, p.eventSink)
@@ -146,8 +144,7 @@ func (p *OpenAIProvider) Models() []ModelInfo { return p.models }
 // per-million-token rate for modelID. The cost is 0 when modelID is not in
 // p.models — emit helpers stamp LLMResponsePayload with omitempty so a zero
 // cost simply leaves the fields out rather than recording a misleading
-// "free call". Centralising the math here keeps the streaming and
-// non-streaming emit sites from drifting.
+// "free call".
 func (p *OpenAIProvider) usage(ctx context.Context, modelID string, tokensIn, tokensOut int) Usage {
 	m := findModel(p.models, modelID)
 	u := Usage{
@@ -171,19 +168,13 @@ func (p *OpenAIProvider) SupportsFeature(f Feature) bool {
 
 // -- OpenAI wire types --
 
-type oaiStreamOptions struct {
-	IncludeUsage bool `json:"include_usage"`
-}
-
 type oaiRequest struct {
-	Model           string            `json:"model"`
-	Messages        []oaiMessage      `json:"messages"`
-	Tools           []oaiTool         `json:"tools,omitempty"`
-	MaxTokens       int               `json:"max_tokens,omitempty"`
-	Temperature     *float64          `json:"temperature,omitempty"`
-	Stream          bool              `json:"stream,omitempty"`
-	StreamOptions   *oaiStreamOptions `json:"stream_options,omitempty"`
-	ReasoningEffort string            `json:"reasoning_effort,omitempty"` // "low", "medium", "high" for reasoning models (gpt-oss-120b, o1, etc.)
+	Model           string       `json:"model"`
+	Messages        []oaiMessage `json:"messages"`
+	Tools           []oaiTool    `json:"tools,omitempty"`
+	MaxTokens       int          `json:"max_tokens,omitempty"`
+	Temperature     *float64     `json:"temperature,omitempty"`
+	ReasoningEffort string       `json:"reasoning_effort,omitempty"` // "low", "medium", "high" for reasoning models (gpt-oss-120b, o1, etc.)
 }
 
 type oaiTool struct {
@@ -291,125 +282,12 @@ type oaiError struct {
 	Code    string `json:"code"`
 }
 
-// -- OpenAI streaming wire types --
-
-type oaiStreamChunk struct {
-	ID      string            `json:"id"`
-	Model   string            `json:"model"`
-	Choices []oaiStreamChoice `json:"choices"`
-	Usage   *oaiUsage         `json:"usage,omitempty"`
-	Error   *oaiError         `json:"error,omitempty"`
-}
-
-type oaiStreamChoice struct {
-	Index        int            `json:"index"`
-	Delta        oaiStreamDelta `json:"delta"`
-	FinishReason *string        `json:"finish_reason"`
-}
-
-type oaiStreamDelta struct {
-	Role    string     `json:"role,omitempty"`
-	Content oaiContent `json:"content,omitempty"` // tolerate string OR array-of-parts (see oaiContent)
-}
-
-// oaiResponseStream implements ResponseStream over an SSE connection.
-//
-// When debug capture is on for the originating session, accumulator collects
-// every SSE line the bufio.Scanner returns, joined back with single '\n'
-// separators. This is line-normalized SSE replay (it would render any real
-// `\r\n\r\n` event boundary as a single '\n'), not byte-for-byte wire
-// fidelity — sufficient for diagnosing what the upstream actually sent
-// (deltas, malformed chunks, the [DONE] marker) without the cost of a
-// TeeReader on the raw response body. On Close() the accumulated body is
-// forwarded to onClose, which writes it as a single `direction=response`
-// row. We capture the line stream rather than the assembled
-// CompletionResponse so /debug shows what came over the network — including
-// chunks the orchestrator skipped on parse failure — which is exactly the
-// surface area /debug exists to expose.
-type oaiResponseStream struct {
-	body        io.ReadCloser
-	scanner     *bufio.Scanner
-	accumulator *streamAccumulator // nil when capture disabled for this stream
-	onClose     func(rawBody []byte)
-	closed      bool // guard for double-Close (body.Close + onClose flush)
-
-	// --- Session-event capture state. ---
-	// Distinct from the debug-only `accumulator` + `onClose` block
-	// above: that one is opt-in per session (driven by /debug);
-	// everything below is always-on so every stream produces exactly
-	// one llm_response / llm_refused / llm_error event at Close,
-	// regardless of /debug state.
-	//
-	// Storing ctx on the struct is deliberate: ResponseStream.Close
-	// has no ctx parameter today and a chunked SSE stream is short-
-	// lived, so the usual ctx-in-struct guidance (avoid hiding
-	// cancellation) does not apply here.
-	emitCtx      context.Context //nolint:containedctx // Close has no ctx arg; stream is short-lived. Re-instated defensively so a future containedctx-enabled lint config has the suppression already in place — costs nothing today, prevents a regression search-and-tag later.
-	eventSink    emit.Sink
-	startTime    time.Time
-	lastChunkAt  time.Time // wall-clock of the most recent chunk; used as latency endpoint instead of Close so we don't bill the orchestrator's drain time as LLM latency
-	responseID   string
-	contentBuf   strings.Builder
-	finishReason string
-	usage        Usage // the last usage the stream reported, priced by usageFn
-	chatLoop     bool  // the request carried system segments
-	ref          ModelRef
-	currency     string
-	// usageFn prices token counts when a chunk reports usage. Captured as a
-	// closure rather than a back-pointer to the provider so the stream stays
-	// decoupled from OpenAIProvider for targeted tests. nil when no pricing
-	// should be computed (test fakes that skip provider construction).
-	usageFn func(tokensIn, tokensOut int) Usage
-	// requestSize runs at end-of-stream, so the breakdown never delays the response.
-	requestSize func() *events.RequestSize
-	limits      Limits
-	streamErr   error // non-nil → Close emits llm_error instead of llm_response/llm_refused
-
-	// lastEventID is the session-event id of the llm_response event emitted
-	// at end-of-stream; empty for refusal/error paths and when no sink is
-	// configured. Exposed via EventID() so the orchestrator can stamp
-	// subsequent tool_call_extracted events with the right parent.
-	lastEventID string
-}
-
-// EventID returns the session-event id of the llm_response event this
-// stream emitted at end-of-stream, or "" if no llm_response event was
-// produced (refusal, error, or no sink). The orchestrator uses this
-// after Close to parent subsequent tool_call_extracted events.
-func (s *oaiResponseStream) EventID() string {
-	return s.lastEventID
-}
-
-// streamAccumulator buffers the raw SSE wire bytes for end-of-stream debug
-// capture. Bounded so a runaway stream cannot blow up memory: events
-// truncate at maxStreamCaptureBytes with a sentinel marker.
-type streamAccumulator struct {
-	buf       []byte
-	truncated bool
-}
-
-const maxStreamCaptureBytes = 4 * 1024 * 1024 // 4MB; large gpt-oss responses fit, runaway streams do not
-
-func (a *streamAccumulator) append(line string) {
-	if a == nil || a.truncated {
-		return
-	}
-	if len(a.buf)+len(line)+1 > maxStreamCaptureBytes {
-		a.buf = append(a.buf, []byte("\n[truncated by /debug capture]\n")...)
-		a.truncated = true
-		return
-	}
-	a.buf = append(a.buf, line...)
-	a.buf = append(a.buf, '\n')
-}
-
-// Complete sends a non-streaming completion request.
+// Complete sends a completion request.
 func (p *OpenAIProvider) Complete(ctx context.Context, req *CompletionRequest) (*CompletionResponse, error) {
 	oaiReq, err := p.toOAIRequest(req)
 	if err != nil {
 		return nil, err
 	}
-	oaiReq.Stream = false
 
 	if oaiReq.ReasoningEffort != "" {
 		slog.DebugContext(ctx, "openai reasoning enabled",
@@ -634,7 +512,6 @@ func (p *OpenAIProvider) Complete(ctx context.Context, req *CompletionRequest) (
 
 // openAIFinishReasonContentFilter is the wire-level finish_reason that
 // OpenAI returns when the response was suppressed by content moderation.
-// Centralised here so the Complete and Stream paths agree on the spelling.
 const openAIFinishReasonContentFilter = "content_filter"
 
 // Phase labels for emit.LLMErrorArgs. Hoisted into named constants so
@@ -643,8 +520,7 @@ const openAIFinishReasonContentFilter = "content_filter"
 // analytics dashboards that group by Phase.
 //
 // Naming convention: <call_type>.<failure_mode>, dot-separated, all
-// lowercase. <call_type> is "chat" for the non-streaming Complete path
-// and "stream" for the streaming Stream/Recv/Close path.
+// lowercase. <call_type> is "chat" for the Complete path.
 //
 // VALUES ARE WIRE-STABLE. Once persisted into session_events.payload as
 // the Phase field, the literal strings here become part of the analytics
@@ -660,273 +536,7 @@ const (
 	phaseChatHTTPStatus   = "chat.http_status"
 	phaseChatUnmarshal    = "chat.unmarshal"
 	phaseChatAPIError     = "chat.api_error"
-	phaseStreamTransport  = "stream.transport"
-	phaseStreamHTTPStatus = "stream.http_status"
-	phaseStreamRecv       = "stream.recv"
 )
-
-// Stream sends a streaming completion request and returns a ResponseStream
-// that yields chunks as they arrive via SSE.
-func (p *OpenAIProvider) Stream(ctx context.Context, req *CompletionRequest) (ResponseStream, error) {
-	oaiReq, err := p.toOAIRequest(req)
-	if err != nil {
-		return nil, err
-	}
-	oaiReq.Stream = true
-	oaiReq.StreamOptions = &oaiStreamOptions{IncludeUsage: true}
-
-	body, err := json.Marshal(oaiReq)
-	if err != nil {
-		return nil, fmt.Errorf("marshal request: %w", err)
-	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		p.baseURL+openAICompletionsPath, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	p.setHeaders(httpReq)
-
-	// Request is captured the same way as in the non-streaming path; the
-	// streaming response is captured at end-of-stream by the accumulator
-	// inside oaiResponseStream.
-	p.captureRawHTTP(ctx, "request", 0, body, nil)
-	emit.EmitLLMRequest(ctx, p.eventSink, emit.LLMRequestArgs{
-		ModelID:         oaiReq.Model,
-		MessageCount:    len(oaiReq.Messages),
-		HasTools:        len(oaiReq.Tools) > 0,
-		MaxTokens:       oaiReq.MaxTokens,
-		Reasoning:       req.Reasoning,
-		ReasoningEffort: oaiReq.ReasoningEffort,
-	})
-
-	// Use a client without timeout for streaming; context handles cancellation.
-	// Same retry transport as the non-streaming client — a 429/5xx before the
-	// stream opens is retried; a 200 is returned untouched so SSE flows.
-	streamClient := withRetry(guardClient(&http.Client{}, p.headers), p.retry, p.eventSink)
-	start := time.Now()
-	httpResp, err := streamClient.Do(httpReq)
-	if err != nil {
-		err = cleanClientError(err, p.secrets)
-		p.captureRawHTTP(ctx, "error", 0, nil, err)
-		emit.EmitLLMError(ctx, p.eventSink, emit.LLMErrorArgs{
-			Phase:            phaseStreamTransport,
-			ResponseBodyText: err.Error(),
-		})
-		return nil, fmt.Errorf("http request: %w", err)
-	}
-
-	if httpResp.StatusCode != http.StatusOK {
-		defer func() { _ = httpResp.Body.Close() }()
-		respBody, _ := io.ReadAll(httpResp.Body)
-		p.captureRawHTTP(ctx, "response", httpResp.StatusCode, respBody, nil)
-		emit.EmitLLMError(ctx, p.eventSink, emit.LLMErrorArgs{
-			Phase:            phaseStreamHTTPStatus,
-			StatusCode:       httpResp.StatusCode,
-			ResponseBodyText: string(respBody),
-		})
-		return nil, &StatusError{api: "openai", StatusCode: httpResp.StatusCode, Body: string(respBody)}
-	}
-
-	stream := &oaiResponseStream{
-		body:      httpResp.Body,
-		scanner:   bufio.NewScanner(httpResp.Body),
-		emitCtx:   ctx,
-		eventSink: p.eventSink,
-		startTime: start,
-		chatLoop:  req.chatLoop(),
-		ref:       NewModelRef(p.id, req.Model),
-		currency:  p.currency,
-		usageFn: func(in, out int) Usage {
-			return p.usage(ctx, oaiReq.Model, in, out)
-		},
-		requestSize: func() *events.RequestSize {
-			return oaiRequestSize(req, oaiReq, len(body))
-		},
-	}
-	stream.limits, _ = findModel(p.models, req.Model).Limits()
-	// Wire end-of-stream capture only when this session opted in. Sessions
-	// without /debug get the lighter struct without the buffer.
-	if _, _, ok := p.resolveDebug(ctx); ok {
-		stream.accumulator = &streamAccumulator{}
-		stream.onClose = func(rawBody []byte) {
-			p.captureRawHTTP(ctx, "response", httpResp.StatusCode, rawBody, nil)
-		}
-	}
-	return stream, nil
-}
-
-func (s *oaiResponseStream) Recv() (StreamChunk, error) {
-	for s.scanner.Scan() {
-		line := s.scanner.Text()
-		// Capture every SSE line (data: payloads, blank separators, anything
-		// the upstream sent) so /debug shows the wire-level stream verbatim.
-		s.accumulator.append(line)
-
-		// SSE format: lines prefixed with "data: "
-		if !strings.HasPrefix(line, "data: ") {
-			continue
-		}
-		data := strings.TrimPrefix(line, "data: ")
-
-		// OpenAI signals end-of-stream with "data: [DONE]"
-		if data == "[DONE]" {
-			return StreamChunk{Done: true}, nil
-		}
-
-		var chunk oaiStreamChunk
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			continue // skip malformed chunks
-		}
-		if chunk.Error != nil {
-			err := fmt.Errorf("openai stream error [%s]: %s", chunk.Error.Type, chunk.Error.Message)
-			if s.streamErr == nil {
-				// First error wins: a caller that ignored the error
-				// and re-entered Recv must not overwrite the original
-				// cause that Close will surface as llm_error.
-				s.streamErr = err
-			}
-			return StreamChunk{}, err
-		}
-
-		// Accumulate session-event state. These fields drive the single
-		// llm_response / llm_refused / llm_error emission in Close. The
-		// usage and finish_reason fields land on the final usage chunk in
-		// most OpenAI deployments, so the last write wins by construction.
-		s.lastChunkAt = time.Now()
-		if chunk.ID != "" && s.responseID == "" {
-			s.responseID = chunk.ID
-		}
-		if chunk.Usage != nil {
-			s.usage = s.priced(*chunk.Usage)
-		}
-		if len(chunk.Choices) > 0 {
-			if chunk.Choices[0].FinishReason != nil {
-				s.finishReason = *chunk.Choices[0].FinishReason
-			}
-			s.contentBuf.WriteString(string(chunk.Choices[0].Delta.Content))
-		}
-
-		// Usage without text: the usage-only final chunk (sent when stream_options.include_usage
-		// is true), or a finishing choice whose empty delta carries the usage.
-		if chunk.Usage != nil && (len(chunk.Choices) == 0 || chunk.Choices[0].Delta.Content == "") {
-			return StreamChunk{Model: chunk.Model, Usage: s.usage, ModelRef: s.ref}, nil
-		}
-
-		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
-			sc := StreamChunk{Content: string(chunk.Choices[0].Delta.Content), Model: chunk.Model, ModelRef: s.ref}
-			if chunk.Usage != nil {
-				sc.Usage = s.usage
-			}
-			return sc, nil
-		}
-		// Empty delta (e.g. role-only chunk) — skip and read next line.
-	}
-
-	if err := s.scanner.Err(); err != nil {
-		wrapped := fmt.Errorf("read stream: %w", err)
-		if s.streamErr == nil {
-			s.streamErr = wrapped
-		}
-		return StreamChunk{}, wrapped
-	}
-	// Scanner exhausted without [DONE] — treat as done.
-	return StreamChunk{Done: true}, nil
-}
-
-// Close flushes the captured body (if any) to the debug sink and closes the
-// underlying response body. Idempotent: a second Close is a no-op rather
-// than re-running onClose or returning the "use of closed network
-// connection" error from the body. The orchestrator calls Close via defer,
-// so a panic-during-Recv path could in principle hit Close twice if the
-// caller has its own defer too — guarding here costs one bool.
-//
-// Close is also the single emission site for the stream's structured
-// llm_response / llm_refused / llm_error event: the per-chunk Recv path
-// accumulates content, finish_reason, tokens and any stream error onto
-// fields of s, and Close fires exactly one event per stream based on
-// what landed. The closed guard above doubles as the "emitted-once"
-// guard so a double Close cannot double-emit.
-func (s *oaiResponseStream) Close() error {
-	if s.closed {
-		return nil
-	}
-	s.closed = true
-	if s.onClose != nil && s.accumulator != nil {
-		s.onClose(s.accumulator.buf)
-		s.onClose = nil
-	}
-	s.emitStreamEnd()
-	return s.body.Close()
-}
-
-// emitStreamEnd writes the single llm_response / llm_refused / llm_error
-// event that summarises this stream. Called once from Close.
-func (s *oaiResponseStream) emitStreamEnd() {
-	if s.eventSink == nil {
-		// Defensive: streams constructed by tests outside Stream() may
-		// leave the sink unset. Skip emission rather than panic.
-		return
-	}
-	// Latency endpoint is the last chunk timestamp, not Close — so a
-	// slow orchestrator that holds the stream open while processing
-	// tool calls doesn't inflate the measured "LLM latency". When no
-	// chunks were received (transport-error mid-stream or HTTP-status
-	// error already routed above), fall back to time.Now() so the
-	// number stays non-zero for analytics.
-	endpoint := s.lastChunkAt
-	if endpoint.IsZero() {
-		endpoint = time.Now()
-	}
-	latencyMS := endpoint.Sub(s.startTime).Milliseconds()
-	if s.streamErr != nil {
-		emit.EmitLLMError(s.emitCtx, s.eventSink, emit.LLMErrorArgs{
-			Phase:            phaseStreamRecv,
-			ResponseBodyText: s.streamErr.Error(),
-		})
-		return
-	}
-	content := s.contentBuf.String()
-	if s.finishReason == openAIFinishReasonContentFilter {
-		emit.EmitLLMRefused(s.emitCtx, s.eventSink, emit.LLMRefusedArgs{
-			RefusalText:      content,
-			ContentSafetyHit: openAIFinishReasonContentFilter,
-		})
-		return
-	}
-	s.lastEventID = emit.EmitLLMResponse(s.emitCtx, s.eventSink, emit.LLMResponseArgs{
-		RawContent:         content,
-		FinishReason:       s.finishReason,
-		TokensIn:           s.usage.InputTokens,
-		TokensOut:          s.usage.OutputTokens,
-		CostInput:          s.usage.InputCost,
-		CostOutput:         s.usage.OutputCost,
-		CostCurrency:       s.currency,
-		Price:              s.usage.Price,
-		LatencyMS:          latencyMS,
-		ProviderResponseID: s.responseID,
-		ChatLoop:           s.chatLoop,
-		Request:            s.request(),
-		ContextWindow:      s.limits.ContextWindow,
-		InputBudget:        s.limits.InputBudget,
-		TriggerTokens:      s.limits.Trigger,
-	})
-}
-
-func (s *oaiResponseStream) request() *events.RequestSize {
-	if s.requestSize == nil {
-		return nil
-	}
-	return s.requestSize()
-}
-
-// priced returns u with its cost and price from usageFn.
-func (s *oaiResponseStream) priced(u oaiUsage) Usage {
-	if s.usageFn == nil {
-		return Usage{InputTokens: u.PromptTokens, OutputTokens: u.CompletionTokens}
-	}
-	return s.usageFn(u.PromptTokens, u.CompletionTokens)
-}
 
 func (p *OpenAIProvider) toOAIRequest(req *CompletionRequest) (oaiRequest, error) {
 	msgs := make([]oaiMessage, 0, len(req.Messages))

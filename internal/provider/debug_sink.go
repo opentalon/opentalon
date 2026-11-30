@@ -7,8 +7,8 @@ import (
 
 // DebugEvent is a captured request/response/error from a provider's HTTP
 // path, suitable for persistence by a /debug-aware sink. URL is the actual
-// endpoint hit; Body is JSON text for request and non-streaming response
-// payloads, "Class: message" for error rows.
+// endpoint hit; Body is JSON text for request and response payloads,
+// "Class: message" for error rows.
 type DebugEvent struct {
 	SessionID string
 	TraceID   string

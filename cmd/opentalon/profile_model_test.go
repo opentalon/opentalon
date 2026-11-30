@@ -76,7 +76,6 @@ func TestProfileModelServedAtItsProvider(t *testing.T) {
 		model        string
 		effort       string
 		anthStatus   int
-		stream       bool
 		claude       bool
 		wantThinking string
 		wantModel    string
@@ -85,7 +84,6 @@ func TestProfileModelServedAtItsProvider(t *testing.T) {
 		{name: "selected model", model: "anthropic/claude-x", claude: true, wantThinking: adaptive + ` {"effort":"medium"}`},
 		{name: "the turn's effort wins", model: "anthropic/claude-x", effort: "low", claude: true, wantThinking: adaptive + ` {"effort":"low"}`},
 		{name: "no thinking budget from the default's reasoning flag", model: "anthropic/claude-plain", claude: true},
-		{name: "a streaming round", model: "anthropic/claude-x", stream: true, claude: true, wantThinking: adaptive + ` {"effort":"medium"}`},
 		{name: "unknown provider", model: "nope/claude-x", wantWarn: "nope/claude-x"},
 		{name: "unknown model", model: "anthropic/claude-nope", wantWarn: "anthropic/claude-nope"},
 		{name: "unknown bare id", model: "unknown-model", wantWarn: "unknown-model"},
@@ -158,9 +156,6 @@ routing:
 				sessions.Create(state.SessionParams{ID: "s1"})
 				usage := &usageSpy{}
 				opts := orchestrator.OrchestratorOpts{UsageRecorder: usage}
-				if tc.stream {
-					opts.OnStreamChunk = func(context.Context, string, bool) {}
-				}
 				orch := orchestrator.NewWithRules(&defaultModelClient{provider: prov, model: defaultModel},
 					orchestrator.NewToolRegistry(), state.NewMemoryStore(""), sessions, opts)
 				ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "e1", Model: tc.model})

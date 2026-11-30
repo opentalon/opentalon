@@ -25,7 +25,6 @@ graph TB
 type Provider interface {
     ID() string
     Complete(ctx context.Context, req *CompletionRequest) (*CompletionResponse, error)
-    Stream(ctx context.Context, req *CompletionRequest) (ResponseStream, error)
     Models() []ModelInfo
     SupportsFeature(feature Feature) bool
 }

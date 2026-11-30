@@ -31,7 +31,7 @@ response bodies and transport errors, and cross-origin redirects are refused.
 > key. Correct order: `withRetry(guardClient(client, headers), retry, sink)`.
 
 Redaction only matches values of 8+ characters, and only literally — an encoded
-or streaming-split echo is not caught. Treat the guard as defence in depth, not
+echo is not caught. Treat the guard as defence in depth, not
 as a licence to log raw bodies.
 
 ## A context overflow is our bug, not an endpoint failure
@@ -62,8 +62,6 @@ request's context and the call's usage and cost. User-facing rules:
 - The currency is the provider's own (`ProviderConfig.Currency`, from its
   `currency` in the config), so a model the provider serves without an entry
   in its `models` list is priced in it as well.
-- A streamed call is priced when a chunk reports usage, and the chunk carries
-  the price like its usage.
 
 > **Gotcha**: keying the tariff by `resp.Model`. Providers send back a dated
 > or otherwise different string (`claude-sonnet-5-5-20261101`), the lookup
@@ -103,16 +101,12 @@ or the single routing provider). `ID`, `Models`, `SupportsFeature` and
   `Bearer` otherwise, `x-api-key` at `api.anthropic.com`) at its base URL or
   the API's default, with the provider's headers. A set `path` replaces the
   model list path (`routing.health.path`, the primary only).
-- A provider that cannot stream returns `ErrStreamingNotImplemented` (wrapped).
-  The selecting provider passes it through unmarked, so the caller's `Complete`
-  serves the selected model.
-- `CompletionResponse.Fallback` and `StreamChunk.Fallback` say the default model
+- `CompletionResponse.Fallback` says the default model
   answered a request for another model. The orchestrator then corrects the
   default's calibration (key `""`), with the estimate rescaled from the requested
   model's correction to the default's, and leaves the requested model's alone.
-- `ProviderConfig.Timeout` is the HTTP client's `Timeout` for calls that do not
-  stream, retries included; 0 keeps 120 s. The OpenAI-compatible stream uses a
-  client of its own without it.
+- `ProviderConfig.Timeout` is the HTTP client's `Timeout`, retries included;
+  0 keeps 120 s.
 
 ## The provider that sends a request renders its tools
 

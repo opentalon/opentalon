@@ -62,20 +62,6 @@ type LLMClient interface {
 	Complete(ctx context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error)
 }
 
-// StreamingLLMClient is an optional extension of LLMClient that supports
-// streaming responses. When the orchestrator's LLM implements this interface
-// and an OnStreamChunk callback is provided, the final-answer LLM round
-// streams tokens to the caller in real-time.
-type StreamingLLMClient interface {
-	LLMClient
-	Stream(ctx context.Context, req *provider.CompletionRequest) (provider.ResponseStream, error)
-}
-
-// StreamChunkCallback is called for each text chunk during a streaming LLM
-// response. The ctx carries the same trace/actor information as the Run call.
-// done is true on the last invocation (content may be empty).
-type StreamChunkCallback func(ctx context.Context, content string, done bool)
-
 // PermissionChecker is called before running a tool to decide if the actor is allowed to use the plugin.
 type PermissionChecker interface {
 	Allowed(ctx context.Context, actorID, plugin string) (bool, error)
@@ -175,7 +161,6 @@ type OrchestratorOpts struct {
 	DefaultModel           string                  // the default model's id, without provider; the budget check reads its tariff
 	Notify                 NotifyConfig            // optional; background-trigger message push entrypoint (_notify)
 	ConversationSender     ConversationSender      // optional; when set, _notify can push to an explicit channel+conversation (not just a packed session key)
-	OnStreamChunk          StreamChunkCallback     // optional; when set and LLM supports streaming, final answers are streamed
 	ShowToolCalls          string                  // "raw" = debug blocks, "friendly" = short labels, "" = hidden
 	ToolErrorHandling      ToolErrorHandlingConfig // tool-failure protection; opt-in (a zero/unset threshold disables it)
 	ChannelSender          ChannelSender           // optional; when set, the session.title and session.compaction frames reach the session's chat clients
@@ -384,7 +369,6 @@ type Orchestrator struct {
 	// goroutines. Disjoint domain from sessionMuxes/titleMuxes — only the
 	// keyedMutex mechanics are shared.
 	escalationMuxes   *keyedMutex
-	onStreamChunk     StreamChunkCallback     // optional; when set, final answers stream to caller
 	showToolCalls     string                  // "raw" = debug blocks, "friendly" = short labels, "" = hidden
 	toolErrorHandling ToolErrorHandlingConfig // tool-failure protection; opt-in (a zero/unset threshold disables it)
 	channelSender     ChannelSender           // optional; nil = no live push of session.title / session.compaction frames
@@ -651,7 +635,6 @@ func NewWithRules(
 		syncActionsPlugin:    opts.SyncActionsPlugin,
 		syncActionsAction:    opts.SyncActionsAction,
 		knowledge:            opts.Knowledge,
-		onStreamChunk:        opts.OnStreamChunk,
 		showToolCalls:        opts.ShowToolCalls,
 		toolErrorHandling:    errCfg,
 		channelSender:        opts.ChannelSender,
@@ -1610,9 +1593,6 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 	return loop.run(ctx)
 }
 
-// resolveStreamCallback returns the streaming callback for the current request.
-// A per-request callback (from context, set by the channel handler) takes
-// priority over the global one configured in OrchestratorOpts.
 // ReasoningProvider is an optional interface that LLM providers implement
 // to indicate they support extended thinking / reasoning.
 type ReasoningProvider interface {
@@ -1719,13 +1699,6 @@ func (o *Orchestrator) upsertSnapshot(ctx context.Context, sha256, kind, content
 		slog.WarnContext(ctx, "prompt_snapshot upsert failed",
 			"sha256", sha256, "kind", kind, "error", err)
 	}
-}
-
-func (o *Orchestrator) resolveStreamCallback(ctx context.Context) StreamChunkCallback {
-	if sw := pkgchannel.StreamWriterFromContext(ctx); sw != nil {
-		return sw.OnChunk
-	}
-	return o.onStreamChunk
 }
 
 // confirmationUninterpretableReply asks the user to repeat a reply nobody read, rather than treating it as a no.
@@ -2156,88 +2129,6 @@ func (o *Orchestrator) narrateConfirmation(ctx context.Context, recent []provide
 		return ""
 	}
 	return strings.TrimSpace(resp.Content)
-}
-
-// streamComplete attempts a streaming LLM call, forwarding chunks via the
-// resolved callback and returning the fully assembled response. If the LLM
-// does not support streaming it falls back to a regular Complete call.
-func (o *Orchestrator) streamComplete(ctx context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
-	// When tools are attached, fall back to non-streaming — the streaming
-	// parser doesn't capture tool_calls from SSE deltas, so native tool
-	// calls are silently lost and the agent loop sees empty responses.
-	if len(req.Tools) > 0 {
-		return o.llm.Complete(ctx, req)
-	}
-	sllm, ok := o.llm.(StreamingLLMClient)
-	if !ok {
-		return o.llm.Complete(ctx, req)
-	}
-
-	cb := o.resolveStreamCallback(ctx)
-
-	stream, err := sllm.Stream(ctx, req)
-	if err != nil {
-		// If streaming fails, fall back to non-streaming.
-		logger.FromContext(ctx).Debug("streaming unavailable, falling back to complete", "error", err)
-		return o.llm.Complete(ctx, req)
-	}
-	// Close is idempotent (see oaiResponseStream.closed guard); the
-	// explicit Close after the loop forces emitStreamEnd to fire BEFORE
-	// we read EventID below, so the deferred Close becomes a safety net
-	// rather than the actual emit trigger.
-	defer func() { _ = stream.Close() }()
-
-	var buf strings.Builder
-	var usage provider.Usage
-	var model string
-	var ref provider.ModelRef
-	var fallback bool
-	for {
-		chunk, err := stream.Recv()
-		if err != nil {
-			return nil, fmt.Errorf("stream recv: %w", err)
-		}
-		if chunk.Content != "" {
-			buf.WriteString(chunk.Content)
-			if cb != nil {
-				cb(ctx, chunk.Content, false)
-			}
-		}
-		if chunk.Model != "" {
-			model = chunk.Model
-		}
-		if chunk.ModelRef != "" {
-			ref = chunk.ModelRef
-		}
-		fallback = fallback || chunk.Fallback
-		if chunk.Usage.InputTokens > 0 || chunk.Usage.OutputTokens > 0 || chunk.Usage.Price != nil {
-			usage = chunk.Usage
-		}
-		if chunk.Done {
-			if cb != nil {
-				cb(ctx, "", true)
-			}
-			break
-		}
-	}
-
-	// Fire the end-of-stream emit now so EventID is populated before we
-	// build the response. Any stream implementation that doesn't surface
-	// an event id (test fakes, future providers) simply returns "".
-	_ = stream.Close()
-	var eventID string
-	if exposer, ok := stream.(interface{ EventID() string }); ok {
-		eventID = exposer.EventID()
-	}
-
-	return &provider.CompletionResponse{
-		Content:  buf.String(),
-		Model:    model,
-		Usage:    usage,
-		EventID:  eventID,
-		Fallback: fallback,
-		ModelRef: ref,
-	}, nil
 }
 
 // runGuardPlugins runs all guard plugins on the last non-system message before an LLM call.

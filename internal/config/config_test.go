@@ -1756,6 +1756,37 @@ func TestParseModelFeatures(t *testing.T) {
 	}
 }
 
+// A model entry that names streaming or images next to tools loads: features
+// is a free list, and only tools is read.
+func TestLoadModelFeaturesNamingStreamingOrImages(t *testing.T) {
+	cases := []struct {
+		name     string
+		features string
+		want     string
+	}{
+		{"streaming", "[streaming, tools]", `["streaming" "tools"]`},
+		{"images", "[tools, images]", `["tools" "images"]`},
+		{"streaming and images", "[streaming, tools, images]", `["streaming" "tools" "images"]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			yaml := "models:\n  providers:\n    p:\n      api: openai-completions\n      models:\n        - id: m\n" +
+				"          features: " + tc.features + "\nrouting:\n  primary: p/m\n"
+			if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if got := fmt.Sprintf("%q", cfg.Models.Providers["p"].Models[0].Features); got != tc.want {
+				t.Errorf("features = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestParsePromptCacheValues(t *testing.T) {
 	cfg, err := Parse([]byte(`
 models:

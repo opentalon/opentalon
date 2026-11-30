@@ -19,7 +19,6 @@ type fakeProvider struct {
 	lastModel string // model id it was last called with
 	calls     int
 	extra     []string // further model ids it serves besides model
-	stream    ResponseStream
 	window    int
 }
 
@@ -47,18 +46,6 @@ func (f *fakeProvider) Complete(_ context.Context, req *CompletionRequest) (*Com
 		return nil, f.failure()
 	}
 	return &CompletionResponse{ID: f.id, Model: req.Model, Content: "ok-" + f.id}, nil
-}
-
-func (f *fakeProvider) Stream(_ context.Context, req *CompletionRequest) (ResponseStream, error) {
-	f.calls++
-	f.lastModel = req.Model
-	if f.failNext {
-		return nil, f.failure()
-	}
-	if f.stream != nil {
-		return f.stream, nil
-	}
-	return nil, errors.New("stream not exercised in these tests")
 }
 
 // TestHealthGatedContextOverflowStopsAtFirstEndpoint pins the two things that

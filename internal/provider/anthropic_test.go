@@ -244,7 +244,7 @@ func TestAnthropicMaxTokens(t *testing.T) {
 
 func TestAnthropicProviderInterface(t *testing.T) {
 	models := []ModelInfo{
-		{ID: "claude-sonnet-4-20250514", ProviderID: "anthropic", Features: []Feature{FeatureStreaming, FeatureReasoning}},
+		{ID: "claude-sonnet-4-20250514", ProviderID: "anthropic", Features: []Feature{FeatureReasoning}},
 	}
 	p := NewAnthropicProvider("anthropic", "", "key", models)
 
@@ -257,8 +257,8 @@ func TestAnthropicProviderInterface(t *testing.T) {
 	if !p.SupportsFeature(FeatureReasoning) {
 		t.Error("should support reasoning")
 	}
-	if p.SupportsFeature(FeatureImages) {
-		t.Error("should not support images")
+	if p.SupportsFeature(FeatureInlineTools) {
+		t.Error("should not support inline_tools")
 	}
 }
 
@@ -1561,20 +1561,6 @@ func TestLLMResponseChatLoop(t *testing.T) {
 				Complete(context.Background(), req); err != nil {
 				t.Fatal(err)
 			}
-		}},
-		{"openai stream", func(t *testing.T, sink *recordingEventSink, req *CompletionRequest) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = io.WriteString(w, streamResponse([]string{"ok"}, "stop", true))
-			}))
-			defer server.Close()
-			stream, err := NewOpenAIProvider("openai", server.URL, "key", nil, WithOpenAISessionEventSink(sink)).
-				Stream(context.Background(), req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			drainStream(t, stream)
-			_ = stream.Close()
 		}},
 	}
 	for _, path := range paths {

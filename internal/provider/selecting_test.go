@@ -76,44 +76,6 @@ func TestSelectedContextOverflow(t *testing.T) {
 	}
 }
 
-type oneChunk struct{}
-
-func (oneChunk) Recv() (StreamChunk, error) { return StreamChunk{Content: "ok", Done: true}, nil }
-func (oneChunk) Close() error               { return nil }
-
-func TestSelectedStreamFailure(t *testing.T) {
-	cases := []struct {
-		name        string
-		failWith    error
-		wantErr     error
-		defaultUsed bool
-	}{
-		{"cannot stream", ErrStreamingNotImplemented, ErrStreamingNotImplemented, false},
-		{"unavailable", &StatusError{api: "anthropic", StatusCode: 529, Body: "overloaded"}, nil, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			s, def, _ := newSelectedFixture(t, tc.failWith, func(context.Context) error { return nil })
-			def.stream = oneChunk{}
-			stream, err := s.Stream(context.Background(), selectedRequestOf())
-			if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
-				t.Fatalf("error = %v, want %v", err, tc.wantErr)
-			}
-			if used := def.calls == 1 && def.lastModel == "m1"; used != tc.defaultUsed {
-				t.Errorf("default streamed: %v (calls %d, model %q), want %v", used, def.calls, def.lastModel, tc.defaultUsed)
-			}
-			if tc.defaultUsed {
-				if c, err := stream.Recv(); err != nil || !c.Fallback {
-					t.Errorf("default's chunk = %+v, %v; want it marked as a fallback", c, err)
-				}
-			}
-			if healthy := s.providers["sel"].health.isHealthy(); healthy == tc.defaultUsed {
-				t.Errorf("selected healthy = %v, want %v", healthy, !tc.defaultUsed)
-			}
-		})
-	}
-}
-
 func TestSelectedRefusedWhileProbesAnswer(t *testing.T) {
 	refused := &StatusError{api: "anthropic", StatusCode: 401, Body: "invalid x-api-key"}
 	s, def, sel := newSelectedFixture(t, refused, func(context.Context) error { return nil })

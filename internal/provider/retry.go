@@ -104,10 +104,8 @@ func drainSnippet(resp *http.Response) string {
 // any Provider (OpenAI-compatible, Anthropic, or a future one) gets it for
 // free just by using a client wrapped via withRetry.
 //
-// Retry is safe for both non-streaming and streaming requests: a 2xx is
-// returned immediately with its body unread (so an SSE stream flows normally),
-// and only a retryable *status* or a transport error triggers a re-attempt,
-// before any streaming has begun.
+// A 2xx is returned immediately with its body unread, and only a retryable
+// *status* or a transport error triggers a re-attempt.
 type retryTransport struct {
 	base http.RoundTripper
 	pol  RetryPolicy

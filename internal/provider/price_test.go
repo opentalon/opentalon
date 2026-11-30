@@ -146,59 +146,26 @@ func TestOpenAICallPrice(t *testing.T) {
 	const in, out = 1_000_000, 500_000
 	tariffs := map[string]profile.Tariff{"m": {Input: 1, Output: 4}}
 	want := (in*1.0 + out*4.0) / 1e6
-	for _, stream := range []bool{false, true} {
-		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if stream {
-					w.Header().Set("Content-Type", "text/event-stream")
-					_, _ = io.WriteString(w, `data: {"model":"m-2026","choices":[{"index":0,"delta":{"content":"ok"}}]}`+"\n\n")
-					_, _ = fmt.Fprintf(w, `data: {"model":"m-2026","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],`+
-						`"usage":{"prompt_tokens":%d,"completion_tokens":%d}}`+"\n\n", in, out)
-					_, _ = io.WriteString(w, "data: [DONE]\n\n")
-					return
-				}
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = fmt.Fprintf(w, `{"id":"c1","model":"m-2026","choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],`+
-					`"usage":{"prompt_tokens":%d,"completion_tokens":%d}}`, in, out)
-			}))
-			defer server.Close()
-			sink := &recordingEventSink{}
-			p := NewOpenAIProvider("ovh", server.URL, "key",
-				[]ModelInfo{{ID: "m", Cost: ModelCost{Input: 0.08, Output: 0.4}}}, WithOpenAISessionEventSink(sink), WithOpenAICurrency("EUR"))
-			req := &CompletionRequest{Model: "m", Messages: []Message{{Role: RoleUser, Content: "Hi"}}}
-			var got *float64
-			if stream {
-				s, err := p.Stream(tariffProfile(tariffs), req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for {
-					chunk, err := s.Recv()
-					if err != nil {
-						t.Fatal(err)
-					}
-					if chunk.Usage.Price != nil {
-						got = chunk.Usage.Price
-					}
-					if chunk.Done {
-						break
-					}
-				}
-				_ = s.Close()
-			} else {
-				resp, err := p.Complete(tariffProfile(tariffs), req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				got = resp.Usage.Price
-			}
-			payload, _ := responsePayload(t, sink)
-			if !samePrice(got, &want) || !samePrice(payload.Price, &want) {
-				t.Errorf("price = %s returned and %s in the event, want %v", showPrice(got), showPrice(payload.Price), want)
-			}
-			if payload.CostCurrency != "EUR" {
-				t.Errorf("event cost_currency = %q, want EUR", payload.CostCurrency)
-			}
-		})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"id":"c1","model":"m-2026","choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],`+
+			`"usage":{"prompt_tokens":%d,"completion_tokens":%d}}`, in, out)
+	}))
+	defer server.Close()
+	sink := &recordingEventSink{}
+	p := NewOpenAIProvider("ovh", server.URL, "key",
+		[]ModelInfo{{ID: "m", Cost: ModelCost{Input: 0.08, Output: 0.4}}}, WithOpenAISessionEventSink(sink), WithOpenAICurrency("EUR"))
+	req := &CompletionRequest{Model: "m", Messages: []Message{{Role: RoleUser, Content: "Hi"}}}
+	resp, err := p.Complete(tariffProfile(tariffs), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := resp.Usage.Price
+	payload, _ := responsePayload(t, sink)
+	if !samePrice(got, &want) || !samePrice(payload.Price, &want) {
+		t.Errorf("price = %s returned and %s in the event, want %v", showPrice(got), showPrice(payload.Price), want)
+	}
+	if payload.CostCurrency != "EUR" {
+		t.Errorf("event cost_currency = %q, want EUR", payload.CostCurrency)
 	}
 }

@@ -61,14 +61,14 @@ type roundResult struct {
 	compactions []provider.Usage
 }
 
-func (r *roundRequests) round(ctx context.Context, transient []provider.Message, stream bool) (roundResult, error) {
+func (r *roundRequests) round(ctx context.Context, transient []provider.Message) (roundResult, error) {
 	r.spent = nil
-	res, err := r.compactedRound(ctx, transient, stream)
+	res, err := r.compactedRound(ctx, transient)
 	res.compactions = r.spent
 	return res, err
 }
 
-func (r *roundRequests) compactedRound(ctx context.Context, transient []provider.Message, stream bool) (roundResult, error) {
+func (r *roundRequests) compactedRound(ctx context.Context, transient []provider.Message) (roundResult, error) {
 	req, blocked, err := r.build(ctx, transient)
 	if err != nil || blocked != nil {
 		return roundResult{blocked: blocked}, err
@@ -82,7 +82,7 @@ func (r *roundRequests) compactedRound(ctx context.Context, transient []provider
 		raw = estimateRequestTokens(req)
 	}
 
-	resp, err := r.send(ctx, req, raw, stream)
+	resp, err := r.send(ctx, req, raw)
 	measured, refused := provider.ContextOverflow(err)
 	if !refused {
 		return r.answered(req, raw, resp, err)
@@ -100,7 +100,7 @@ func (r *roundRequests) compactedRound(ctx context.Context, transient []provider
 		return roundResult{blocked: blocked}, err
 	}
 	raw = estimateRequestTokens(req)
-	resp, err = r.send(ctx, req, raw, stream)
+	resp, err = r.send(ctx, req, raw)
 	if provider.IsContextOverflow(err) {
 		return roundResult{}, fmt.Errorf("%w: %w", errContextLengthExceeded, err)
 	}

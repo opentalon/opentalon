@@ -44,12 +44,12 @@ func TestModelInfoRef(t *testing.T) {
 }
 
 func TestModelInfoSupportsFeature(t *testing.T) {
-	info := ModelInfo{Features: []Feature{FeatureStreaming, FeatureReasoning}}
-	if !info.SupportsFeature(FeatureStreaming) {
-		t.Error("expected SupportsFeature(streaming) = true")
+	info := ModelInfo{Features: []Feature{FeatureTools, FeatureReasoning}}
+	if !info.SupportsFeature(FeatureTools) {
+		t.Error("expected SupportsFeature(tools) = true")
 	}
-	if info.SupportsFeature(FeatureImages) {
-		t.Error("expected SupportsFeature(images) = false")
+	if info.SupportsFeature(FeatureInlineTools) {
+		t.Error("expected SupportsFeature(inline_tools) = false")
 	}
 }
 

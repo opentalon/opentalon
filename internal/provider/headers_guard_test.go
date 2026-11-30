@@ -188,54 +188,6 @@ func TestEchoedCredentialIsRedacted(t *testing.T) {
 		lc.assertClean(err)
 	})
 
-	t.Run("openai streaming http error", func(t *testing.T) {
-		lc := newLeakChecks(t)
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { echo(w, r, http.StatusForbidden) }))
-		defer srv.Close()
-		_, err := lc.openAI(srv.URL, headers).Stream(context.Background(), testCompletion)
-		if err == nil || !strings.Contains(err.Error(), "[redacted]") {
-			t.Fatalf("error = %v, want the echoed token redacted", err)
-		}
-		lc.assertClean(err)
-	})
-
-	t.Run("openai error inside a stream, split across writes", func(t *testing.T) {
-		lc := newLeakChecks(t)
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			f := w.(http.Flusher)
-			tok := r.Header.Get("cf-access-token")
-			_, _ = fmt.Fprintln(w, `data: {"id":"1","model":"m","choices":[{"index":0,"delta":{"content":"hi"}}]}`)
-			f.Flush()
-			_, _ = fmt.Fprintf(w, `data: {"error":{"type":"auth","message":"token %s`, tok[:7])
-			f.Flush()
-			time.Sleep(20 * time.Millisecond)
-			_, _ = fmt.Fprintf(w, "%s expired\"}}\n", tok[7:])
-			f.Flush()
-		}))
-		defer srv.Close()
-		s, err := lc.openAI(srv.URL, headers).Stream(context.Background(), testCompletion)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var streamErr error
-		for {
-			c, err := s.Recv()
-			if err != nil {
-				streamErr = err
-				break
-			}
-			if c.Done {
-				break
-			}
-		}
-		closeErr := s.Close()
-		if streamErr == nil || !strings.Contains(streamErr.Error(), "token [redacted] expired") {
-			t.Fatalf("stream error = %v, want the echoed token redacted", streamErr)
-		}
-		lc.assertClean(streamErr, closeErr)
-	})
-
 	t.Run("openai retried response", func(t *testing.T) {
 		lc := newLeakChecks(t)
 		var calls atomic.Int32
@@ -360,13 +312,6 @@ func TestCrossOriginRedirectIsRefusedWithHeaders(t *testing.T) {
 	calls := map[string]func(url string, h map[string]string) error{
 		"openai complete": func(url string, h map[string]string) error {
 			_, err := NewOpenAIProvider("gw", url, "", nil, WithOpenAIHeaders(h)).Complete(context.Background(), testCompletion)
-			return err
-		},
-		"openai stream": func(url string, h map[string]string) error {
-			s, err := NewOpenAIProvider("gw", url, "", nil, WithOpenAIHeaders(h)).Stream(context.Background(), testCompletion)
-			if err == nil {
-				_ = s.Close()
-			}
 			return err
 		},
 		"anthropic complete": func(url string, h map[string]string) error {

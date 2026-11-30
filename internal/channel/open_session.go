@@ -374,8 +374,7 @@ func (o *openSessions) deliver(ctx context.Context, scope openScope, frame pkg.O
 // claim and the turn timeout, and delivers the reply, or its error frame, to
 // that session's conversation. The session need not be the inbound message's
 // (a found or continued session, a recovery), so the reply goes whole to the
-// session's conversation and the registry's stream writer, bound to the
-// inbound conversation, is dropped. A run whose claim another run took over
+// session's conversation. A run whose claim another run took over
 // delivers nothing: that run answers the turn.
 func (o *openSessions) run(ctx context.Context, sessionID string, msg pkg.InboundMessage, scope openScope, claim state.TurnClaim) {
 	// The turn's frames belong to the conversation, not to the request: its
@@ -389,7 +388,7 @@ func (o *openSessions) run(ctx context.Context, sessionID string, msg pkg.Inboun
 	}
 	turn.ConversationID, _ = scope.conversation(sessionID)
 	ctx = actor.WithConversationID(ctx, turn.ConversationID)
-	runCtx, cancel := context.WithTimeout(orchestrator.WithTurnClaim(pkg.WithStreamWriter(ctx, nil), claim), o.timeout)
+	runCtx, cancel := context.WithTimeout(orchestrator.WithTurnClaim(ctx, claim), o.timeout)
 	reply, err := runTurn(runCtx, o.cfg, sessionID, msg.Content, turn)
 	cancel()
 	if errors.Is(err, state.ErrClaimLost) {

@@ -234,7 +234,7 @@ func (r *Registry) dispatch(ch pkg.Channel, inbox <-chan pkg.InboundMessage) {
 }
 
 // handleMessage processes a single (possibly merged) inbound message:
-// sets up tracing, streaming, typing indicators, calls the handler,
+// sets up tracing, typing indicators, calls the handler,
 // and delivers the response back to the channel.
 func (r *Registry) handleMessage(ch pkg.Channel, m pkg.InboundMessage) {
 	sessionKey := pkg.SessionKey(ch.ID(), m.ConversationID, m.ThreadID)
@@ -242,16 +242,6 @@ func (r *Registry) handleMessage(ch pkg.Channel, m pkg.InboundMessage) {
 	ctx := logger.WithTraceID(r.ctx, traceID)
 	caps := ch.Capabilities()
 	ctx = pkg.WithCapabilities(ctx, caps)
-
-	// When the channel supports edits, attach a StreamWriter so the
-	// orchestrator can progressively deliver LLM output in real-time.
-	var sw *pkg.StreamWriter
-	if caps.Edits {
-		if _, ok := ch.(pkg.UpdatableChannel); ok {
-			sw = pkg.NewStreamWriter(ch, m.ConversationID, m.ThreadID, safeMetadata(m.Metadata))
-			ctx = pkg.WithStreamWriter(ctx, sw)
-		}
-	}
 
 	// Send periodic typing indicators while the handler is processing.
 	typingStop := startTypingIndicator(ctx, ch, m)
@@ -272,25 +262,9 @@ func (r *Registry) handleMessage(ch pkg.Channel, m pkg.InboundMessage) {
 		return
 	}
 
-	// Streaming delivered content progressively, but the final
-	// handler response may differ (tool-call blocks stripped,
-	// Lua formatting applied). Update the streamed message
-	// with the clean response so users see the processed text.
 	hasMeta := len(resp.Metadata) > 0
-	if sw != nil && sw.Flushed() {
-		logger.FromContext(ctx).Debug("registry: streaming path",
-			"channel", ch.ID(), "has_metadata", hasMeta, "metadata", resp.Metadata)
-		sw.MergeMetadata(resp.Metadata)
-		if resp.Content != sw.FullContent() || hasMeta {
-			if err := sw.FinalUpdate(ctx, resp.Content); err != nil {
-				logger.FromContext(ctx).Debug("stream final update failed", "channel", ch.ID(), "error", err)
-			}
-		}
-		return
-	}
-
 	logger.FromContext(ctx).Debug("registry: direct send path",
-		"channel", ch.ID(), "has_metadata", hasMeta, "sw_nil", sw == nil)
+		"channel", ch.ID(), "has_metadata", hasMeta)
 	if err := ch.Send(ctx, resp); err != nil {
 		logger.FromContext(ctx).Error("sending response failed", "channel", ch.ID(), "error", err)
 	}
