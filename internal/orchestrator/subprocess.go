@@ -416,7 +416,7 @@ func (o *Orchestrator) offeredToSubprocess(ctx context.Context, call ToolCall) b
 	if action == nil {
 		return false
 	}
-	offered, _ := sentToolsFromContext(ctx)
+	offered, _ := sentNativeToolsFromContext(ctx)
 	_, ok := offered[toolFQN(call.Plugin, action.Name)]
 	return ok
 }

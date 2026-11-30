@@ -3905,14 +3905,14 @@ func withAllowedPlugins(ctx context.Context, c cachedAllowedPlugins) context.Con
 	return context.WithValue(ctx, allowedPluginsKey{}, c)
 }
 
-type sentToolsKey struct{}
+type sentNativeToolsKey struct{}
 
 func withSentNativeTools(ctx context.Context, fqns map[string]struct{}) context.Context {
-	return context.WithValue(ctx, sentToolsKey{}, fqns)
+	return context.WithValue(ctx, sentNativeToolsKey{}, fqns)
 }
 
-func sentToolsFromContext(ctx context.Context) (map[string]struct{}, bool) {
-	fqns, ok := ctx.Value(sentToolsKey{}).(map[string]struct{})
+func sentNativeToolsFromContext(ctx context.Context) (map[string]struct{}, bool) {
+	fqns, ok := ctx.Value(sentNativeToolsKey{}).(map[string]struct{})
 	return fqns, ok
 }
 

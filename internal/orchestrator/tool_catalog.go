@@ -84,7 +84,7 @@ func toolIsNative(action Action, fqn string, loaded map[string]bool) bool {
 
 // A tool loaded earlier in the same response stays unloaded until the next round sends its schema.
 func (o *Orchestrator) callToUnloadedTool(ctx context.Context, call ToolCall) bool {
-	sent, ok := sentToolsFromContext(ctx)
+	sent, ok := sentNativeToolsFromContext(ctx)
 	if !ok {
 		return false
 	}
