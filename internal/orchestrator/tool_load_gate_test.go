@@ -11,6 +11,7 @@ import (
 
 	"github.com/opentalon/opentalon/internal/actor"
 	"github.com/opentalon/opentalon/internal/profile"
+	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 )
@@ -585,6 +586,36 @@ func TestRun_IdenticalRetryRunsOnlyTheUnrunCallsOnce(t *testing.T) {
 			afterRepeat := llm.requests[3].Messages
 			if last := afterRepeat[len(afterRepeat)-1].Content; !strings.Contains(last, "You are repeating the same tool call") {
 				t.Errorf("the identical repeat of calls that ran must be stopped, last message %q", last)
+			}
+		})
+	}
+}
+
+func TestRun_RepeatedCallStopSendsTheReplysTextOnlyWhenItHasOne(t *testing.T) {
+	always := provider.ToolCall{Name: "p__always", Arguments: map[string]string{}}
+	for _, tc := range []struct {
+		name, text string
+		wantText   bool
+	}{
+		{"a repeat without text", "", false},
+		{"a repeat of whitespace", " \n", false},
+		{"a repeat with text", "Checking again.", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			round := provider.CompletionResponse{Content: tc.text, ToolCalls: []provider.ToolCall{always}}
+			orch, llm, exec := loadOnCallOrch(t, round, round)
+
+			runTurn(t, orch)
+			if len(llm.requests) != 3 || exec.count != 1 {
+				t.Fatalf("want 3 requests (call, repeat, answer) and one run, got %d requests and %d runs", len(llm.requests), exec.count)
+			}
+			afterStop := llm.requests[2].Messages
+			if last := afterStop[len(afterStop)-1]; last.Role != provider.RoleUser || last.Content != prompts.OrchestratorRepeatedCall {
+				t.Fatalf("the request after the stop must end with the stop instruction, got %+v", last)
+			}
+			before := afterStop[len(afterStop)-2]
+			if sentText := before.Role == provider.RoleAssistant && len(before.ToolCalls) == 0; sentText != tc.wantText {
+				t.Errorf("the reply's text sent before the stop instruction = %v, want %v (message %+v)", sentText, tc.wantText, before)
 			}
 		})
 	}

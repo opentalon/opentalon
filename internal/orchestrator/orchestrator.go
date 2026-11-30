@@ -1981,9 +1981,10 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		}
 		if repeatCount >= 2 {
 			log.Warn("repeated identical tool call detected, telling the model to answer without calling tools", "round", i+1, "repeat", repeatCount)
-			transientMessages = []provider.Message{
-				{Role: provider.RoleAssistant, Content: resp.Content},
-				{Role: provider.RoleUser, Content: prompts.OrchestratorRepeatedCall},
+			stop := provider.Message{Role: provider.RoleUser, Content: prompts.OrchestratorRepeatedCall}
+			transientMessages = []provider.Message{stop}
+			if strings.TrimSpace(resp.Content) != "" {
+				transientMessages = []provider.Message{{Role: provider.RoleAssistant, Content: resp.Content}, stop}
 			}
 			continue
 		}
