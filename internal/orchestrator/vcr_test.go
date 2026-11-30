@@ -254,7 +254,7 @@ func TestVCRSubprocessParallel(t *testing.T) {
 	}
 
 	// Assert in BOTH record and replay: the scenario is only meaningful if the
-	// real model actually drove a _subprocess.parallel fan-out. Failing at
+	// real model actually drove a _subprocess__parallel fan-out. Failing at
 	// record time signals the prompt/steering needs adjustment before committing
 	// a cassette.
 	var tasks []parallelTaskResult

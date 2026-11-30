@@ -1,6 +1,6 @@
 # Scheduler
 
-OpenTalon includes a built-in scheduler for periodic background jobs. Jobs can be defined statically in `config.yaml` or **created dynamically through conversation** — the LLM proposes a schedule, the user confirms, and the job is persisted.
+OpenTalon includes a built-in scheduler for periodic background jobs. Jobs can be defined statically in `config.yaml` or, with `chat_tools: true`, **created dynamically through conversation** — the LLM proposes a schedule, the user confirms, and the job is persisted.
 
 ```mermaid
 flowchart LR
@@ -17,18 +17,19 @@ flowchart LR
 
 ```yaml
 scheduler:
+  chat_tools: true
   approvers: ["ops@company.com"]
   max_jobs_per_user: 5
   jobs:
     - name: github-status
       interval: 10m
-      action: github.check_status
+      action: github__check_status
       args:
         org: "opentalon"
       notify_channel: slack-ops
     - name: deploy-digest
       interval: 24h
-      action: github.deployment_summary
+      action: github__deployment_summary
       args:
         repo: "opentalon/opentalon"
       notify_channel: slack-engineering
@@ -36,9 +37,23 @@ scheduler:
 
 Every 10 minutes, the `github` plugin checks the organization's status and posts results to the `slack-ops` channel. A daily deployment digest goes to `slack-engineering`.
 
+## Action names
+
+A job's `action` names a plugin action as `plugin__action`, the name the tool has for the LLM. The scheduler refuses any other form:
+
+| Job | Action not in `plugin__action` form |
+|---|---|
+| Static (`scheduler.jobs`) | the start stops; the error names the job |
+| Stored (`<data_dir>/scheduler/jobs.yaml`) | the start stops; the error names the job and the store, and the store stays as it is |
+| New, created through conversation | refused; the error names the expected form |
+
+A job whose action names a tool that is not registered stays registered; the missing tool shows up when the job runs. A stored one-shot whose time has passed is dropped from the store at the start; when the store cannot be written then, the start stops and the error names the store.
+
 ## Dynamic jobs via conversation
 
-Users can also create jobs by talking to the LLM:
+`chat_tools: true` registers the `scheduler` and `reminder` tools and adds the scheduling rules to the prompt. It is off by default: the LLM is then offered neither tool, and the scheduler runs its static and stored jobs only. A job whose action is `reminder__say` runs only with `chat_tools: true`, since that registers the `reminder` tool.
+
+Users can then create jobs by talking to the LLM:
 
 > **User:** _"Watch the opentalon/opentalon repo for failed CI runs and let me know in #builds"_
 >

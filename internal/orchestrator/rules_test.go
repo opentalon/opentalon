@@ -39,14 +39,17 @@ func TestDefaultRulesContainEnglishSafetyRule(t *testing.T) {
 	}
 }
 
-func TestDefaultRulesContainSchedulingRules(t *testing.T) {
-	rc := DefaultRulesConfig()
-	prompt := rc.BuildPromptSection()
-	if !strings.Contains(prompt, "SCHEDULING RULES") {
-		t.Error("default rules should contain scheduling rules")
-	}
-	if !strings.Contains(prompt, "NEVER create a scheduled job without explicit user approval") {
-		t.Error("default rules should contain approval requirement")
+func TestSchedulingRulesOnlyWhenSet(t *testing.T) {
+	for _, scheduling := range []bool{false, true} {
+		prompt := NewRulesConfig([]string{"my org rule"}, scheduling).BuildPromptSection()
+		for _, r := range prompts.SchedulingRules {
+			if got := strings.Contains(prompt, "\n- "+r+"\n"); got != scheduling {
+				t.Errorf("scheduling=%v: built-in scheduling rule %.40q present=%v", scheduling, r, got)
+			}
+		}
+		if !strings.Contains(prompt, "\n- [custom] my org rule\n") {
+			t.Errorf("scheduling=%v: the operator's rule is not marked custom:\n%s", scheduling, prompt)
+		}
 	}
 }
 
@@ -55,10 +58,10 @@ func TestCustomRulesAppended(t *testing.T) {
 		"Never send PII to external plugins",
 		"All financial data must stay internal",
 	}
-	rc := NewRulesConfig(custom)
+	rc := NewRulesConfig(custom, false)
 
 	rules := rc.Rules()
-	expected := builtinRuleCount() + 2
+	expected := len(prompts.DefaultRules) + 2
 	if len(rules) != expected {
 		t.Errorf("expected %d rules, got %d", expected, len(rules))
 	}
@@ -76,17 +79,17 @@ func TestCustomRulesAppended(t *testing.T) {
 
 func TestCustomRulesEmptyStringsIgnored(t *testing.T) {
 	custom := []string{"valid rule", "", "  ", "another rule"}
-	rc := NewRulesConfig(custom)
+	rc := NewRulesConfig(custom, false)
 	rules := rc.Rules()
-	expected := builtinRuleCount() + 2
+	expected := len(prompts.DefaultRules) + 2
 	if len(rules) != expected {
 		t.Errorf("empty strings should be ignored, expected %d got %d rules", expected, len(rules))
 	}
 }
 
 func TestCustomRulesNilPreservesDefaults(t *testing.T) {
-	rc := NewRulesConfig(nil)
-	if len(rc.Rules()) != builtinRuleCount() {
+	rc := NewRulesConfig(nil, false)
+	if len(rc.Rules()) != len(prompts.DefaultRules) {
 		t.Errorf("nil custom rules should preserve defaults, got %d", len(rc.Rules()))
 	}
 }
@@ -109,7 +112,7 @@ func TestBuildPromptSectionFormat(t *testing.T) {
 }
 
 func TestBuildPromptSectionCustomMarked(t *testing.T) {
-	rc := NewRulesConfig([]string{"my org rule"})
+	rc := NewRulesConfig([]string{"my org rule"}, false)
 	prompt := rc.BuildPromptSection()
 
 	if !strings.Contains(prompt, "[custom] my org rule") {

@@ -35,7 +35,7 @@ func (f *fakeRunner) RunAction(_ context.Context, plugin, action string, args ma
 	if f.err != nil {
 		return "", f.err
 	}
-	key := plugin + "." + action
+	key := plugin + "__" + action
 	if r, ok := f.results[key]; ok {
 		return r, nil
 	}
@@ -88,9 +88,9 @@ func TestJobParseAction(t *testing.T) {
 		// LLM to use plugin__action). Must decode back to the same parts.
 		{"reminder__say", "reminder", "say", false},
 		{"depot__depot__create-item", "depot", "depot__create-item", false},
-		// Legacy dot form — still tolerated for jobs persisted before the switch.
-		{"content.check_violations", "content", "check_violations", false},
-		{"reports.generate", "reports", "generate", false},
+		// The dot form is refused.
+		{"content.check_violations", "", "", true},
+		{"reports.generate", "", "", true},
 		{"invalid", "", "", true},
 		{".action", "", "", true},
 		{"plugin.", "", "", true},
@@ -121,7 +121,7 @@ func TestSchedulerTickExecution(t *testing.T) {
 	s := NewWithPolicy(runner, nil, "", nil, 0)
 
 	err := s.Start([]Job{
-		{Name: "fast", Interval: "50ms", Action: "test.ping"},
+		{Name: "fast", Interval: "50ms", Action: "test__ping"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -137,12 +137,12 @@ func TestSchedulerTickExecution(t *testing.T) {
 }
 
 func TestSchedulerNotification(t *testing.T) {
-	runner := &fakeRunner{results: map[string]string{"test.ping": "pong"}}
+	runner := &fakeRunner{results: map[string]string{"test__ping": "pong"}}
 	notifier := &fakeNotifier{}
 	s := NewWithPolicy(runner, notifier, "", nil, 0)
 
 	err := s.Start([]Job{
-		{Name: "notify-test", Interval: "50ms", Action: "test.ping", NotifyChannel: "slack", NotifyConversationID: "C123"},
+		{Name: "notify-test", Interval: "50ms", Action: "test__ping", NotifyChannel: "slack", NotifyConversationID: "C123"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -172,12 +172,12 @@ func TestSchedulerNotification(t *testing.T) {
 // plugin to render an empty chat_id and fail with a cryptic 400. Those jobs
 // should now be skipped (with a warning) rather than dispatched.
 func TestSchedulerNotifySkipsWithoutConversationID(t *testing.T) {
-	runner := &fakeRunner{results: map[string]string{"test.ping": "pong"}}
+	runner := &fakeRunner{results: map[string]string{"test__ping": "pong"}}
 	notifier := &fakeNotifier{}
 	s := NewWithPolicy(runner, notifier, "", nil, 0)
 
 	err := s.Start([]Job{
-		{Name: "legacy", Interval: "50ms", Action: "test.ping", NotifyChannel: "telegram"},
+		{Name: "legacy", Interval: "50ms", Action: "test__ping", NotifyChannel: "telegram"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -200,10 +200,10 @@ func TestSchedulerDynamicCRUD(t *testing.T) {
 	}
 	defer s.Stop()
 
-	if err := s.AddJob(Job{Name: "dyn1", Interval: "1h", Action: "a.b"}, "user1"); err != nil {
+	if err := s.AddJob(Job{Name: "dyn1", Interval: "1h", Action: "a__b"}, "user1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddJob(Job{Name: "dyn2", Interval: "2h", Action: "c.d"}, "user1"); err != nil {
+	if err := s.AddJob(Job{Name: "dyn2", Interval: "2h", Action: "c__d"}, "user1"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -233,7 +233,7 @@ func TestSchedulerDynamicCRUD(t *testing.T) {
 		t.Error("dyn1 should have been removed")
 	}
 
-	err := s.AddJob(Job{Name: "dyn2", Interval: "1h", Action: "a.b"}, "user1")
+	err := s.AddJob(Job{Name: "dyn2", Interval: "1h", Action: "a__b"}, "user1")
 	if err == nil {
 		t.Error("expected duplicate error")
 	}
@@ -247,7 +247,7 @@ func TestSchedulerPauseResume(t *testing.T) {
 	}
 	defer s.Stop()
 
-	if err := s.AddJob(Job{Name: "pr1", Interval: "50ms", Action: "test.act"}, "user1"); err != nil {
+	if err := s.AddJob(Job{Name: "pr1", Interval: "50ms", Action: "test__act"}, "user1"); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(120 * time.Millisecond)
@@ -283,7 +283,7 @@ func TestSchedulerPausedJobNotStarted(t *testing.T) {
 	s := NewWithPolicy(runner, nil, "", nil, 0)
 
 	err := s.Start([]Job{
-		{Name: "paused", Interval: "50ms", Action: "test.act", Paused: true},
+		{Name: "paused", Interval: "50ms", Action: "test__act", Paused: true},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -323,7 +323,7 @@ func TestSchedulerBadInterval(t *testing.T) {
 	}
 	defer s.Stop()
 
-	err = s.AddJob(Job{Name: "bad-int", Interval: "notaduration", Action: "a.b"}, "user1")
+	err = s.AddJob(Job{Name: "bad-int", Interval: "notaduration", Action: "a__b"}, "user1")
 	if err == nil {
 		t.Error("expected error for bad interval")
 	}
@@ -337,7 +337,7 @@ func TestSchedulerEmptyName(t *testing.T) {
 	}
 	defer s.Stop()
 
-	err := s.AddJob(Job{Name: "", Interval: "1h", Action: "a.b"}, "user1")
+	err := s.AddJob(Job{Name: "", Interval: "1h", Action: "a__b"}, "user1")
 	if err == nil {
 		t.Error("expected error for empty name")
 	}
@@ -351,10 +351,10 @@ func TestSchedulerPersistence(t *testing.T) {
 	if err := s1.Start(nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s1.AddJob(Job{Name: "persist1", Interval: "1h", Action: "p.a"}, "user1"); err != nil {
+	if err := s1.AddJob(Job{Name: "persist1", Interval: "1h", Action: "p__a"}, "user1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s1.AddJob(Job{Name: "persist2", Interval: "2h", Action: "q.b"}, "user1"); err != nil {
+	if err := s1.AddJob(Job{Name: "persist2", Interval: "2h", Action: "q__b"}, "user1"); err != nil {
 		t.Fatal(err)
 	}
 	s1.Stop()
@@ -392,7 +392,7 @@ func TestSchedulerPersistenceRoundTripsConversationID(t *testing.T) {
 	if err := s1.AddJob(Job{
 		Name:                 "roundtrip",
 		Interval:             "1h",
-		Action:               "a.b",
+		Action:               "a__b",
 		NotifyChannel:        "telegram",
 		NotifyConversationID: "chat-12345",
 	}, "user1"); err != nil {
@@ -424,11 +424,11 @@ func TestSchedulerStaticJobsNotPersisted(t *testing.T) {
 
 	s := NewWithPolicy(runner, nil, dir, nil, 0)
 	if err := s.Start([]Job{
-		{Name: "static1", Interval: "1h", Action: "a.b"},
+		{Name: "static1", Interval: "1h", Action: "a__b"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddJob(Job{Name: "dyn1", Interval: "1h", Action: "c.d"}, "user1"); err != nil {
+	if err := s.AddJob(Job{Name: "dyn1", Interval: "1h", Action: "c__d"}, "user1"); err != nil {
 		t.Fatal(err)
 	}
 	s.Stop()
@@ -453,8 +453,8 @@ func TestSchedulerStopDrainsGoroutines(t *testing.T) {
 	s := NewWithPolicy(runner, nil, "", nil, 0)
 
 	if err := s.Start([]Job{
-		{Name: "drain1", Interval: "50ms", Action: "a.b"},
-		{Name: "drain2", Interval: "50ms", Action: "c.d"},
+		{Name: "drain1", Interval: "50ms", Action: "a__b"},
+		{Name: "drain2", Interval: "50ms", Action: "c__d"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -483,7 +483,7 @@ func TestSchedulerUpdateJob(t *testing.T) {
 	}
 	defer s.Stop()
 
-	if err := s.AddJob(Job{Name: "upd1", Interval: "1h", Action: "a.b", NotifyChannel: "slack"}, "user1"); err != nil {
+	if err := s.AddJob(Job{Name: "upd1", Interval: "1h", Action: "a__b", NotifyChannel: "slack"}, "user1"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -518,7 +518,7 @@ func TestSchedulerRunnerError(t *testing.T) {
 	s := NewWithPolicy(runner, nil, "", nil, 0)
 
 	if err := s.Start([]Job{
-		{Name: "err-test", Interval: "50ms", Action: "crash.now"},
+		{Name: "err-test", Interval: "50ms", Action: "crash__now"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +539,7 @@ func TestSchedulerResumeNonPaused(t *testing.T) {
 	}
 	defer s.Stop()
 
-	if err := s.AddJob(Job{Name: "np1", Interval: "1h", Action: "a.b"}, "user1"); err != nil {
+	if err := s.AddJob(Job{Name: "np1", Interval: "1h", Action: "a__b"}, "user1"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -568,7 +568,7 @@ func TestSchedulerConfigJobCannotBeRemoved(t *testing.T) {
 	runner := &fakeRunner{}
 	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start([]Job{
-		{Name: "static1", Interval: "1h", Action: "a.b"},
+		{Name: "static1", Interval: "1h", Action: "a__b"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -589,7 +589,7 @@ func TestSchedulerConfigJobCannotBeUpdated(t *testing.T) {
 	runner := &fakeRunner{}
 	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start([]Job{
-		{Name: "static1", Interval: "1h", Action: "a.b"},
+		{Name: "static1", Interval: "1h", Action: "a__b"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -611,7 +611,7 @@ func TestSchedulerConfigJobCanBePaused(t *testing.T) {
 	runner := &fakeRunner{}
 	s := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := s.Start([]Job{
-		{Name: "static1", Interval: "50ms", Action: "a.b"},
+		{Name: "static1", Interval: "50ms", Action: "a__b"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -641,12 +641,12 @@ func TestSchedulerApproverRequired(t *testing.T) {
 	}
 	defer s.Stop()
 
-	err := s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a.b"}, "random@co.com")
+	err := s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a__b"}, "random@co.com")
 	if err != ErrNotAuthorized {
 		t.Errorf("non-approver should be rejected, got %v", err)
 	}
 
-	err = s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a.b"}, "admin@co.com")
+	err = s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a__b"}, "admin@co.com")
 	if err != nil {
 		t.Fatalf("approver should be allowed: %v", err)
 	}
@@ -660,7 +660,7 @@ func TestSchedulerApproverDeleteRequired(t *testing.T) {
 	}
 	defer s.Stop()
 
-	if err := s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a.b"}, "admin@co.com"); err != nil {
+	if err := s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a__b"}, "admin@co.com"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -683,7 +683,7 @@ func TestSchedulerApproverUpdateRequired(t *testing.T) {
 	}
 	defer s.Stop()
 
-	if err := s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a.b"}, "admin@co.com"); err != nil {
+	if err := s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a__b"}, "admin@co.com"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -707,7 +707,7 @@ func TestSchedulerNoApproversAllowsEveryone(t *testing.T) {
 	}
 	defer s.Stop()
 
-	err := s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a.b"}, "anyone")
+	err := s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a__b"}, "anyone")
 	if err != nil {
 		t.Fatalf("with no approvers, anyone should be allowed: %v", err)
 	}
@@ -726,7 +726,7 @@ func TestSchedulerMultipleApprovers(t *testing.T) {
 	}
 	defer s.Stop()
 
-	err := s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a.b"}, "ops@co.com")
+	err := s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a__b"}, "ops@co.com")
 	if err != nil {
 		t.Fatalf("second approver should work: %v", err)
 	}
@@ -742,14 +742,14 @@ func TestSchedulerMaxJobsPerUser(t *testing.T) {
 	}
 	defer s.Stop()
 
-	if err := s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a.b"}, "diana"); err != nil {
+	if err := s.AddJob(Job{Name: "j1", Interval: "1h", Action: "a__b"}, "diana"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddJob(Job{Name: "j2", Interval: "1h", Action: "a.b"}, "diana"); err != nil {
+	if err := s.AddJob(Job{Name: "j2", Interval: "1h", Action: "a__b"}, "diana"); err != nil {
 		t.Fatal(err)
 	}
 
-	err := s.AddJob(Job{Name: "j3", Interval: "1h", Action: "a.b"}, "diana")
+	err := s.AddJob(Job{Name: "j3", Interval: "1h", Action: "a__b"}, "diana")
 	if err == nil {
 		t.Error("expected error when exceeding max jobs per user")
 	}
@@ -757,7 +757,7 @@ func TestSchedulerMaxJobsPerUser(t *testing.T) {
 		t.Errorf("expected limit error, got: %v", err)
 	}
 
-	err = s.AddJob(Job{Name: "j3", Interval: "1h", Action: "a.b"}, "bob")
+	err = s.AddJob(Job{Name: "j3", Interval: "1h", Action: "a__b"}, "bob")
 	if err != nil {
 		t.Fatalf("different user should not be limited: %v", err)
 	}
@@ -775,7 +775,7 @@ func TestSchedulerMaxJobsZeroMeansUnlimited(t *testing.T) {
 		err := s.AddJob(Job{
 			Name:     fmt.Sprintf("j%d", i),
 			Interval: "1h",
-			Action:   "a.b",
+			Action:   "a__b",
 		}, "diana")
 		if err != nil {
 			t.Fatalf("unlimited should not fail at job %d: %v", i, err)
@@ -787,14 +787,14 @@ func TestSchedulerMaxJobsConfigJobsNotCounted(t *testing.T) {
 	runner := &fakeRunner{}
 	s := NewWithPolicy(runner, nil, "", nil, 1)
 	if err := s.Start([]Job{
-		{Name: "config1", Interval: "1h", Action: "a.b"},
-		{Name: "config2", Interval: "1h", Action: "c.d"},
+		{Name: "config1", Interval: "1h", Action: "a__b"},
+		{Name: "config2", Interval: "1h", Action: "c__d"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	defer s.Stop()
 
-	err := s.AddJob(Job{Name: "dyn1", Interval: "1h", Action: "a.b"}, "diana")
+	err := s.AddJob(Job{Name: "dyn1", Interval: "1h", Action: "a__b"}, "diana")
 	if err != nil {
 		t.Fatalf("config jobs should not count toward user limit: %v", err)
 	}
@@ -843,7 +843,7 @@ func TestSchedulerCronExecution(t *testing.T) {
 	}
 	defer s.Stop()
 
-	if err := s.AddJob(Job{Name: "daily", Cron: "0 9 * * *", Action: "a.b"}, "user1"); err != nil {
+	if err := s.AddJob(Job{Name: "daily", Cron: "0 9 * * *", Action: "a__b"}, "user1"); err != nil {
 		t.Fatalf("valid cron job rejected: %v", err)
 	}
 	j, ok := s.GetJob("daily")
@@ -859,7 +859,7 @@ func TestSchedulerAddJobRejectsBadCron(t *testing.T) {
 	}
 	defer s.Stop()
 
-	err := s.AddJob(Job{Name: "bad", Cron: "garbage", Action: "a.b"}, "user1")
+	err := s.AddJob(Job{Name: "bad", Cron: "garbage", Action: "a__b"}, "user1")
 	if err == nil {
 		t.Error("expected error for bad cron")
 	}
@@ -872,7 +872,7 @@ func TestSchedulerAddJobRejectsBothSpecs(t *testing.T) {
 	}
 	defer s.Stop()
 
-	err := s.AddJob(Job{Name: "both", Interval: "1h", Cron: "0 * * * *", Action: "a.b"}, "user1")
+	err := s.AddJob(Job{Name: "both", Interval: "1h", Cron: "0 * * * *", Action: "a__b"}, "user1")
 	if err == nil {
 		t.Error("expected error when both interval and cron are set")
 	}
@@ -885,7 +885,7 @@ func TestSchedulerUpdateSwitchIntervalToCron(t *testing.T) {
 	}
 	defer s.Stop()
 
-	if err := s.AddJob(Job{Name: "swap", Interval: "1h", Action: "a.b"}, "u"); err != nil {
+	if err := s.AddJob(Job{Name: "swap", Interval: "1h", Action: "a__b"}, "u"); err != nil {
 		t.Fatal(err)
 	}
 	newCron := "0 9 * * *"
@@ -908,7 +908,7 @@ func TestSchedulerUpdateRejectsBadCron(t *testing.T) {
 	}
 	defer s.Stop()
 
-	if err := s.AddJob(Job{Name: "j", Interval: "1h", Action: "a.b"}, "u"); err != nil {
+	if err := s.AddJob(Job{Name: "j", Interval: "1h", Action: "a__b"}, "u"); err != nil {
 		t.Fatal(err)
 	}
 	bad := "not a cron"
@@ -930,7 +930,7 @@ func TestSchedulerCreatedByTracked(t *testing.T) {
 	}
 	defer s.Stop()
 
-	if err := s.AddJob(Job{Name: "owned", Interval: "1h", Action: "a.b"}, "diana@co.com"); err != nil {
+	if err := s.AddJob(Job{Name: "owned", Interval: "1h", Action: "a__b"}, "diana@co.com"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -954,7 +954,7 @@ func TestSchedulerOneShotFiresOnceAndRemoves(t *testing.T) {
 	defer s.Stop()
 
 	at := time.Now().Add(80 * time.Millisecond).UTC().Format(time.RFC3339Nano)
-	if err := s.AddPersonalJob(Job{Name: "once", At: at, Action: "a.b"}, "u"); err != nil {
+	if err := s.AddPersonalJob(Job{Name: "once", At: at, Action: "a__b"}, "u"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -976,7 +976,7 @@ func TestSchedulerOneShotPastDueRejected(t *testing.T) {
 	defer s.Stop()
 
 	past := time.Now().Add(-1 * time.Hour).UTC().Format(time.RFC3339)
-	err := s.AddPersonalJob(Job{Name: "past", At: past, Action: "a.b"}, "u")
+	err := s.AddPersonalJob(Job{Name: "past", At: past, Action: "a__b"}, "u")
 	if err == nil || !strings.Contains(err.Error(), "in the past") {
 		t.Errorf("expected past-due rejection, got %v", err)
 	}
@@ -1003,7 +1003,7 @@ func TestSchedulerOneShotPersistedAndReloaded(t *testing.T) {
 	if err := s1.Start(nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s1.AddPersonalJob(Job{Name: "later", At: at, Action: "a.b"}, "u"); err != nil {
+	if err := s1.AddPersonalJob(Job{Name: "later", At: at, Action: "a__b"}, "u"); err != nil {
 		t.Fatal(err)
 	}
 	s1.Stop()
@@ -1037,12 +1037,12 @@ func TestSchedulerOneShotExpiredOnReload(t *testing.T) {
 	past := time.Now().Add(-1 * time.Hour).UTC().Format(time.RFC3339)
 	contents := []byte(fmt.Sprintf(`- name: ghost
   at: %q
-  action: a.b
+  action: a__b
   source: dynamic
   created_by: u
 - name: keep
   at: %q
-  action: a.b
+  action: a__b
   source: dynamic
   created_by: u
 `, past, future))
@@ -1085,7 +1085,7 @@ func TestAddPersonalJobBypassesApprover(t *testing.T) {
 	}
 	defer s.Stop()
 
-	err := s.AddPersonalJob(Job{Name: "p1", Interval: "1h", Action: "a.b"}, "random@co.com")
+	err := s.AddPersonalJob(Job{Name: "p1", Interval: "1h", Action: "a__b"}, "random@co.com")
 	if err != nil {
 		t.Errorf("personal job should bypass approver: %v", err)
 	}
@@ -1098,13 +1098,13 @@ func TestAddPersonalJobEnforcesMaxPerUser(t *testing.T) {
 	}
 	defer s.Stop()
 
-	if err := s.AddPersonalJob(Job{Name: "p1", Interval: "1h", Action: "a.b"}, "diana"); err != nil {
+	if err := s.AddPersonalJob(Job{Name: "p1", Interval: "1h", Action: "a__b"}, "diana"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddPersonalJob(Job{Name: "p2", Interval: "1h", Action: "a.b"}, "diana"); err != nil {
+	if err := s.AddPersonalJob(Job{Name: "p2", Interval: "1h", Action: "a__b"}, "diana"); err != nil {
 		t.Fatal(err)
 	}
-	err := s.AddPersonalJob(Job{Name: "p3", Interval: "1h", Action: "a.b"}, "diana")
+	err := s.AddPersonalJob(Job{Name: "p3", Interval: "1h", Action: "a__b"}, "diana")
 	if err == nil || !strings.Contains(err.Error(), "job limit") {
 		t.Errorf("expected job limit error, got %v", err)
 	}
@@ -1128,7 +1128,7 @@ func newTestToolWithConfigJob(t *testing.T) *SchedulerTool {
 	runner := &fakeRunner{}
 	sched := NewWithPolicy(runner, nil, "", nil, 0)
 	if err := sched.Start([]Job{
-		{Name: "config-job", Interval: "1h", Action: "a.b"},
+		{Name: "config-job", Interval: "1h", Action: "a__b"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1175,7 +1175,7 @@ func TestToolApproverEnforced(t *testing.T) {
 	result := tool.Execute(ctxRandom, orchestrator.ToolCall{
 		ID: "1", Plugin: ToolName, Action: "create_job",
 		Args: map[string]string{
-			"name": "j1", "interval": "1h", "action": "a.b",
+			"name": "j1", "interval": "1h", "action": "a__b",
 		},
 	})
 	if result.Error == "" {
@@ -1189,7 +1189,7 @@ func TestToolApproverEnforced(t *testing.T) {
 	result = tool.Execute(ctxAdmin, orchestrator.ToolCall{
 		ID: "2", Plugin: ToolName, Action: "create_job",
 		Args: map[string]string{
-			"name": "j1", "interval": "1h", "action": "a.b",
+			"name": "j1", "interval": "1h", "action": "a__b",
 		},
 	})
 	if result.Error != "" {
@@ -1243,7 +1243,7 @@ func TestToolRemindMePluginAction(t *testing.T) {
 		ID: "1", Plugin: ToolName, Action: "remind_me",
 		Args: map[string]string{
 			"at":     at,
-			"action": "jira.get_issue",
+			"action": "jira__get_issue",
 			"args":   `{"issue_id":"XYZ"}`,
 		},
 	})
@@ -1251,7 +1251,7 @@ func TestToolRemindMePluginAction(t *testing.T) {
 		t.Fatalf("unexpected error: %s", res.Error)
 	}
 	j := tool.sched.ListJobs()[0]
-	if j.Action != "jira.get_issue" {
+	if j.Action != "jira__get_issue" {
 		t.Errorf("action = %q", j.Action)
 	}
 	if j.Args["issue_id"] != "XYZ" {
@@ -1412,9 +1412,9 @@ func TestSchedulerListJobsByEntity(t *testing.T) {
 	}
 	defer s.Stop()
 
-	_ = s.AddPersonalJob(Job{Name: "a1", Interval: "1h", Action: "a.b", EntityID: "ent-a"}, "sender-a")
-	_ = s.AddPersonalJob(Job{Name: "a2", Interval: "1h", Action: "a.b", EntityID: "ent-a"}, "sender-a")
-	_ = s.AddPersonalJob(Job{Name: "b1", Interval: "1h", Action: "a.b", EntityID: "ent-b"}, "sender-b")
+	_ = s.AddPersonalJob(Job{Name: "a1", Interval: "1h", Action: "a__b", EntityID: "ent-a"}, "sender-a")
+	_ = s.AddPersonalJob(Job{Name: "a2", Interval: "1h", Action: "a__b", EntityID: "ent-a"}, "sender-a")
+	_ = s.AddPersonalJob(Job{Name: "b1", Interval: "1h", Action: "a__b", EntityID: "ent-b"}, "sender-b")
 
 	got := s.ListJobsByEntity("ent-a")
 	if len(got) != 2 {
@@ -1439,7 +1439,7 @@ func TestToolCreateJobVisibleToCreator(t *testing.T) {
 
 	res := tool.Execute(ctx, orchestrator.ToolCall{
 		ID: "1", Plugin: ToolName, Action: "create_job",
-		Args: map[string]string{"name": "rubaiyat", "cron": "*/5 * * * *", "action": "poem.emit"},
+		Args: map[string]string{"name": "rubaiyat", "cron": "*/5 * * * *", "action": "poem__emit"},
 	})
 	if res.Error != "" {
 		t.Fatalf("create_job: %s", res.Error)
@@ -1462,9 +1462,9 @@ func TestListJobsForCallerLegacyFallback(t *testing.T) {
 	defer s.Stop()
 
 	// Legacy job: no EntityID, CreatedBy only.
-	_ = s.AddPersonalJob(Job{Name: "legacy", Interval: "1h", Action: "a.b"}, "diana")
+	_ = s.AddPersonalJob(Job{Name: "legacy", Interval: "1h", Action: "a__b"}, "diana")
 	// Modern job: EntityID set.
-	_ = s.AddPersonalJob(Job{Name: "modern", Interval: "1h", Action: "a.b", EntityID: "ent-diana"}, "diana")
+	_ = s.AddPersonalJob(Job{Name: "modern", Interval: "1h", Action: "a__b", EntityID: "ent-diana"}, "diana")
 
 	// Profile-era caller: ent-diana with userID diana sees both.
 	got := s.ListJobsForCaller("ent-diana", "diana")
@@ -1492,7 +1492,7 @@ func TestToolListShowsSourceAndCreator(t *testing.T) {
 	tool.Execute(ctx, orchestrator.ToolCall{
 		ID: "1", Plugin: ToolName, Action: "create_job",
 		Args: map[string]string{
-			"name": "dyn1", "interval": "1h", "action": "a.b",
+			"name": "dyn1", "interval": "1h", "action": "a__b",
 		},
 	})
 

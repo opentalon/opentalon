@@ -146,6 +146,7 @@ type ToolErrorHandlingConfig struct {
 // OrchestratorOpts holds optional configuration for NewWithRules. Zero values mean defaults (no permission check).
 type OrchestratorOpts struct {
 	CustomRules          []string
+	SchedulingRules      bool // adds the scheduling rules; set where the scheduler tools are offered
 	ContentPreparers     []ContentPreparerEntry
 	ResponseFormatters   []ResponseFormatterEntry
 	LuaScriptPaths       map[string]string
@@ -627,7 +628,7 @@ func NewWithRules(
 		memory:               memory,
 		sessions:             sessions,
 		guard:                NewGuard(),
-		rules:                NewRulesConfig(opts.CustomRules),
+		rules:                NewRulesConfig(opts.CustomRules, opts.SchedulingRules),
 		preparers:            preparers,
 		formatters:           opts.ResponseFormatters,
 		guards:               guards,

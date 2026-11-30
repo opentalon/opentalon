@@ -3,7 +3,7 @@ scenarios:
   - name: "single tool call"
     input: "analyze code in myrepo"
     assert:
-      tool_called: "gitlab.analyze_code"
+      tool_called: "gitlab__analyze_code"
       arg_equals:
         repo: "myrepo"
       response_not_empty: true

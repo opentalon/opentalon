@@ -687,11 +687,11 @@ scheduler:
   jobs:
     - name: "violation-check"
       interval: "1h"
-      action: "content.check_violations"
+      action: "content__check_violations"
       notify_channel: "whatsapp"
     - name: "daily-report"
       interval: "24h"
-      action: "reports.generate"
+      action: "reports__generate"
       args:
         format: "summary"
       enabled: false
@@ -711,7 +711,7 @@ scheduler:
 	if job.Interval != "1h" {
 		t.Errorf("job interval = %q", job.Interval)
 	}
-	if job.Action != "content.check_violations" {
+	if job.Action != "content__check_violations" {
 		t.Errorf("job action = %q", job.Action)
 	}
 	if job.NotifyChannel != "whatsapp" {

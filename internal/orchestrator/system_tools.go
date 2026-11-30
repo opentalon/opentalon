@@ -179,12 +179,10 @@ func (o *Orchestrator) resolveVisibleTool(
 	if !found {
 		return "", false
 	}
-	// The name may use the legacy dot separator; allowedToolsSet's keys are canonical.
-	canonical := toolFQN(plugin, action)
-	if _, visible := allowed[canonical]; !visible {
+	if _, visible := allowed[name]; !visible {
 		return "", false
 	}
-	return canonical, true
+	return name, true
 }
 
 // splitToolNames splits a comma-separated tool-name list into trimmed,

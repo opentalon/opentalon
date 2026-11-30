@@ -180,7 +180,7 @@ orchestrator:
   # prompt_overrides:
   #   orchestrator_preamble: |
   #     You are a focused assistant for ACME. Call tools to act; never guess.
-  #   rules_scheduling: ""   # remove the scheduler rules where no scheduler plugin is loaded
+  #   rules_scheduling: ""   # drop the scheduling rules that scheduler.chat_tools adds
   # permission_plugin: permission   # optional; core calls this plugin with action "check"(actor, plugin) before running a tool
   # debounce_window: "800ms"       # merge rapid messages into one LLM call (default "0" = disabled)
   # callback_timeout: "30s"        # max duration of a plugin action or plugin callback (Go duration; default "30s"); _subprocess gets default_timeout x ceil(tasks / max_parallel) + 10s when larger
@@ -262,8 +262,8 @@ orchestrator:
   #   # prompt: |            # optional override of the built-in corrector instructions;
   #   #   ...                # must keep the {"repaired_args": ...} / {"abort": ...} JSON contract
   # Subprocess (sub-agent) forking: exposes the built-in `_subprocess` tool so
-  # the model can fork focused sub-agents. `_subprocess.run` handles one
-  # sub-task; `_subprocess.parallel` runs several INDEPENDENT tasks concurrently
+  # the model can fork focused sub-agents. `_subprocess__run` handles one
+  # sub-task; `_subprocess__parallel` runs several INDEPENDENT tasks concurrently
   # (e.g. "check these N items at once") and returns their answers together, in
   # task order. Bounded by depth/iteration/timeout per child plus a concurrency cap.
   # The `_subprocess` call itself asks the user nothing: each call a sub-agent
@@ -277,7 +277,7 @@ orchestrator:
   #   max_depth: 2             # max nesting depth (default 2, hard cap 3)
   #   max_iterations: 5        # default agent-loop iterations per child (default 5, hard cap 10)
   #   default_timeout: "60s"   # per-child timeout (Go duration; default "60s")
-  #   max_parallel: 4          # max concurrent children per _subprocess.parallel CALL (default 4, hard cap 8).
+  #   max_parallel: 4          # max concurrent children per _subprocess__parallel CALL (default 4, hard cap 8).
   #                            # Bounds one call only — with max_concurrent_sessions > 1, total in-flight
   #                            # sub-agents across the process can reach sessions x max_parallel.
   # Background-trigger escalation: lets a background source start a full
@@ -398,7 +398,7 @@ plugins:
 
   # Persistent, LLM-authored Tln workflow agents (watchers/schedules).
   # Requires tln-plugin below (provides the check + evaluate language ops).
-  # Add a scheduler.jobs entry for `agents.tick` to drive its watchers.
+  # Add a scheduler.jobs entry for `agents__tick` to drive its watchers.
   # agents:
   #   enabled: true
   #   github: "opentalon/opentalon-agents"
@@ -515,10 +515,14 @@ state:
   #   retention_disabled: false  # set true to keep rows forever; overrides retention_days
 
 # Scheduler: periodic jobs and user-triggered reminders.
-# The built-in scheduler tool lets the LLM create/list/delete jobs and set
-# personal reminders ("remind me about X in 2h"). Jobs run plugin actions on
-# a schedule; results are optionally delivered back to a channel.
+# Jobs run plugin actions on a schedule; results are optionally delivered back
+# to a channel. A job's action is "plugin__action"; a static or stored job in
+# any other form stops the start, naming the job.
 # scheduler:
+#   # Offer the scheduler and reminder tools to the LLM, so chat users can
+#   # create/list/delete jobs and set personal reminders ("remind me about X
+#   # in 2h"), and add the scheduling rules to the prompt. Default false.
+#   chat_tools: true
 #   # Only users in this list may create/modify recurring (interval/cron) jobs.
 #   # Personal one-shot reminders via remind_me bypass this gate.
 #   # Omit or leave empty to allow anyone.
@@ -529,13 +533,13 @@ state:
 #   jobs:
 #     # - name: nightly-report
 #     #   cron: "0 0 * * *"
-#     #   action: reports.generate
+#     #   action: reports__generate
 #     #   notify_channel: slack
-#     # Drives the opentalon-agents watchers — fires the hidden agents.tick
+#     # Drives the opentalon-agents watchers — fires the hidden agents__tick
 #     # action on an interval to poll sources and run due agents.
 #     # - name: agents-tick
 #     #   interval: "1m"
-#     #   action: agents.tick
+#     #   action: agents__tick
 
 # Log level: debug, info, warn, error. Env var LOG_LEVEL overrides this.
 # All logs go to stderr (k8s-friendly). Debug includes LLM request/response details.

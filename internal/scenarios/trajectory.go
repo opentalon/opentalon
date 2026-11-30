@@ -39,8 +39,7 @@ type Trajectory struct {
 type TrajStep struct {
 	// ID uniquely names the step so Links can reference it. Required.
 	ID string `yaml:"id"`
-	// Tool is the expected call in canonical "plugin__action" form (the legacy
-	// "plugin.action" form is also accepted, via toolfqn.Split).
+	// Tool is the expected call in canonical "plugin__action" form.
 	Tool string `yaml:"tool"`
 	// Args are expected argument values. A value of "*" asserts only that the
 	// key is present (any non-empty value) — the AssetOpsBench "non-deterministic

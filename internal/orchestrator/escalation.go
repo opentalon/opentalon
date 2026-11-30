@@ -45,7 +45,7 @@ type UsageLimitChecker interface {
 	TotalTokensSince(ctx context.Context, entityID string, since time.Time) (int, error)
 }
 
-// escalationRequest is parsed from the _escalate.turn call args.
+// escalationRequest is parsed from the _escalate__turn call args.
 type escalationRequest struct {
 	SessionID string
 	Prompt    string
@@ -110,7 +110,7 @@ func (o *Orchestrator) startEscalation(ctx context.Context, call ToolCall) ToolR
 	// bill a turn.
 	//
 	// The escalation callback executes under the context the host used to
-	// dispatch the background trigger (e.g. a scheduler `agents.tick` job),
+	// dispatch the background trigger (e.g. a scheduler `agents__tick` job),
 	// which carries no per-entity profile. So when the context has none, fall
 	// back to the identity the caller named explicitly in the args. Budget
 	// pre-check is naturally skipped for a synthesized profile (Limit is 0);

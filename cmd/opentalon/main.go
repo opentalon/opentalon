@@ -808,6 +808,7 @@ func main() {
 
 	orch := orchestrator.NewWithRules(llm, toolRegistry, memory, sessions, orchestrator.OrchestratorOpts{
 		CustomRules:          cfg.Orchestrator.Rules,
+		SchedulingRules:      cfg.Scheduler.ChatTools,
 		ContentPreparers:     contentPreparers,
 		ResponseFormatters:   responseFormatters,
 		LuaScriptPaths:       luaScriptPaths,
@@ -996,33 +997,12 @@ func main() {
 	if cfg.Cluster.Enabled {
 		slog.Warn("cluster mode: scheduler and reminder jobs persist to pod-local disk; each job is visible and delivered only on the pod that created it and does not survive pod replacement")
 	}
-	sched := scheduler.NewWithPolicy(orch, notifier, dataDir, cfg.Scheduler.Approvers, cfg.Scheduler.MaxJobsPerUser)
-	staticJobs := make([]scheduler.Job, 0, len(cfg.Scheduler.Jobs))
-	for _, jc := range cfg.Scheduler.Jobs {
-		if jc.Enabled != nil && !*jc.Enabled {
-			continue
-		}
-		staticJobs = append(staticJobs, scheduler.Job{
-			Name:          jc.Name,
-			Interval:      jc.Interval,
-			Cron:          jc.Cron,
-			At:            jc.At,
-			Action:        jc.Action,
-			Args:          jc.Args,
-			NotifyChannel: jc.NotifyChannel,
-		})
-	}
-	if err := sched.Start(staticJobs); err != nil {
-		slog.Warn("scheduler start failed", "error", err)
+	sched, err := startScheduler(cfg.Scheduler, orch, notifier, dataDir, toolRegistry)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error starting the scheduler: %v\n", err)
+		os.Exit(1) //nolint:gocritic
 	}
 	defer sched.Stop()
-	schedTool := scheduler.NewSchedulerTool(sched)
-	if err := toolRegistry.Register(schedTool.Capability(), schedTool); err != nil {
-		slog.Warn("register scheduler tool failed", "error", err)
-	}
-	if err := toolRegistry.Register(reminder.Capability(), reminder.NewTool()); err != nil {
-		slog.Warn("register reminder tool failed", "error", err)
-	}
 
 	// Strict resume: surface "not found" up to the handler so it can emit
 	// session_expired to the client rather than silently auto-creating
@@ -1281,6 +1261,44 @@ func seedBootstrapGroupPlugins(ctx context.Context, gps *store.GroupPluginStore,
 			slog.Warn("seed bootstrap group plugins failed", "group", groupID, "error", err)
 		}
 	}
+}
+
+// startScheduler starts the scheduler with the enabled static jobs and the
+// stored dynamic ones. With chat_tools on it then registers the scheduler and
+// reminder tools; a stored job is registered by its action's form alone, so it
+// does not wait for its tool.
+func startScheduler(cfg config.SchedulerConfig, runner scheduler.ActionRunner, notifier scheduler.Notifier,
+	dataDir string, tools *orchestrator.ToolRegistry) (*scheduler.Scheduler, error) {
+	sched := scheduler.NewWithPolicy(runner, notifier, dataDir, cfg.Approvers, cfg.MaxJobsPerUser)
+	staticJobs := make([]scheduler.Job, 0, len(cfg.Jobs))
+	for _, jc := range cfg.Jobs {
+		if jc.Enabled != nil && !*jc.Enabled {
+			continue
+		}
+		staticJobs = append(staticJobs, scheduler.Job{
+			Name:          jc.Name,
+			Interval:      jc.Interval,
+			Cron:          jc.Cron,
+			At:            jc.At,
+			Action:        jc.Action,
+			Args:          jc.Args,
+			NotifyChannel: jc.NotifyChannel,
+		})
+	}
+	if err := sched.Start(staticJobs); err != nil {
+		return nil, err
+	}
+	if !cfg.ChatTools {
+		return sched, nil
+	}
+	schedTool := scheduler.NewSchedulerTool(sched)
+	if err := tools.Register(schedTool.Capability(), schedTool); err != nil {
+		slog.Warn("register scheduler tool failed", "error", err)
+	}
+	if err := tools.Register(reminder.Capability(), reminder.NewTool()); err != nil {
+		slog.Warn("register reminder tool failed", "error", err)
+	}
+	return sched, nil
 }
 
 // buildDeciders maps the deciders config onto a decideprovider.Registry.

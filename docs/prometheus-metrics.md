@@ -72,8 +72,8 @@ plugins:
   action it called back into.
 - `stage` is the plugin's own name for the step that made the call (talooner sends e.g.
   `review`, `verify`, `reverify`, `decide`). The plugin passes it as a `stage` argument on
-  its `_subprocess.run`, `_subprocess.parallel` or `decide` callback; every child of a
-  `_subprocess.parallel` call carries it. It must match `^[a-z][a-z0-9_]{0,31}$`. A missing
+  its `_subprocess__run`, `_subprocess__parallel` or `decide` callback; every child of a
+  `_subprocess__parallel` call carries it. It must match `^[a-z][a-z0-9_]{0,31}$`. A missing
   `stage` is recorded as `""`; any other value that does not match is recorded as `""` too,
   with one warning per plugin, and the callback still runs. `stage` is a callback argument
   only: the model never sees it, and a `_subprocess` call made by the model is never
