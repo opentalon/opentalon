@@ -52,7 +52,6 @@ var OrchestratorAnswerLatest = strings.TrimRight(orchestratorAnswerLatestRaw, "\
 //go:embed orchestrator_empty_reply.txt
 var orchestratorEmptyReplyRaw string
 
-// It allows a plain answer: a model whose task is done must not be pushed into repeating a write.
 var OrchestratorEmptyReply = strings.TrimRight(orchestratorEmptyReplyRaw, "\n")
 
 //go:embed orchestrator_wrong_tool_name.txt
@@ -68,7 +67,6 @@ var OrchestratorRepeatedCall = strings.TrimRight(orchestratorRepeatedCallRaw, "\
 //go:embed orchestrator_phantom_completion.txt
 var orchestratorPhantomCompletionRaw string
 
-// Announcing a write as under way is as false as reporting it done: a plain-text answer ends the turn.
 var OrchestratorPhantomCompletion = strings.TrimRight(orchestratorPhantomCompletionRaw, "\n")
 
 //go:embed orchestrator_tool_catalog.txt
@@ -79,7 +77,6 @@ var OrchestratorToolCatalog = strings.TrimRight(orchestratorToolCatalogRaw, "\n"
 //go:embed load_tools_continue.txt
 var loadToolsContinueRaw string
 
-// "Call the loaded tool next" alone only moved the early stop one hop later, so it asks for the whole request.
 var LoadToolsContinue = strings.TrimRight(loadToolsContinueRaw, "\n")
 
 //go:embed orchestrator_knowledge_instructions.txt
@@ -126,7 +123,6 @@ var ConfirmationSpokenQuestion string
 //go:embed confirmation_narrate.txt
 var confirmationNarrateRaw string
 
-// A single record's fields are named one by one: a count says nothing about values the user cannot see.
 var ConfirmationNarrate = strings.TrimRight(confirmationNarrateRaw, "\n")
 
 //go:embed confirmation_hint.txt

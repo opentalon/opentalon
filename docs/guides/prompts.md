@@ -59,6 +59,17 @@ Re-record them all in the same PR; `docs/vcr-cassettes.md` has the commands.
 > jobs failing, or re-recording on a different branch so the cassette carries a
 > digest that `master` no longer produces.
 
+## Why four prompts are worded as they are
+
+The reason is not in the prompt's own text, so an edit can undo it unnoticed.
+
+| Prompt | What its wording protects |
+|---|---|
+| `orchestrator_empty_reply.txt` | It allows a plain answer: a model whose task is done must not be pushed into repeating a write. |
+| `orchestrator_phantom_completion.txt` | It treats announcing a write as under way like reporting it done: the answer ends the turn, so both are false. |
+| `load_tools_continue.txt` | It asks to carry out the whole request: told only to call the loaded tool next, a model stops one step later instead of finishing. |
+| `confirmation_narrate.txt` | It names a single record's fields one by one: a count says nothing about values the user cannot see. |
+
 ## Advice
 
 - Prefer one `.txt` per logical block over one giant preamble: a block that can
