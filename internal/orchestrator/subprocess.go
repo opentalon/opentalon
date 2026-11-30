@@ -526,10 +526,9 @@ func (o *Orchestrator) resolveSubprocessRequest(ctx context.Context, call ToolCa
 	return req, err
 }
 
-// resolveSubprocessTools resolves each tool name the caller lists for a
-// sub-agent as load_tools resolves it (resolveVisibleTool), so it names the
-// tool by every name the agent loop calls it by, and returns the canonical
-// names subprocessTools compares. A name that is no tool the caller may use,
+// resolveSubprocessTools checks each tool name the caller lists for a
+// sub-agent as load_tools checks it (toolVisible) and returns the names
+// subprocessTools compares, each once. A name that is no tool the caller may use,
 // or _subprocess itself, fails loudly: a sub-agent without the tool its task
 // needs would only report that it could not do it.
 func (o *Orchestrator) resolveSubprocessTools(ctx context.Context, names []string) ([]string, error) {
@@ -539,11 +538,10 @@ func (o *Orchestrator) resolveSubprocessTools(ctx context.Context, names []strin
 	allowed, allowedPlugins := allowedToolsSet(ctx, o), o.resolveAllowedPlugins(ctx)
 	var resolved, unknown []string
 	for _, name := range names {
-		fqn, ok := o.resolveVisibleTool(name, allowed, allowedPlugins)
-		if plugin, _, _ := parseToolName(fqn); !ok || plugin == "_subprocess" {
+		if plugin, _, _ := parseToolName(name); !o.toolVisible(name, allowed, allowedPlugins) || plugin == "_subprocess" {
 			unknown = append(unknown, name)
-		} else if !slices.Contains(resolved, fqn) {
-			resolved = append(resolved, fqn)
+		} else if !slices.Contains(resolved, name) {
+			resolved = append(resolved, name)
 		}
 	}
 	if len(unknown) > 0 {

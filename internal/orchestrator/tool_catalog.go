@@ -62,18 +62,17 @@ func (o *Orchestrator) toolsLoadedBy(call provider.ToolCall, allowed map[string]
 	}
 	var out []string
 	for _, name := range names {
-		fqn, visible := o.resolveVisibleTool(name, allowed, allowedPlugins)
-		if !visible {
+		if !o.toolVisible(name, allowed, allowedPlugins) {
 			continue
 		}
-		plugin, action, _ := parseToolName(fqn)
+		plugin, action, _ := parseToolName(name)
 		switch a := o.resolveAction(plugin, action); {
 		case a == nil, a.AlwaysInclude && !named:
 			continue
 		case !a.AlwaysInclude:
-			out = append(out, fqn)
+			out = append(out, name)
 		}
-		out = append(out, o.companionsOf(fqn, allowed, allowedPlugins)...)
+		out = append(out, o.companionsOf(name, allowed, allowedPlugins)...)
 	}
 	return out
 }
@@ -100,7 +99,7 @@ func (o *Orchestrator) callToUnloadedTool(ctx context.Context, call ToolCall) bo
 // the native tools array sent this request (callToUnloadedTool). The call never
 // runs: its arguments were guessed from a catalog line, which carries no
 // parameters and none of the rules the tool's description states.
-//   - A tool _meta__load_tools could load for this session (resolveVisibleTool)
+//   - A tool _meta__load_tools could load for this session (toolVisible)
 //     is loaded, with its companions, by the call itself: the stored call and
 //     this answer put it into the next request's tools (loadedTools). The
 //     answer names the companions and tells the model to call the tool again,
@@ -112,15 +111,14 @@ func (o *Orchestrator) callToUnloadedTool(ctx context.Context, call ToolCall) bo
 func (o *Orchestrator) answerUnloadedCall(ctx context.Context, call ToolCall, dispatchStart time.Time) ToolResult {
 	fqn := toolFQN(call.Plugin, call.Action)
 	allowed, allowedPlugins := allowedToolsSet(ctx, o), o.resolveAllowedPlugins(ctx)
-	canonical, visible := o.resolveVisibleTool(fqn, allowed, allowedPlugins)
-	if !visible {
+	if !o.toolVisible(fqn, allowed, allowedPlugins) {
 		slog.Warn("BLOCKED LLM call to a tool not available to this session", "plugin", call.Plugin, "action", call.Action)
 		return o.emitRefusalResult(ctx, call, fmt.Sprintf("tool %q is not available", fqn), dispatchStart)
 	}
-	companions := o.companionsOf(canonical, allowed, allowedPlugins)
+	companions := o.companionsOf(fqn, allowed, allowedPlugins)
 	slog.Info("LLM called an unloaded tool: loaded it, call not run",
 		"plugin", call.Plugin, "action", call.Action, "companions", companions)
-	answer := loadOnCallAnswer(canonical, companions)
+	answer := loadOnCallAnswer(fqn, companions)
 	emit.EmitToolCallResult(ctx, o.eventSink, emit.ToolCallResultArgs{
 		CallID:    call.ID,
 		Status:    "not_run",

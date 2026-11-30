@@ -292,10 +292,9 @@ func OverridableNames() []string {
 // ApplyOverrides replaces built-in prompt defaults with values supplied from
 // config, keyed by canonical prompt name (the .txt filename without extension).
 // Every key present is applied, including an empty value — that blanks the
-// prompt, which is how a deployment removes a built-in block it does not want
-// (e.g. set "rules_scheduling" to "" where no scheduler plugin is loaded). To
-// keep a default, omit its key. Unknown keys are returned (sorted) so the caller
-// can warn about typos; applied keys are returned for logging.
+// prompt, which is how a deployment removes a built-in block it does not
+// want. To keep a default, omit its key. Unknown keys are returned (sorted) so
+// the caller can warn about typos; applied keys are returned for logging.
 //
 // It mutates package-level defaults, so call it once at startup before the
 // orchestrator serves traffic — it is not safe to run concurrently with prompt

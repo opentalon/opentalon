@@ -83,8 +83,7 @@ func TestRedactingReader(t *testing.T) {
 	}
 }
 
-// A complete line must come out without waiting for more data, so SSE events
-// are not delayed by the redaction.
+// A complete line must come out without waiting for more data.
 func TestRedactingReaderDoesNotDelayCompleteLines(t *testing.T) {
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()

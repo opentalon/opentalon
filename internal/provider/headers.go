@@ -218,8 +218,8 @@ func (t *redactingTransport) RoundTrip(req *http.Request) (*http.Response, error
 
 // redactingReader streams src with every secret replaced. It holds back only
 // a trailing part that could still turn into a secret once more data
-// arrives; header values cannot contain line breaks, so a complete line (an
-// SSE event) is never delayed.
+// arrives; header values cannot contain line breaks, so a complete line is
+// never delayed.
 type redactingReader struct {
 	src     io.ReadCloser
 	secrets []string

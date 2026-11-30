@@ -25,7 +25,7 @@ func TestRun_ContentPreparerResults(t *testing.T) {
 		{"sent to the model as written", asked, asked, "model reply"},
 		{"rewritten as text", "how many drills are lent out right now?", "how many drills are lent out right now?", "model reply"},
 		{"rewritten as JSON", `{"send_to_llm": true, "message": "drills lent out"}`, "drills lent out", "model reply"},
-		{"rewritten as JSON with fields no longer read",
+		{"rewritten as JSON with unknown fields",
 			`{"send_to_llm": true, "message": "drills lent out", "relevant_tools": ["depot__list-items"],` +
 				` "knowledge_candidates": [{"article_id": "kb_a", "content": "body", "score": 0.7}]}`,
 			"drills lent out", "model reply"},
