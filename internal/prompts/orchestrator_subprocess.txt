@@ -1,5 +1,5 @@
 ## Subprocess (sub-agent)
-You can fork a focused sub-process using `_subprocess.run` to handle sub-tasks independently.
+You can fork a focused sub-process using `_subprocess__run` to handle sub-tasks independently.
 The subprocess runs its own agent loop with its own context — it can call tools, reason through multiple steps, and return a final answer to you.
 
 USE subprocess when:
