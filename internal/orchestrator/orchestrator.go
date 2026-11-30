@@ -1856,7 +1856,7 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 		// admits a call iff its tool was in the array the model was sent:
 		// a tool loaded by an earlier call in THIS response is absent, so a
 		// call to it before its next-round schema arrives does not run.
-		ctx = withSentTools(ctx, toolArrayNames(round.req.Tools))
+		ctx = withSentNativeTools(ctx, toolArrayNames(round.req.Tools))
 		turnSpoken, rest, turnShown := takeSpoken(ctx, resp.Content)
 		resp.Content = rest
 		// Stamp the just-emitted llm_response as parent for the rest of
@@ -2160,9 +2160,9 @@ func (o *Orchestrator) buildToolDefinitions(ctx context.Context, loaded map[stri
 			// Only the native set lands in the tools array: always-include
 			// core + the tools the conversation has loaded. The rest stay in
 			// the catalog until the LLM loads them via load_tools. Same
-			// predicate the tool-load gate enforces (toolIsSent) so the array
+			// predicate the tool-load gate enforces (toolIsNative) so the array
 			// the model sees and the calls executeCall admits cannot diverge.
-			sent := toolIsSent(action, fqn, loaded)
+			sent := toolIsNative(action, fqn, loaded)
 			td := toolDefinition(fqn, action, sent)
 			td.OnDemand = !action.AlwaysInclude
 			if !sent {
@@ -4001,7 +4001,7 @@ func withAllowedPlugins(ctx context.Context, c cachedAllowedPlugins) context.Con
 // mid-turn demotion / eviction / store blip.
 type sentToolsKey struct{}
 
-func withSentTools(ctx context.Context, fqns map[string]struct{}) context.Context {
+func withSentNativeTools(ctx context.Context, fqns map[string]struct{}) context.Context {
 	return context.WithValue(ctx, sentToolsKey{}, fqns)
 }
 

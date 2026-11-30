@@ -183,7 +183,7 @@ func TestSubprocess_ClearsInheritedSentSet(t *testing.T) {
 
 	// Simulate a native parent round whose sent set does NOT contain
 	// search__query (a catalog tool the parent never loaded).
-	ctx := withSentTools(context.Background(), map[string]struct{}{"_subprocess__run": {}})
+	ctx := withSentNativeTools(context.Background(), map[string]struct{}{"_subprocess__run": {}})
 	req := subprocessRequest{Task: "search it", AllowedTools: []string{"search__query"}}
 
 	res, err := orch.runSubprocess(ctx, req, 1)

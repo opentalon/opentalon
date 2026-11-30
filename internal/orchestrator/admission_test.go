@@ -119,7 +119,7 @@ func TestExecuteCall_AdmissionRefusalEvents(t *testing.T) {
 		{"user-only action", base, ToolCall{Plugin: "p", Action: "admin"},
 			`tool_call_result error action "admin" can only be invoked by the user, not the LLM`,
 			ToolResult{Error: `action "admin" can only be invoked by the user, not the LLM`}},
-		{"tool not loaded", withSentTools(base, map[string]struct{}{"p__write": {}}),
+		{"tool not loaded", withSentNativeTools(base, map[string]struct{}{"p__write": {}}),
 			ToolCall{Plugin: "p", Action: "catalog"},
 			"tool_call_result not_run " + loadOnCallAnswer("p__catalog", nil),
 			ToolResult{Error: loadOnCallAnswer("p__catalog", nil), NotRun: true}},

@@ -481,7 +481,7 @@ func buildSubprocessSystemPrompt(req subprocessRequest) string {
 func (o *Orchestrator) subprocessScope(ctx context.Context, req subprocessRequest, depth int) (context.Context, []provider.ToolDefinition, bool) {
 	ctx, mayAsk := subprocessContext(ctx, req, depth)
 	offered, tools := o.subprocessTools(ctx, req)
-	return withSentTools(ctx, offered), tools, mayAsk
+	return withSentNativeTools(ctx, offered), tools, mayAsk
 }
 
 // An allowlist only narrows the tools the caller may use, never adds to them.

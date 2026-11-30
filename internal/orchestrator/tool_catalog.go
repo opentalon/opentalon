@@ -78,7 +78,7 @@ func (o *Orchestrator) toolsLoadedBy(call provider.ToolCall, allowed map[string]
 	return out
 }
 
-// toolIsSent reports whether an allowed action belongs to the native tools
+// toolIsNative reports whether an allowed action belongs to the native tools
 // array the model receives: the always-include core plus
 // the tools the conversation has loaded (loadedTools). It is
 // the SINGLE predicate that decides native-vs-catalog — buildToolDefinitions
@@ -92,7 +92,7 @@ func (o *Orchestrator) toolsLoadedBy(call provider.ToolCall, allowed map[string]
 // applied separately by every caller (buildToolDefinitions, renderToolCatalog,
 // and the plugin + user-only gates in executeCall), so it is deliberately NOT
 // folded in.
-func toolIsSent(action Action, fqn string, loaded map[string]bool) bool {
+func toolIsNative(action Action, fqn string, loaded map[string]bool) bool {
 	return action.AlwaysInclude || loaded[fqn]
 }
 
@@ -231,7 +231,7 @@ func (o *Orchestrator) renderToolCatalog(loaded map[string]bool, allowedPlugins 
 			// Already in the native tools array — no catalog entry needed.
 			// Same predicate buildToolDefinitions sends by, so a tool is in
 			// exactly one of the two surfaces (native array or catalog).
-			if toolIsSent(action, fqn, loaded) {
+			if toolIsNative(action, fqn, loaded) {
 				continue
 			}
 			entries = append(entries, catalogEntry{fqn: fqn, summary: firstLine(action.Description)})
