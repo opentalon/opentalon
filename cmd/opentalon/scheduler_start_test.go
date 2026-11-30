@@ -18,7 +18,6 @@ import (
 	"github.com/opentalon/opentalon/internal/state"
 )
 
-// schedulerScriptLLM answers its first rounds with one tool call each and every later one with text.
 type schedulerScriptLLM struct {
 	mu       sync.Mutex
 	call     string
@@ -166,7 +165,7 @@ func TestStartScheduler_SwitchOffersToolsAndRulesAndStaticJobsFireEitherWay(t *t
 
 func TestStartScheduler_StoredReminderSurvivesTheStartAndRunsAfterwards(t *testing.T) {
 	dataDir := t.TempDir()
-	at := time.Now().Add(time.Second).UTC().Format(time.RFC3339)
+	at := time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano)
 	writeStore(t, dataDir, fmt.Sprintf(`- name: remind-u
   at: %q
   action: reminder__say

@@ -575,7 +575,6 @@ func TestRegistryDispatchEditsChannelGetsOneSend(t *testing.T) {
 	}
 }
 
-// replyRunner answers every turn with the same reply.
 type replyRunner string
 
 func (r replyRunner) Run(context.Context, string, string, ...pkg.FileAttachment) (string, string, map[string]string, error) {
