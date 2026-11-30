@@ -2,6 +2,7 @@ package prompts
 
 import (
 	"encoding/hex"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -119,5 +120,19 @@ func TestPromptSettersCoverAllEmbedded(t *testing.T) {
 		if _, err := promptFS.ReadFile(name + ".txt"); err != nil {
 			t.Errorf("promptSetters has %q but no %s.txt is embedded", name, name)
 		}
+	}
+}
+
+func TestMissingPlaceholders(t *testing.T) {
+	missing := MissingPlaceholders(map[string]string{
+		"tool_call_repair_request":   "Fix {{tool}}: {{error}}",
+		"orchestrator_output_format": "Answer in {{format}}.",
+		"confirmation_hint":          "",
+		"orchestrator_preamble":      "a prompt without placeholders",
+		"zzz_typo":                   "an unknown name",
+	})
+	want := map[string][]string{"tool_call_repair_request": {"{{args}}"}}
+	if !reflect.DeepEqual(missing, want) {
+		t.Errorf("missing = %v, want %v", missing, want)
 	}
 }

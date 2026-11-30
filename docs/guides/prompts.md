@@ -48,6 +48,13 @@ empty or contain `%`. `confirmation_subagent_task.txt` holds `{{task}}`, which
 `{{tool}}`, `{{args}}` and `{{error}}`, and `tool_call_repair_approved.txt`
 holds `{{prompt}}`.
 
+An override that leaves out a placeholder of the built-in prompt is applied as
+written, so the value the placeholder carries is left out of the prompt: an
+`orchestrator_output_format` without `{{format}}` no longer names the channel's
+format. Startup logs a warning that names each such override and the
+placeholders it lacks (`MissingPlaceholders`); an empty override, which removes
+the prompt, is not reported.
+
 ## A prompt edit is a behaviour change
 
 `Hash()` is the sha256 of every embedded `.txt`, sorted by filename, including

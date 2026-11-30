@@ -5,6 +5,8 @@ import (
 	"embed"
 	"encoding/hex"
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -312,4 +314,24 @@ func ApplyOverrides(overrides map[string]string) (applied, unknown []string) {
 	sort.Strings(applied)
 	sort.Strings(unknown)
 	return applied, unknown
+}
+
+var placeholderPattern = regexp.MustCompile(`\{\{[a-z_]+\}\}`)
+
+func MissingPlaceholders(overrides map[string]string) map[string][]string {
+	missing := map[string][]string{}
+	for name, text := range overrides {
+		builtIn, err := promptFS.ReadFile(name + ".txt")
+		if err != nil || text == "" {
+			continue
+		}
+		placeholders := placeholderPattern.FindAllString(string(builtIn), -1)
+		sort.Strings(placeholders)
+		for _, placeholder := range slices.Compact(placeholders) {
+			if !strings.Contains(text, placeholder) {
+				missing[name] = append(missing[name], placeholder)
+			}
+		}
+	}
+	return missing
 }

@@ -774,6 +774,9 @@ func main() {
 		if len(unknown) > 0 {
 			slog.Warn("ignoring unknown prompt override keys", "keys", unknown, "valid", prompts.OverridableNames())
 		}
+		if missing := prompts.MissingPlaceholders(cfg.Orchestrator.PromptOverrides); len(missing) > 0 {
+			slog.Warn("prompt overrides lack placeholders of the built-in prompt, so the values they carry are left out", "missing", missing)
+		}
 	}
 
 	// Escalation reuses the usage store to pre-check a background turn against
