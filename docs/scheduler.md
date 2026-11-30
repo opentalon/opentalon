@@ -51,7 +51,7 @@ A job whose action names a tool that is not registered stays registered; the mis
 
 ## Dynamic jobs via conversation
 
-`chat_tools: true` registers the `scheduler` and `reminder` tools and adds the scheduling rules to the prompt. It is off by default: the LLM is then offered neither tool, and the scheduler runs its static and stored jobs only. A job whose action is `reminder__say` runs only with `chat_tools: true`, since that registers the `reminder` tool.
+`chat_tools: true` offers the `scheduler` and `reminder` tools to the LLM and adds the scheduling rules to the prompt. It is off by default: the LLM is then offered neither tool, and the scheduler runs its static and stored jobs only. A stored reminder (a job whose action is `reminder__say`) is delivered either way: the `reminder` tool is always registered, and without `chat_tools` the LLM can neither see nor call it.
 
 Users can then create jobs by talking to the LLM:
 

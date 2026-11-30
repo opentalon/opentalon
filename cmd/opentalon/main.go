@@ -1264,9 +1264,10 @@ func seedBootstrapGroupPlugins(ctx context.Context, gps *store.GroupPluginStore,
 }
 
 // startScheduler starts the scheduler with the enabled static jobs and the
-// stored dynamic ones. With chat_tools on it then registers the scheduler and
-// reminder tools; a stored job is registered by its action's form alone, so it
-// does not wait for its tool.
+// stored dynamic ones, then registers the reminder tool, which delivers a
+// stored reminder. With chat_tools on it also registers the scheduler tool and
+// offers the reminder tool to the LLM. A stored job is registered by its
+// action's form alone, so it does not wait for its tool.
 func startScheduler(cfg config.SchedulerConfig, runner scheduler.ActionRunner, notifier scheduler.Notifier,
 	dataDir string, tools *orchestrator.ToolRegistry) (*scheduler.Scheduler, error) {
 	sched := scheduler.NewWithPolicy(runner, notifier, dataDir, cfg.Approvers, cfg.MaxJobsPerUser)
@@ -1288,14 +1289,13 @@ func startScheduler(cfg config.SchedulerConfig, runner scheduler.ActionRunner, n
 	if err := sched.Start(staticJobs); err != nil {
 		return nil, err
 	}
-	if !cfg.ChatTools {
-		return sched, nil
+	if cfg.ChatTools {
+		schedTool := scheduler.NewSchedulerTool(sched)
+		if err := tools.Register(schedTool.Capability(), schedTool); err != nil {
+			slog.Warn("register scheduler tool failed", "error", err)
+		}
 	}
-	schedTool := scheduler.NewSchedulerTool(sched)
-	if err := tools.Register(schedTool.Capability(), schedTool); err != nil {
-		slog.Warn("register scheduler tool failed", "error", err)
-	}
-	if err := tools.Register(reminder.Capability(), reminder.NewTool()); err != nil {
+	if err := tools.Register(reminder.Capability(cfg.ChatTools), reminder.NewTool()); err != nil {
 		slog.Warn("register reminder tool failed", "error", err)
 	}
 	return sched, nil

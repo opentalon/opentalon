@@ -163,10 +163,20 @@ func TestStartScheduler_SwitchOffersToolsAndRulesAndStaticJobsFireEitherWay(t *t
 	}
 }
 
-func TestStartScheduler_StoredReminderSurvivesTheStartAndRunsAfterwards(t *testing.T) {
-	dataDir := t.TempDir()
-	at := time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano)
-	writeStore(t, dataDir, fmt.Sprintf(`- name: remind-u
+// A stored reminder is delivered whatever the switch says; without the switch the model can neither see nor call the tool.
+func TestStartScheduler_StoredReminderRunsAfterTheStartWhateverTheSwitch(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		key  string
+		on   bool
+	}{
+		{"switch on", "  chat_tools: true\n", true},
+		{"switch off", "  chat_tools: false\n", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			at := time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano)
+			writeStore(t, dataDir, fmt.Sprintf(`- name: remind-u
   at: %q
   action: reminder__say
   args:
@@ -176,17 +186,40 @@ func TestStartScheduler_StoredReminderSurvivesTheStartAndRunsAfterwards(t *testi
   source: dynamic
   created_by: u
 `, at))
-	reg := orchestrator.NewToolRegistry()
-	notifier := &recordingNotifier{}
-	if _, err := startSchedulerFromConfig(t, "scheduler:\n  chat_tools: true\n", &schedulerScriptLLM{}, reg, notifier, dataDir); err != nil {
-		t.Fatal(err)
-	}
-	if !reg.HasAction("reminder", "say") {
-		t.Fatal("the reminder tool is not registered after the start")
-	}
-	waitFor(t, "the stored reminder to run", func() bool { return len(notifier.snapshot()) > 0 })
-	if got, want := notifier.snapshot(), []sentNotification{{"chat", "conv-1", "stretch your legs"}}; fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("notified %v, want %v", got, want)
+			reg := orchestrator.NewToolRegistry()
+			notifier := &recordingNotifier{}
+			llm := &schedulerScriptLLM{call: "reminder__say", rounds: 1}
+			orch, err := startSchedulerFromConfig(t, "scheduler:\n"+tt.key, llm, reg, notifier, dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reg.HasAction("reminder", "say") {
+				t.Fatal("the reminder tool is not registered after the start")
+			}
+			if _, err := orch.Run(context.Background(), "s1", "remind me to stretch"); err != nil {
+				t.Fatal(err)
+			}
+			first := llm.requests[0]
+			var offered []string
+			for _, tool := range append(append([]provider.ToolDefinition(nil), first.Tools...), first.LoadableTools...) {
+				offered = append(offered, tool.Name)
+			}
+			if got := strings.Contains(strings.Join(offered, " "), "reminder__say"); got != tt.on {
+				t.Errorf("reminder__say offered to the model: %v, want %v (offered: %v)", got, tt.on, offered)
+			}
+			if got := strings.Contains(first.Messages[0].Content, "## reminder"); got != tt.on {
+				t.Errorf("the reminder tool in the system prompt: %v, want %v", got, tt.on)
+			}
+			msgs := llm.requests[1].Messages
+			refusal := `action "say" can only be invoked by the user, not the LLM`
+			if got := strings.Contains(msgs[len(msgs)-1].Content, refusal); got == tt.on {
+				t.Errorf("the model's reminder__say call refused: %v, want %v (result: %q)", got, !tt.on, msgs[len(msgs)-1].Content)
+			}
+			waitFor(t, "the stored reminder to run", func() bool { return len(notifier.snapshot()) > 0 })
+			if got, want := notifier.snapshot(), []sentNotification{{"chat", "conv-1", "stretch your legs"}}; fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Errorf("notified %v, want %v", got, want)
+			}
+		})
 	}
 }
 
