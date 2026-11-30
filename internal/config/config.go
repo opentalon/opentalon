@@ -1243,6 +1243,13 @@ func validateToolCalling(cfg *Config) error {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	for _, id := range ids {
+		for i, m := range cfg.Models.Providers[id].Models {
+			if m.ID == "" {
+				return fmt.Errorf("models.providers.%s.models[%d]: id is empty; every model entry needs one", id, i)
+			}
+		}
+	}
 	if err := validateRoutingRef(cfg, ids, "routing.primary", cfg.Routing.Primary); err != nil {
 		return err
 	}

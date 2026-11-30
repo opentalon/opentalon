@@ -1965,6 +1965,24 @@ func TestParseRefusesModelsWithoutNativeToolCalling(t *testing.T) {
 			"  primary: p/a\n  fallbacks: [q]",
 			""},
 	}
+	for _, entry := range []struct{ name, yaml string }{
+		{"an omitted id", "- features: [tools]"},
+		{`id: ""`, `- id: ""` + tools},
+	} {
+		noID := "\n    q:\n      models:\n        " + entry.yaml
+		cases = append(cases,
+			struct{ name, providers, routing, wantErr string }{
+				"a provider-only primary over an entry with " + entry.name, strings.TrimPrefix(noID, "\n"), "  primary: q",
+				`models.providers.q.models[0]: id is empty`},
+			struct{ name, providers, routing, wantErr string }{
+				"an empty primary over an entry with " + entry.name, strings.TrimPrefix(noID, "\n"), "",
+				`models.providers.q.models[0]: id is empty`},
+			struct{ name, providers, routing, wantErr string }{
+				"a provider-only fallback over an entry with " + entry.name, "    p:\n      models:\n        - id: a" + tools + noID,
+				"  primary: p/a\n  fallbacks: [q]",
+				`models.providers.q.models[0]: id is empty`},
+		)
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			yaml := "models:\n  providers:\n" + tc.providers + "\n"
