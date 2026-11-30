@@ -8,12 +8,7 @@ import (
 	"github.com/opentalon/opentalon/internal/state"
 )
 
-// A content preparer plugin answers a turn in one of three ways: the message
-// goes to the model, as written or rewritten; the preparer's message is the
-// reply and the model is not asked; or its invoke steps run
-// (TestPreparerReturnsInvokeSingle, TestPreparerReturnsInvokeArray). The
-// preparer gets the user's message as its only argument, also when the session
-// has history.
+// A content preparer's answer sends the message to the model, as written or rewritten, or is the reply itself.
 func TestRun_ContentPreparerResults(t *testing.T) {
 	const asked = "how many drills are lent out?"
 	cases := []struct {

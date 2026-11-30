@@ -1263,11 +1263,7 @@ func seedBootstrapGroupPlugins(ctx context.Context, gps *store.GroupPluginStore,
 	}
 }
 
-// startScheduler starts the scheduler with the enabled static jobs and the
-// stored dynamic ones, then registers the reminder tool, which delivers a
-// stored reminder. With chat_tools on it also registers the scheduler tool and
-// offers the reminder tool to the LLM. A stored job is registered by its
-// action's form alone, so it does not wait for its tool.
+// A stored reminder needs the reminder tool, so it is always registered; chat_tools decides whether the LLM is offered it.
 func startScheduler(cfg config.SchedulerConfig, runner scheduler.ActionRunner, notifier scheduler.Notifier,
 	dataDir string, tools *orchestrator.ToolRegistry) (*scheduler.Scheduler, error) {
 	sched := scheduler.NewWithPolicy(runner, notifier, dataDir, cfg.Approvers, cfg.MaxJobsPerUser)

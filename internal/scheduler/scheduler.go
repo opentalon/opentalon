@@ -212,9 +212,7 @@ func (s *Scheduler) countUserJobs(userID string) int {
 }
 
 // Start loads static jobs and persisted dynamic jobs, then launches goroutines.
-// A static or stored job whose action is not in the plugin__action form stops
-// the start before any job is registered, and the store stays as it is. A
-// store that cannot be written after the start dropped a job also stops it.
+// Every action is checked before any job is registered: registering first would prune a refused stored job from the store.
 func (s *Scheduler) Start(staticJobs []Job) error {
 	for _, j := range staticJobs {
 		if _, _, err := j.parseAction(); err != nil {

@@ -18,8 +18,7 @@ type Tool struct{}
 
 func NewTool() *Tool { return &Tool{} }
 
-// Capability describes the reminder tool. When it is not offered to the LLM
-// its action is user-only, and the scheduler still runs it for a stored reminder.
+// Not offered to the LLM, the action is user-only: the scheduler still runs it for a stored reminder.
 func Capability(offeredToLLM bool) orchestrator.PluginCapability {
 	return orchestrator.PluginCapability{
 		Name:        ToolName,

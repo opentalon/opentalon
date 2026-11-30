@@ -12,8 +12,6 @@ type RulesConfig struct {
 	builtin int // the leading rules that are not the operator's
 }
 
-// NewRulesConfig puts the default rules first, then the scheduling rules when
-// scheduling is set, then the operator's custom rules.
 func NewRulesConfig(customRules []string, scheduling bool) *RulesConfig {
 	rules := make([]string, 0, len(prompts.DefaultRules)+len(prompts.SchedulingRules)+len(customRules))
 	rules = append(rules, prompts.DefaultRules...)

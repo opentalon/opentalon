@@ -581,10 +581,7 @@ func (r replyRunner) Run(context.Context, string, string, ...pkg.FileAttachment)
 	return string(r), "", nil, nil
 }
 
-// A YAML channel that declares edits and whose spec still carries
-// outbound.update or outbound.send_store_id loads through the channel manager,
-// and a turn's reply reaches its send endpoint whole, in one call; nothing goes
-// to the update endpoint.
+// A YAML channel whose spec still carries outbound.update or outbound.send_store_id gets the reply whole, in one send.
 func TestYAMLEditsChannelGetsTheFullReplyInOneSend(t *testing.T) {
 	const reply = "Three items are below their minimum quantity. The first is the drill, the second the ladder, " +
 		"the third the safety helmet, and all three were last counted a month ago."

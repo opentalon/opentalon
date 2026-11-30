@@ -1756,8 +1756,7 @@ func TestParseModelFeatures(t *testing.T) {
 	}
 }
 
-// A model entry that names streaming or images next to tools loads: features
-// is a free list, and only tools is read.
+// features is a free list of which only tools is read, so an entry naming streaming or images loads.
 func TestLoadModelFeaturesNamingStreamingOrImages(t *testing.T) {
 	cases := []struct {
 		name     string

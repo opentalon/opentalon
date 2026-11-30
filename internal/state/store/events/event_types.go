@@ -225,8 +225,7 @@ type ToolRef struct {
 	DescSHA256 string `json:"desc_sha256"`
 }
 
-// Version 2: preparer_decision_id, injected_knowledge, tool_tier1_count and
-// tool_tier3_count removed; version 1 rows may carry them.
+// Version 2 drops preparer_decision_id, injected_knowledge, tool_tier1_count and tool_tier3_count; version 1 rows may carry them.
 const TurnStartVersion = 2
 
 // UserMessagePayload — exact user input as the orchestrator received it.

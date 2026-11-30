@@ -303,9 +303,7 @@ type PluginBundleEntry struct {
 }
 
 type SchedulerConfig struct {
-	// ChatTools offers the scheduler and reminder tools to the LLM and adds
-	// the scheduling rules to the prompt. Default false; the scheduler runs
-	// its jobs either way.
+	// ChatTools offers the scheduler and reminder tools and the scheduling rules to the LLM; jobs run either way.
 	ChatTools      bool        `yaml:"chat_tools,omitempty"`
 	Jobs           []JobConfig `yaml:"jobs"`
 	Approvers      []string    `yaml:"approvers,omitempty"`
