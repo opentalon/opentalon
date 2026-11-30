@@ -1154,7 +1154,7 @@ func toolCallDebugView(calls []ToolCall, results []ToolResult) string {
 		} else if r.Content != "" {
 			preview := r.Content
 			if len(preview) > 500 {
-				preview = preview[:500] + "..."
+				preview = cutUTF8(preview, 500) + "..."
 			}
 			parts = append(parts, "[result] "+preview)
 		}

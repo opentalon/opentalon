@@ -1855,6 +1855,14 @@ func TestShowToolCallsPrependsInputForDisplay(t *testing.T) {
 	}
 }
 
+func TestToolCallDebugViewCutsALongResultBetweenCharacters(t *testing.T) {
+	kept := strings.Repeat("a", 499)
+	view := toolCallDebugView(nil, []ToolResult{{Content: kept + "é" + strings.Repeat("b", 20)}})
+	if want := "[result] " + kept + "..."; view != want {
+		t.Errorf("view = %q, want %q", view, want)
+	}
+}
+
 func TestShowToolCallsDisabledDoesNotPrepend(t *testing.T) {
 	for _, mode := range []string{"", "true"} {
 		t.Run("show_tool_calls="+mode, func(t *testing.T) {
