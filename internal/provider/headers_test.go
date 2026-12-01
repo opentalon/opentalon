@@ -38,8 +38,8 @@ func newHeaderServer(t *testing.T) *headerServer {
 		hs.reqs = append(hs.reqs, capturedRequest{header: r.Header.Clone(), body: body})
 		hs.mu.Unlock()
 
-		switch {
-		case r.URL.Path == anthropicMessagesPath:
+		switch r.URL.Path {
+		case anthropicMessagesPath:
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"id":"msg_1","model":"claude-test","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`)
 		default:

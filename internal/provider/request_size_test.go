@@ -184,8 +184,8 @@ func sizeTestServer(t *testing.T, bodies *[][]byte) *httptest.Server {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		*bodies = append(*bodies, body)
-		switch {
-		case r.URL.Path == anthropicMessagesPath:
+		switch r.URL.Path {
+		case anthropicMessagesPath:
 			_, _ = io.WriteString(w, `{"id":"r1","model":"m","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`)
 		default:
 			_, _ = io.WriteString(w, `{"id":"c1","model":"m","choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
