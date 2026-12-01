@@ -303,6 +303,8 @@ type PluginBundleEntry struct {
 }
 
 type SchedulerConfig struct {
+	// ChatTools offers the scheduler and reminder tools and the scheduling rules to the LLM; jobs run either way.
+	ChatTools      bool        `yaml:"chat_tools,omitempty"`
 	Jobs           []JobConfig `yaml:"jobs"`
 	Approvers      []string    `yaml:"approvers,omitempty"`
 	MaxJobsPerUser int         `yaml:"max_jobs_per_user,omitempty"`
@@ -425,7 +427,7 @@ type SubprocessOrchestratorConfig struct {
 	MaxDepth       int    `yaml:"max_depth,omitempty"`       // max nesting depth; default 2, hard cap 3
 	MaxIterations  int    `yaml:"max_iterations,omitempty"`  // default iterations per child; default 5, hard cap 10
 	DefaultTimeout string `yaml:"default_timeout,omitempty"` // Go duration; default "60s"
-	MaxParallel    int    `yaml:"max_parallel,omitempty"`    // max concurrent children in _subprocess.parallel; default 4, hard cap 8
+	MaxParallel    int    `yaml:"max_parallel,omitempty"`    // max concurrent children in _subprocess__parallel; default 4, hard cap 8
 }
 
 // EscalationOrchestratorConfig enables the background-trigger turn entrypoint

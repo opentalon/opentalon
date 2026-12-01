@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/opentalon/opentalon/internal/actor"
+	"github.com/opentalon/opentalon/internal/prompts"
+	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 )
 
@@ -159,6 +161,45 @@ func TestExecuteCall_ModelCallRunsOnlyUnderTheRegisteredName(t *testing.T) {
 			}
 			if ran := exec.snapshot(); len(ran) != 0 {
 				t.Errorf("a model call under another spelling must not run, ran %+v", ran)
+			}
+		})
+	}
+}
+
+func TestRun_ModelCallRunsUnderTheCanonicalNameOnly(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		wantResult string
+	}{
+		{readServer + "__" + readAction, "ok"},
+		{readServer + "." + readAction, "error: " + prompts.OrchestratorWrongToolName},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			exec := &recordingExecutor{}
+			reg := NewToolRegistry()
+			if err := reg.Register(PluginCapability{Name: readServer, Actions: []Action{
+				alwaysIncluded(Action{Name: readAction, Description: "List persons.", ReadOnly: true}),
+			}}, exec); err != nil {
+				t.Fatal(err)
+			}
+			sessions := state.NewSessionStore("")
+			sessions.Create(state.SessionParams{ID: "s1"})
+			llm := &scriptedLLM{rounds: []provider.CompletionResponse{callOf("c1", tt.name, map[string]string{})}}
+			orch := NewWithRules(llm, reg, state.NewMemoryStore(""), sessions, OrchestratorOpts{})
+			if _, err := orch.Run(context.Background(), "s1", "list the persons"); err != nil {
+				t.Fatal(err)
+			}
+			ran := exec.snapshot()
+			if wantRuns := tt.wantResult == "ok"; wantRuns != (len(ran) == 1) || len(ran) > 1 {
+				t.Errorf("a model call of %q ran %+v; want it to run: %v", tt.name, ran, wantRuns)
+			}
+			if len(llm.requests) != 2 {
+				t.Fatalf("got %d LLM requests, want 2 (the call, then its result)", len(llm.requests))
+			}
+			msgs := llm.requests[1].Messages
+			if result := msgs[len(msgs)-1]; result.Role != provider.RoleTool || result.Content != tt.wantResult {
+				t.Errorf("a model call of %q got the %s message %q; want the tool result %q",
+					tt.name, result.Role, result.Content, tt.wantResult)
 			}
 		})
 	}

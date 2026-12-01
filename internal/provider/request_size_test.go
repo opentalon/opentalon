@@ -173,20 +173,6 @@ func sizeTestPaths() []sizeTestPath {
 			_, err := NewOpenAIProvider("openai", url, "key", nil, WithOpenAISessionEventSink(sink)).Complete(context.Background(), req)
 			return err
 		}},
-		{"openai stream", "Catalog.\n", "", func(url string, sink *recordingEventSink, req *CompletionRequest) error {
-			stream, err := NewOpenAIProvider("openai", url, "key", nil, WithOpenAISessionEventSink(sink)).
-				Stream(context.Background(), req)
-			if err != nil {
-				return err
-			}
-			for {
-				chunk, err := stream.Recv()
-				if err != nil || chunk.Done {
-					_ = stream.Close()
-					return err
-				}
-			}
-		}},
 		{"anthropic", "Catalog.\n", "\n\n", anthropic(nil)},
 		{"anthropic inline_tools prompt cache", "Inline catalog.\n", "",
 			anthropic([]Feature{FeatureTools, FeatureInlineTools}, WithAnthropicPromptCache(true))},
@@ -198,12 +184,9 @@ func sizeTestServer(t *testing.T, bodies *[][]byte) *httptest.Server {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		*bodies = append(*bodies, body)
-		switch {
-		case r.URL.Path == anthropicMessagesPath:
+		switch r.URL.Path {
+		case anthropicMessagesPath:
 			_, _ = io.WriteString(w, `{"id":"r1","model":"m","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`)
-		case strings.Contains(string(body), `"stream":true`):
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w, streamResponse([]string{"ok"}, "stop", true))
 		default:
 			_, _ = io.WriteString(w, `{"id":"c1","model":"m","choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
 		}

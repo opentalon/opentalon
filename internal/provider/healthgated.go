@@ -181,39 +181,6 @@ func (h *healthGatedProvider) Complete(ctx context.Context, req *CompletionReque
 	return nil, lastErr
 }
 
-func (h *healthGatedProvider) Stream(ctx context.Context, req *CompletionRequest) (ResponseStream, error) {
-	var lastErr error
-	primaryFailed := false
-	for _, idx := range h.order() {
-		e := h.entries[idx]
-		cp := *req
-		cp.Model = h.modelFor(e, req.Model)
-		cp.Stream = true
-		stream, err := e.Prov.Stream(ctx, &cp)
-		if err == nil {
-			h.emitSwitch(ctx, req.Model, idx, cp.Model, primaryFailed)
-			return stream, nil
-		}
-		// Same reasoning as Complete: an oversized prompt is ours, not the
-		// endpoint's, and the next endpoint refuses it identically.
-		if IsContextOverflow(err) {
-			h.log.Warn("llm stream request rejected as too long; not probing further endpoints",
-				"provider", e.Prov.ID(), "model", e.Model, "error", err)
-			return nil, err
-		}
-		lastErr = err
-		if idx == 0 {
-			primaryFailed = true
-			h.tripPreferred()
-		}
-		if len(h.entries) > 1 {
-			h.log.Warn("llm provider stream failed; trying next endpoint",
-				"provider", e.Prov.ID(), "model", e.Model, "error", err)
-		}
-	}
-	return nil, lastErr
-}
-
 func (h *healthGatedProvider) emitSwitch(ctx context.Context, requested string, served int, servedModel string, primaryFailed bool) {
 	if served == 0 {
 		return

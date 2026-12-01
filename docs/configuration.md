@@ -110,8 +110,8 @@ models:
 
 How they behave:
 
-- They are sent with every request to that provider, streaming or not, and
-  with its health check: the routing health check (`routing.health`) when
+- They are sent with every request to that provider and with its health
+  check: the routing health check (`routing.health`) when
   the provider is the primary, the probe after a failure when a profile
   selected it (see [Model from the profile](#model-from-the-profile)).
 - Values support `${ENV_VAR}` like the rest of the config. As everywhere
@@ -153,7 +153,7 @@ Header values are treated like API keys:
 - If the endpoint echoes a value back (for example
   `invalid token: <value>`), every occurrence in the response is replaced
   with `[redacted]` before OpenTalon logs, records or returns it. This covers
-  error replies, replies that are retried, and streamed replies. For a value
+  error replies and replies that are retried. For a value
   of the form `Bearer <token>`, `Basic <token>` or `Token <token>`, the token
   on its own is replaced too. Values shorter than 8 characters are not
   replaced, because they are too short to be credentials and replacing them
@@ -174,8 +174,7 @@ Known limits:
 - Treat header values exactly like `api_key`: as secrets. Replacing them in
   replies is a safety net for an endpoint that echoes the exact value, not
   a guarantee. A value that comes back encoded (for example `&` written as
-  `\u0026` in JSON), or split across two parts of a streamed reply, is not
-  recognised.
+  `\u0026` in JSON) is not recognised.
 - A YAML syntax error found before OpenTalon reads the `headers` map (for
   example an unquoted value that starts with `*`) can quote the text in the
   error, just as for `api_key`. Put values in quotes, as in the example
@@ -192,16 +191,14 @@ models:
       timeout: 45s
 ```
 
-- `timeout` is the longest one call to the provider that does not stream
-  may take, its retries and their waits included. Without it such a call
-  has 120 seconds. A streamed call (`openai-completions` only) is not bounded
-  by it.
+- `timeout` is the longest one call to the provider may take, its retries
+  and their waits included. Without it a call has 120 seconds.
 - It takes a Go duration above 0, such as `45s` or `1m30s`. A `timeout`
   without a value, `null`, `~`, `""`, `0`, a negative duration or a number
   without a unit stops the start with an error naming the key.
-- A call that does not stream and reaches it fails like a provider that
-  cannot be reached: the primary of a failover chain hands the request to
-  its fallbacks, a model from the profile to the default chain.
+- A call that reaches it fails like a provider that cannot be reached: the
+  primary of a failover chain hands the request to its fallbacks, a model
+  from the profile to the default chain.
 - Retries count against it. By default a call answered 429, 500, 502, 503
   or 504, or failing on the way, is tried up to 4 times with at most 30
   seconds of waiting; `retry: {max_attempts: 1}` makes one attempt.
@@ -579,8 +576,6 @@ provider does not have to be part of `routing`:
   model without `inline_tools` gets every loaded tool in a flat `tools` array
   and the catalog of the tools not loaded. A turn's `reasoning_effort` still
   replaces the model's effort.
-- A provider that cannot stream (`anthropic-messages`) answers a round that
-  would stream with its non-streaming call.
 - The usage row names the model that answered the run's first round, and each
   round's cost comes from the price list of the provider that served it,
   cache prices included. The row counts the chat loop's rounds only. Every
@@ -625,8 +620,6 @@ While a provider is marked unhealthy:
   account may spend. When the probes answer but every call is refused, each
   return costs one refused call, and the default chain answers every
   request.
-- A provider that cannot stream (`anthropic-messages`) is not marked for it;
-  its non-streaming call serves the round.
 
 ## API Keys & Secrets
 
@@ -800,8 +793,8 @@ orchestrator:
 ```
 
 - `callback_timeout` caps one non-streaming plugin action: a tool call from the LLM, or a plugin's callback into the host (`RunAction`), including a decider's `decide`. A decider's HTTP request has no timeout of its own, so `callback_timeout` is its only cut, retries included. Unset, zero or invalid keeps 30s.
-- `_subprocess.run` and `_subprocess.parallel` get the larger of `callback_timeout` and `subprocess.default_timeout × ceil(tasks / max_parallel) + 10s` (`tasks` = 1 for `run`), so a callback is not cut before its sub-agents can finish.
-- `_subprocess.run` and `_subprocess.parallel` ask the user nothing; each call a sub-agent makes asks for approval as a main-loop call does. In the chat loop such a call pauses the sub-agent, and the turn ends with a question that names its task. An approval runs the call and the sub-agent goes on, also on another pod; the wait does not count against `subprocess.default_timeout`. The children of a parallel call that need no approval run to their end, and those that wait are asked about one per turn. A rejection, or a reply that is neither yes nor no, stops every waiting child, and the `_subprocess` call's result lists the calls that ran and the answers of the children that finished. A sub-agent started anywhere else (a plugin callback, the scheduler, the exec dispatcher) gets such a call refused.
+- `_subprocess__run` and `_subprocess__parallel` get the larger of `callback_timeout` and `subprocess.default_timeout × ceil(tasks / max_parallel) + 10s` (`tasks` = 1 for `run`), so a callback is not cut before its sub-agents can finish.
+- `_subprocess__run` and `_subprocess__parallel` ask the user nothing; each call a sub-agent makes asks for approval as a main-loop call does. In the chat loop such a call pauses the sub-agent, and the turn ends with a question that names its task. An approval runs the call and the sub-agent goes on, also on another pod; the wait does not count against `subprocess.default_timeout`. The children of a parallel call that need no approval run to their end, and those that wait are asked about one per turn. A rejection, or a reply that is neither yes nor no, stops every waiting child, and the `_subprocess` call's result lists the calls that ran and the answers of the children that finished. A sub-agent started anywhere else (a plugin callback, the scheduler, the exec dispatcher) gets such a call refused.
 - A waiting sub-agent is stored in the session with every child of its call, up to 1 MiB; one the session cannot store asks nothing, and its `_subprocess` call gets the stopped-call result. On a resume the approved call runs once, without repair; the next waiting child's call is decided again, its check included, before it is asked about; and every sub-agent offers the tools the caller's profile permits at that moment.
 - An action on a plugin's external gateway (`grpc_port`) has no host deadline of its own; it runs until the caller's gRPC deadline. Callbacks it makes get the deadlines above.
 - `max_response_bytes` caps `Content`, `Error` and `StructuredContent` of each plugin result handled by the orchestrator. Text over the cap is truncated with a notice. Structured content over the cap is dropped and the result becomes an error naming its size and the limit, so a caller never gets truncated JSON. Results returned to an external gateway caller are not capped. Unset, zero or negative keeps 65536.

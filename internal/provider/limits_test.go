@@ -15,36 +15,19 @@ const (
 		`"usage":{"prompt_tokens":10,"completion_tokens":1}}`
 )
 
-func replyServer(t *testing.T, body string, stream bool) *httptest.Server {
+func replyServer(t *testing.T, body string) *httptest.Server {
 	t.Helper()
-	if stream {
-		body = streamResponse([]string{"ok"}, "stop", true)
-	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if stream {
-			w.Header().Set("Content-Type", "text/event-stream")
-		}
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(server.Close)
 	return server
 }
 
-func call(t *testing.T, p Provider, stream bool) {
+func call(t *testing.T, p Provider) {
 	t.Helper()
 	req := &CompletionRequest{Model: "m", Messages: []Message{{Role: RoleUser, Content: "Hi"}}}
-	if !stream {
-		if _, err := p.Complete(context.Background(), req); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	s, err := p.Stream(context.Background(), req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	drainStream(t, s)
-	if err := s.Close(); err != nil {
+	if _, err := p.Complete(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -70,20 +53,16 @@ func assertLimits(t *testing.T, sink *recordingEventSink, want Limits) {
 
 func TestLLMResponseCarriesTheAnsweringModelsLimits(t *testing.T) {
 	transports := []struct {
-		name   string
-		build  func(url string, sink *recordingEventSink, m ModelInfo) Provider
-		reply  string
-		stream bool
+		name  string
+		build func(url string, sink *recordingEventSink, m ModelInfo) Provider
+		reply string
 	}{
 		{"anthropic", func(url string, sink *recordingEventSink, m ModelInfo) Provider {
 			return NewAnthropicProvider("anthropic", url, "key", []ModelInfo{m}, WithAnthropicSessionEventSink(sink))
-		}, anthropicReply, false},
+		}, anthropicReply},
 		{"openai", func(url string, sink *recordingEventSink, m ModelInfo) Provider {
 			return NewOpenAIProvider("openai", url, "key", []ModelInfo{m}, WithOpenAISessionEventSink(sink))
-		}, openAIReply, false},
-		{"openai stream", func(url string, sink *recordingEventSink, m ModelInfo) Provider {
-			return NewOpenAIProvider("openai", url, "key", []ModelInfo{m}, WithOpenAISessionEventSink(sink))
-		}, "", true},
+		}, openAIReply},
 	}
 	models := []struct {
 		name  string
@@ -98,7 +77,7 @@ func TestLLMResponseCarriesTheAnsweringModelsLimits(t *testing.T) {
 		for _, m := range models {
 			t.Run(tr.name+"/"+m.name, func(t *testing.T) {
 				sink := &recordingEventSink{}
-				call(t, tr.build(replyServer(t, tr.reply, tr.stream).URL, sink, m.model), tr.stream)
+				call(t, tr.build(replyServer(t, tr.reply).URL, sink, m.model))
 				assertLimits(t, sink, m.want)
 			})
 		}
@@ -108,14 +87,14 @@ func TestLLMResponseCarriesTheAnsweringModelsLimits(t *testing.T) {
 func TestLLMResponseOfAFallbackCarriesTheFallbacksLimits(t *testing.T) {
 	sink := &recordingEventSink{}
 	primary := &fakeProvider{id: "primary", model: "m", failNext: true, window: 262144}
-	fallback := NewAnthropicProvider("anthropic", replyServer(t, anthropicReply, false).URL, "key",
+	fallback := NewAnthropicProvider("anthropic", replyServer(t, anthropicReply).URL, "key",
 		[]ModelInfo{{ID: "claude-x", ContextWindow: 131072, MaxTokens: 16384}}, WithAnthropicSessionEventSink(sink))
 	hg := NewHealthGatedProvider(context.Background(), []ProviderEntry{
 		{Prov: primary, Model: "m"},
 		{Prov: fallback, Model: "claude-x"},
 	}, nil, HealthGateConfig{}, nil, nil)
 
-	call(t, hg, false)
+	call(t, hg)
 
 	assertLimits(t, sink, Limits{131072, 108135, 102728})
 }

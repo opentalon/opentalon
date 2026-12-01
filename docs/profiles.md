@@ -305,7 +305,7 @@ GROUP BY entity_id
 ORDER BY SUM(input_tokens) DESC;
 ```
 
-Each sub-agent LLM call (`_subprocess.run` / `_subprocess.parallel`) and each `decide` records its own row under the caller's profile, with the caller's `interaction_kind`, so it counts against the same limits. A call with no profile (e.g. a plugin callback that sets no `__ot_cb_entity_id`) is recorded under entity `_unattributed` as `system` / `subprocess` (or `decide`).
+Each sub-agent LLM call (`_subprocess__run` / `_subprocess__parallel`) and each `decide` records its own row under the caller's profile, with the caller's `interaction_kind`, so it counts against the same limits. A call with no profile (e.g. a plugin callback that sets no `__ot_cb_entity_id`) is recorded under entity `_unattributed` as `system` / `subprocess` (or `decide`).
 
 Fields: `id`, `entity_id`, `group_id`, `channel_id`, `session_id`, `model_id`, `input_tokens`, `output_tokens`, `tool_calls`, `input_cost`, `output_cost`, `price`, `interaction_kind`, `system_source`, `created_at`.
 

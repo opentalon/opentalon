@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 )
 
@@ -119,7 +118,6 @@ type CompletionRequest struct {
 	Tools           []ToolDefinition `json:"tools,omitempty"`
 	MaxTokens       int              `json:"max_tokens,omitempty"`
 	Temperature     *float64         `json:"temperature,omitempty"`
-	Stream          bool             `json:"stream,omitempty"`
 	Reasoning       bool             `json:"reasoning,omitempty"`        // enable extended thinking / reasoning
 	BudgetTokens    int              `json:"budget_tokens,omitempty"`    // Anthropic: max tokens for thinking (0 = provider default)
 	ReasoningEffort string           `json:"reasoning_effort,omitempty"` // OpenAI: "low", "medium", "high" (0 = "medium")
@@ -176,22 +174,6 @@ type CompletionResponse struct {
 	ModelRef ModelRef `json:"-"`
 }
 
-type StreamChunk struct {
-	Content  string   `json:"content"`
-	Done     bool     `json:"done"`
-	Model    string   `json:"model,omitempty"`
-	Usage    Usage    `json:"usage,omitempty"`
-	Fallback bool     `json:"-"`
-	ModelRef ModelRef `json:"-"`
-}
-
-type ResponseStream interface {
-	Recv() (StreamChunk, error)
-	Close() error
-}
-
-var ErrStreamingNotImplemented = errors.New("streaming not yet implemented")
-
 type StatusError struct {
 	api        string
 	StatusCode int
@@ -205,7 +187,6 @@ func (e *StatusError) Error() string {
 type Provider interface {
 	ID() string
 	Complete(ctx context.Context, req *CompletionRequest) (*CompletionResponse, error)
-	Stream(ctx context.Context, req *CompletionRequest) (ResponseStream, error)
 	Models() []ModelInfo
 	SupportsFeature(feature Feature) bool
 }

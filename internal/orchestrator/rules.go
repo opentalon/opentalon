@@ -8,13 +8,17 @@ import (
 )
 
 type RulesConfig struct {
-	rules []string
+	rules   []string
+	builtin int // the leading rules that are not the operator's
 }
 
-func NewRulesConfig(customRules []string) *RulesConfig {
+func NewRulesConfig(customRules []string, scheduling bool) *RulesConfig {
 	rules := make([]string, 0, len(prompts.DefaultRules)+len(prompts.SchedulingRules)+len(customRules))
 	rules = append(rules, prompts.DefaultRules...)
-	rules = append(rules, prompts.SchedulingRules...)
+	if scheduling {
+		rules = append(rules, prompts.SchedulingRules...)
+	}
+	builtin := len(rules)
 
 	for _, r := range customRules {
 		r = strings.TrimSpace(r)
@@ -23,15 +27,11 @@ func NewRulesConfig(customRules []string) *RulesConfig {
 		}
 	}
 
-	return &RulesConfig{rules: rules}
-}
-
-func builtinRuleCount() int {
-	return len(prompts.DefaultRules) + len(prompts.SchedulingRules)
+	return &RulesConfig{rules: rules, builtin: builtin}
 }
 
 func DefaultRulesConfig() *RulesConfig {
-	return NewRulesConfig(nil)
+	return NewRulesConfig(nil, false)
 }
 
 func (rc *RulesConfig) Rules() []string {
@@ -50,14 +50,14 @@ func (rc *RulesConfig) promptSection() (section string, operatorBytes int) {
 
 	for i, rule := range rc.rules {
 		from := sb.Len()
-		if i < builtinRuleCount() {
+		if i < rc.builtin {
 			sb.WriteString("- ")
 		} else {
 			sb.WriteString("- [custom] ")
 		}
 		sb.WriteString(rule)
 		sb.WriteString("\n")
-		if i >= builtinRuleCount() {
+		if i >= rc.builtin {
 			operatorBytes += provider.TextBytes(sb.String()[from:])
 		}
 	}

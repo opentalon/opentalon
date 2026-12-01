@@ -138,10 +138,9 @@ func (j *Job) schedule() (schedule, error) {
 }
 
 func (j *Job) parseAction() (plugin, action string, err error) {
-	// Decode via the shared single decoder: canonical "plugin__action" plus the
-	// legacy "plugin.action" form persisted jobs may still carry. Returning a
-	// format hint that names the canonical separator keeps LLM-authored job
-	// actions consistent with the tool-call FQN convention.
+	// Decode via the shared single decoder. Returning a format hint that names
+	// the canonical separator keeps LLM-authored job actions consistent with
+	// the tool-call FQN convention.
 	plugin, action, err = toolfqn.Split(j.Action)
 	if err != nil {
 		return "", "", fmt.Errorf("invalid action format %q, expected plugin__action", j.Action)
@@ -213,7 +212,23 @@ func (s *Scheduler) countUserJobs(userID string) int {
 }
 
 // Start loads static jobs and persisted dynamic jobs, then launches goroutines.
+// Every action is checked before any job is registered: registering first would prune a refused stored job from the store.
 func (s *Scheduler) Start(staticJobs []Job) error {
+	for _, j := range staticJobs {
+		if _, _, err := j.parseAction(); err != nil {
+			return fmt.Errorf("static job %q: %w", j.Name, err)
+		}
+	}
+	dynamicJobs, err := s.loadDynamic()
+	if err != nil {
+		slog.Warn("loading dynamic jobs failed", "component", "scheduler", "error", err)
+	}
+	for _, j := range dynamicJobs {
+		if _, _, err := j.parseAction(); err != nil {
+			return fmt.Errorf("stored job %q in %s: %w", j.Name, s.persistPath(), err)
+		}
+	}
+
 	for i := range staticJobs {
 		staticJobs[i].Source = "config"
 		if err := s.addJobLocked(staticJobs[i]); err != nil {
@@ -221,10 +236,6 @@ func (s *Scheduler) Start(staticJobs []Job) error {
 		}
 	}
 
-	dynamicJobs, err := s.loadDynamic()
-	if err != nil {
-		slog.Warn("loading dynamic jobs failed", "component", "scheduler", "error", err)
-	}
 	rejected := 0
 	for _, j := range dynamicJobs {
 		j.Source = "dynamic"
@@ -236,7 +247,8 @@ func (s *Scheduler) Start(staticJobs []Job) error {
 	// Re-persist so rejected (e.g. past-due one-shots) are pruned from disk.
 	if rejected > 0 {
 		if err := s.persistDynamic(); err != nil {
-			slog.Warn("persist after load pruning failed", "component", "scheduler", "error", err)
+			s.Stop()
+			return fmt.Errorf("writing the store %s without the jobs it dropped: %w", s.persistPath(), err)
 		}
 	}
 

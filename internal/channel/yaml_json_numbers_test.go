@@ -120,18 +120,13 @@ func TestRunInitStoresLargeIntegerIDs(t *testing.T) {
 	}
 }
 
-func TestCaptureFieldAndEnrichKeepLargeIntegerIDs(t *testing.T) {
+func TestEnrichKeepsLargeIntegerIDs(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"note":{"id":`+bigID+`}}`)
 	}))
 	defer srv.Close()
 	ch := newTestChannel(nil, make(chan pkg.InboundMessage, 1))
 	ctx := context.Background()
-
-	got, err := ch.doHTTPCallCaptureField(ctx, HTTPCallSpec{Method: "POST", URL: srv.URL}, map[string]map[string]string{}, "note.id")
-	if err != nil || got != bigID {
-		t.Errorf("captured field = %q, %v", got, err)
-	}
 
 	fields, err := ch.callEnrich(ctx, EnrichSpec{Method: "GET", URL: srv.URL, Extract: map[string]string{"id": "note.id"}}, map[string]map[string]string{})
 	if err != nil || fields["id"] != bigID {

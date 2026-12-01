@@ -36,7 +36,7 @@ A reply the default model gave because a budget is used up (see [Budgets](profil
 { "budget_used_up": "group" }
 ```
 
-A message whose metadata carries `reply: spoken` is a turn the person spoke: its answer is read aloud and not streamed. The answer frame, a reply or a confirmation, echoes `reply: spoken` and carries one of two keys; an error frame carries neither and is not read.
+A message whose metadata carries `reply: spoken` is a turn the person spoke: its answer is read aloud. The answer frame, a reply or a confirmation, echoes `reply: spoken` and carries one of two keys; an error frame carries neither and is not read.
 
 | Key | Value |
 |---|---|

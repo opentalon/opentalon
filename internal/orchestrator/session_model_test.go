@@ -243,10 +243,6 @@ func (p *scriptedProvider) Models() []provider.ModelInfo {
 
 func (p *scriptedProvider) SupportsFeature(provider.Feature) bool { return false }
 
-func (p *scriptedProvider) Stream(context.Context, *provider.CompletionRequest) (provider.ResponseStream, error) {
-	return nil, provider.ErrStreamingNotImplemented
-}
-
 func (p *scriptedProvider) Complete(ctx context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
 	p.mu.Lock()
 	if p.sent == nil {

@@ -61,9 +61,7 @@ const (
 // Anthropic Messages API. Emits llm_request / llm_response / llm_error
 // session events at every HTTP call so the Nerd-Mode event log and
 // AI-Analytics token/cost totals stay populated for Anthropic-routed
-// sessions. Mirrors the OpenAI provider's emit boundary; streaming
-// hasn't landed for Anthropic yet so there's no stream-side emit
-// today.
+// sessions. Mirrors the OpenAI provider's emit boundary.
 type AnthropicProvider struct {
 	id        string
 	baseURL   string
@@ -352,7 +350,7 @@ type anthError struct {
 	Message string `json:"message"`
 }
 
-// Complete sends a non-streaming completion request.
+// Complete sends a completion request.
 func (p *AnthropicProvider) Complete(ctx context.Context, req *CompletionRequest) (*CompletionResponse, error) {
 	anthReq, err := p.toAnthRequest(req)
 	if err != nil {
@@ -539,11 +537,6 @@ func (p *AnthropicProvider) Complete(ctx context.Context, req *CompletionRequest
 		resp.ThinkingFingerprint = anthReq.fingerprint
 	}
 	return resp, nil
-}
-
-// Stream is not yet implemented; returns an error.
-func (p *AnthropicProvider) Stream(_ context.Context, _ *CompletionRequest) (ResponseStream, error) {
-	return nil, fmt.Errorf("%w for provider %s", ErrStreamingNotImplemented, p.id)
 }
 
 func (p *AnthropicProvider) toAnthRequest(req *CompletionRequest) (anthRequest, error) {

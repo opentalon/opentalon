@@ -2,9 +2,7 @@ package orchestrator
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -52,7 +50,6 @@ func TestRunRecordsTheSumOfTheProviderCosts(t *testing.T) {
 	}
 }
 
-// Chat-loop requests carry tools, and the orchestrator never streams a request with tools.
 func TestRunOnOpenAICompatibleRecordsCostAsBefore(t *testing.T) {
 	price := provider.ModelCost{Input: 2, Output: 8}
 	// Multiples of 15625 (1e6/64) keep every cost exact in floating point.
@@ -65,62 +62,40 @@ func TestRunOnOpenAICompatibleRecordsCostAsBefore(t *testing.T) {
 		{`{"role":"assistant","content":"done"}`, "stop", 46875, 15625},
 	}
 
-	for _, stream := range []bool{false, true} {
-		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
-			var mu sync.Mutex
-			n, streamed := 0, 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var req struct {
-					Stream bool `json:"stream"`
-				}
-				body, _ := io.ReadAll(r.Body)
-				_ = json.Unmarshal(body, &req)
-				mu.Lock()
-				round := rounds[min(n, len(rounds)-1)]
-				n++
-				if req.Stream {
-					streamed++
-				}
-				mu.Unlock()
-				if req.Stream {
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = fmt.Fprintf(w, `{"model":"m","choices":[{"message":%s,"finish_reason":%q}],`+
-					`"usage":{"prompt_tokens":%d,"completion_tokens":%d}}`, round.message, round.finish, round.in, round.out)
-			}))
-			defer server.Close()
+	var mu sync.Mutex
+	n := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		round := rounds[min(n, len(rounds)-1)]
+		n++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"model":"m","choices":[{"message":%s,"finish_reason":%q}],`+
+			`"usage":{"prompt_tokens":%d,"completion_tokens":%d}}`, round.message, round.finish, round.in, round.out)
+	}))
+	defer server.Close()
 
-			llm := provider.NewOpenAIProvider("oai", server.URL, "key", []provider.ModelInfo{{ID: "m", Cost: price}})
-			orch, sessID := setupOrchestrator(llm)
-			alwaysIncludePlugins(t, orch, "gitlab")
-			usage := &usageSpy{}
-			orch.usageRecorder = usage
-			if stream {
-				orch.onStreamChunk = func(context.Context, string, bool) {}
-			}
+	llm := provider.NewOpenAIProvider("oai", server.URL, "key", []provider.ModelInfo{{ID: "m", Cost: price}})
+	orch, sessID := setupOrchestrator(llm)
+	alwaysIncludePlugins(t, orch, "gitlab")
+	usage := &usageSpy{}
+	orch.usageRecorder = usage
 
-			ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "ent1", Model: "oai/m"})
-			result, err := orch.Run(ctx, sessID, "Analyze my code")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(result.ToolCalls) != 1 || result.Results[0].Error != "" {
-				t.Fatalf("the first round must run the gitlab call, got calls %+v results %+v", result.ToolCalls, result.Results)
-			}
-			in, out := rounds[0].in+rounds[1].in, rounds[0].out+rounds[1].out
-			want := usageCall{entityID: "ent1", sessionID: sessID, modelID: "m", in: in, out: out,
-				inCost: float64(in) * price.Input / 1_000_000, outCost: float64(out) * price.Output / 1_000_000}
-			mu.Lock()
-			calls, streamedCalls := n, streamed
-			mu.Unlock()
-			if streamedCalls != 0 {
-				t.Fatalf("%d of %d model calls streamed, want none", streamedCalls, calls)
-			}
-			if calls != len(rounds) || len(usage.calls) != 1 || usage.calls[0] != want {
-				t.Fatalf("after %d model calls usage = %+v, want %+v", calls, usage.calls, want)
-			}
-		})
+	ctx := profile.WithProfile(context.Background(), &profile.Profile{EntityID: "ent1", Model: "oai/m"})
+	result, err := orch.Run(ctx, sessID, "Analyze my code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.ToolCalls) != 1 || result.Results[0].Error != "" {
+		t.Fatalf("the first round must run the gitlab call, got calls %+v results %+v", result.ToolCalls, result.Results)
+	}
+	in, out := rounds[0].in+rounds[1].in, rounds[0].out+rounds[1].out
+	want := usageCall{entityID: "ent1", sessionID: sessID, modelID: "m", in: in, out: out,
+		inCost: float64(in) * price.Input / 1_000_000, outCost: float64(out) * price.Output / 1_000_000}
+	mu.Lock()
+	calls := n
+	mu.Unlock()
+	if calls != len(rounds) || len(usage.calls) != 1 || usage.calls[0] != want {
+		t.Fatalf("after %d model calls usage = %+v, want %+v", calls, usage.calls, want)
 	}
 }

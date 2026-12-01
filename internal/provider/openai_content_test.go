@@ -46,19 +46,6 @@ func TestOaiContentUnmarshal(t *testing.T) {
 	}
 }
 
-// The streaming delta shares oaiContent, so a chunk whose delta.content is the
-// array form decodes to text instead of being dropped as a malformed chunk.
-func TestOaiStreamDeltaContentArray(t *testing.T) {
-	const chunk = `{"choices":[{"index":0,"delta":{"role":"assistant","content":[{"type":"text","text":"Hallo"}]}}]}`
-	var c oaiStreamChunk
-	if err := json.Unmarshal([]byte(chunk), &c); err != nil {
-		t.Fatalf("unmarshal stream chunk: %v", err)
-	}
-	if len(c.Choices) != 1 || string(c.Choices[0].Delta.Content) != "Hallo" {
-		t.Fatalf("got %q, want %q", string(c.Choices[0].Delta.Content), "Hallo")
-	}
-}
-
 // A message round-trips through a request body as a plain JSON string
 // regardless of how Content was populated.
 func TestOaiContentMarshalIsString(t *testing.T) {

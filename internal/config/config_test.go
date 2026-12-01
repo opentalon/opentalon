@@ -687,11 +687,11 @@ scheduler:
   jobs:
     - name: "violation-check"
       interval: "1h"
-      action: "content.check_violations"
+      action: "content__check_violations"
       notify_channel: "whatsapp"
     - name: "daily-report"
       interval: "24h"
-      action: "reports.generate"
+      action: "reports__generate"
       args:
         format: "summary"
       enabled: false
@@ -711,7 +711,7 @@ scheduler:
 	if job.Interval != "1h" {
 		t.Errorf("job interval = %q", job.Interval)
 	}
-	if job.Action != "content.check_violations" {
+	if job.Action != "content__check_violations" {
 		t.Errorf("job action = %q", job.Action)
 	}
 	if job.NotifyChannel != "whatsapp" {
@@ -1748,6 +1748,36 @@ func TestParseModelFeatures(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := fmt.Sprintf("%q", cfg.Models.Providers["p"].Models[0].Features); got != tc.want {
+				t.Errorf("features = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// features is a free list of which only tools is read, so an entry naming streaming or images loads.
+func TestLoadModelFeaturesNamingStreamingOrImages(t *testing.T) {
+	cases := []struct {
+		name     string
+		features string
+		want     string
+	}{
+		{"streaming", "[streaming, tools]", `["streaming" "tools"]`},
+		{"images", "[tools, images]", `["tools" "images"]`},
+		{"streaming and images", "[streaming, tools, images]", `["streaming" "tools" "images"]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			yaml := "models:\n  providers:\n    p:\n      api: openai-completions\n      models:\n        - id: m\n" +
+				"          features: " + tc.features + "\nrouting:\n  primary: p/m\n"
+			if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatalf("load: %v", err)
 			}
 			if got := fmt.Sprintf("%q", cfg.Models.Providers["p"].Models[0].Features); got != tc.want {
 				t.Errorf("features = %s, want %s", got, tc.want)

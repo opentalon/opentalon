@@ -669,7 +669,7 @@ func TestSubprocessModelNotSelectableByLLM(t *testing.T) {
 	for _, p := range orch.registry.plugins["_subprocess"].Actions {
 		for _, param := range p.Parameters {
 			if param.Name == "model" {
-				t.Errorf("_subprocess.%s advertises a model parameter to the LLM", p.Name)
+				t.Errorf("_subprocess__%s advertises a model parameter to the LLM", p.Name)
 			}
 		}
 	}

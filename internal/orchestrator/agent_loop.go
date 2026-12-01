@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/opentalon/opentalon/internal/actor"
 	"github.com/opentalon/opentalon/internal/logger"
 	"github.com/opentalon/opentalon/internal/prompts"
 	"github.com/opentalon/opentalon/internal/provider"
@@ -89,12 +88,7 @@ func (l *agentLoop) requestRound(ctx context.Context, round int) (context.Contex
 		l.timing.begin(fmt.Sprintf("llm_round_%d", round))
 	}
 	llmStart := time.Now()
-	streamCB := l.o.resolveStreamCallback(ctx)
-	if actor.SpokenReply(ctx) {
-		// The spoken version must be out before anything is shown (spoken_reply.go).
-		streamCB = nil
-	}
-	res, err := l.requests.round(ctx, l.transient, streamCB != nil)
+	res, err := l.requests.round(ctx, l.transient)
 	l.transient = nil
 	for _, usage := range res.compactions {
 		l.usage.spend(usage)

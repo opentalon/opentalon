@@ -204,7 +204,7 @@ func TestLoadTools_BridgedMCPNameLoadsOnlyWhenExact(t *testing.T) {
 		loads bool
 	}{
 		{"depot__depot__delete-item", true},
-		{"depot.depot__delete-item", true},
+		{"depot.depot__delete-item", false},
 		{"depot__delete-item", false},
 		{"depot.delete-item", false},
 	} {

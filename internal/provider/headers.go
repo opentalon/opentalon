@@ -91,9 +91,9 @@ func addListHeader(h http.Header, name, value string) {
 // Redacting header values from what the endpoint sends back is defence in
 // depth against an endpoint that echoes the exact value. It is not a
 // guarantee: a value that comes back encoded (a JSON escape such as \u0026
-// for "&"), or split across two streamed deltas so that it only appears
-// after decoding, is not recognised. Configured header values are as
-// sensitive as api_key and must be handled the same way.
+// for "&"), so that it only appears after decoding, is not recognised.
+// Configured header values are as sensitive as api_key and must be handled
+// the same way.
 
 // minRedactLen is the shortest configured header value that is removed from
 // response bodies and errors. Shorter values are not treated as credentials:
@@ -218,8 +218,8 @@ func (t *redactingTransport) RoundTrip(req *http.Request) (*http.Response, error
 
 // redactingReader streams src with every secret replaced. It holds back only
 // a trailing part that could still turn into a secret once more data
-// arrives; header values cannot contain line breaks, so a complete line (an
-// SSE event) is never delayed.
+// arrives; header values cannot contain line breaks, so a complete line is
+// never delayed.
 type redactingReader struct {
 	src     io.ReadCloser
 	secrets []string

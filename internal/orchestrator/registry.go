@@ -10,9 +10,8 @@ import (
 
 // fqnCharsetRe is the tool-name charset every LLM provider (OpenAI,
 // Anthropic) requires for a function name: ^[a-zA-Z0-9_-]{1,64}$. A
-// plugin or MCP-server name containing a dot would compose a syntactically
-// plausible FQN (toolfqn.Split tolerates "." for the legacy form) yet be
-// rejected by the provider as an opaque 400. Validating the composed FQN
+// plugin or MCP-server name containing a dot would compose a name the
+// provider rejects as an opaque 400. Validating the composed FQN
 // at registration — the single registration choke point — turns that into
 // a clear, fail-loud error up front. See provider/anthropic.go's header.
 var fqnCharsetRe = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)

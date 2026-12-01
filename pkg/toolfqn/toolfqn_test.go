@@ -31,11 +31,12 @@ func TestSplit(t *testing.T) {
 		{"canonical action contains __", "depot__depot__create-item", "depot", "depot__create-item", false},
 		{"canonical hyphenated parts", "weaviate__ask_knowledge", "weaviate", "ask_knowledge", false},
 
-		// Legacy dot form, still tolerated on decode.
-		{"legacy dot", "depot.list-items", "depot", "list-items", false},
-		{"legacy dot, action contains __", "depot.depot__create-item", "depot", "depot__create-item", false},
-		// LastIndex('.') contract: a multi-dot legacy name splits on the LAST dot.
-		{"legacy multi-dot", "a.b.c", "a.b", "c", false},
+		// Rejected: the dot form is no tool name.
+		{"dot", "depot.list-items", "", "", true},
+		{"dot, action contains __", "depot.depot__create-item", "", "", true},
+		{"multi-dot", "a.b.c", "", "", true},
+		{"dot in plugin", "a.b__c", "", "", true},
+		{"dot in action", "depot__list.items", "", "", true},
 
 		// Rejected: degenerate / malformed.
 		{"empty", "", "", "", true},

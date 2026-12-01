@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -1960,8 +1959,8 @@ func TestPreparerInjectsAllowedPlugins(t *testing.T) {
 // a preparer declaring allowed_tools via InjectContextArgs receives a sorted
 // JSON array of "<plugin>.<action>" FQNs the session can currently call,
 // after profile-level plugin allowance and preparer-action exclusion. This
-// lets RAG plugins constrain knowledge_context retrieval to the session's
-// actual tool surface (see defense-layers doc).
+// lets a preparer constrain its work to the session's actual tool surface
+// (see defense-layers doc).
 func TestPreparerInjectsAllowedTools(t *testing.T) {
 	var capturedArgs map[string]string
 	registry := NewToolRegistry()
@@ -2427,8 +2426,6 @@ func TestSyncActionsCarriesServerInstructions(t *testing.T) {
 	all := strings.Join(syncCalls, " ")
 	// ServerInstructions should be sent for plugins that have SystemPromptAddition
 	// so the vector store persists them for search_instructions and resilience.
-	// The prepare action excludes mcp:-sourced articles from [knowledge_context]
-	// to avoid duplication with the system prompt.
 	if !strings.Contains(all, `"server_instructions"`) {
 		t.Error("server_instructions should be present in sync payload for plugins with SystemPromptAddition")
 	}
@@ -2783,232 +2780,6 @@ func TestIngestKnowledgeDirRecursive(t *testing.T) {
 
 	if ingestCount != 2 {
 		t.Errorf("expected 2 ingest calls (top + nested), got %d", ingestCount)
-	}
-}
-
-type fakeStreamingLLM struct {
-	chunks       []string // each string becomes one StreamChunk
-	completeResp string   // fallback for Complete
-
-	completed, streamed []*provider.CompletionRequest
-}
-
-func (f *fakeStreamingLLM) Complete(_ context.Context, req *provider.CompletionRequest) (*provider.CompletionResponse, error) {
-	f.completed = append(f.completed, req)
-	return &provider.CompletionResponse{Content: f.completeResp}, nil
-}
-
-func (f *fakeStreamingLLM) Stream(_ context.Context, req *provider.CompletionRequest) (provider.ResponseStream, error) {
-	f.streamed = append(f.streamed, req)
-	return &fakeResponseStream{chunks: f.chunks}, nil
-}
-
-type fakeResponseStream struct {
-	chunks []string
-	index  int
-}
-
-func (s *fakeResponseStream) Recv() (provider.StreamChunk, error) {
-	if s.index >= len(s.chunks) {
-		return provider.StreamChunk{Done: true}, nil
-	}
-	c := s.chunks[s.index]
-	s.index++
-	return provider.StreamChunk{Content: c}, nil
-}
-
-func (s *fakeResponseStream) Close() error { return nil }
-
-func TestChatLoopAnswersUnstreamedWhileToolsAreSent(t *testing.T) {
-	sllm := &fakeStreamingLLM{
-		chunks:       []string{"Streamed", " ", "answer"},
-		completeResp: "Hello world!",
-	}
-
-	registry := NewToolRegistry()
-	memory := state.NewMemoryStore("")
-	sessions := state.NewSessionStore("")
-	sessions.Create(state.SessionParams{ID: "s1"})
-
-	var mu sync.Mutex
-	var callbacks int
-
-	orch := NewWithRules(sllm, registry, memory, sessions, OrchestratorOpts{
-		OnStreamChunk: func(context.Context, string, bool) {
-			mu.Lock()
-			defer mu.Unlock()
-			callbacks++
-		},
-	})
-
-	result, err := orch.Run(context.Background(), "s1", "Hi")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if result.Response != "Hello world!" {
-		t.Errorf("response = %q, want %q", result.Response, "Hello world!")
-	}
-	if len(sllm.streamed) != 0 || len(sllm.completed) != 1 {
-		t.Fatalf("model asked %d times streamed and %d times through Complete, want once through Complete",
-			len(sllm.streamed), len(sllm.completed))
-	}
-	if !slices.ContainsFunc(sllm.completed[0].Tools, func(td provider.ToolDefinition) bool {
-		return td.Name == toolFQN(metaPluginName, metaLoadTools)
-	}) {
-		t.Errorf("the chat-loop request must carry %s, got %+v", toolFQN(metaPluginName, metaLoadTools), sllm.completed[0].Tools)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	if callbacks != 0 {
-		t.Errorf("stream callback called %d times, want none", callbacks)
-	}
-}
-
-func TestStreamingFallbackToComplete(t *testing.T) {
-	// When LLM does not implement StreamingLLMClient, should fall back to Complete.
-	llm := &fakeLLM{responses: []string{"plain response"}}
-
-	registry := NewToolRegistry()
-	memory := state.NewMemoryStore("")
-	sessions := state.NewSessionStore("")
-	sessions.Create(state.SessionParams{ID: "s1"})
-
-	callbackCalled := false
-	orch := NewWithRules(llm, registry, memory, sessions, OrchestratorOpts{
-		OnStreamChunk: func(_ context.Context, _ string, _ bool) {
-			callbackCalled = true
-		},
-	})
-
-	result, err := orch.Run(context.Background(), "s1", "Hi")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if result.Response != "plain response" {
-		t.Errorf("response = %q, want %q", result.Response, "plain response")
-	}
-	// Callback should NOT be called when falling back to Complete.
-	if callbackCalled {
-		t.Error("callback should not be called when LLM doesn't support streaming")
-	}
-}
-
-func TestStripPastKnowledgeContext_PreservesCurrentTurn(t *testing.T) {
-	const kcBlock = "[knowledge_context]\n## Article: Onboarding\nbody text here\n[/knowledge_context]\n"
-	historicalUser := kcBlock + "old question"
-	currentUser := kcBlock + "new question"
-
-	msgs := []provider.Message{
-		{Role: provider.RoleUser, Content: historicalUser},
-		{Role: provider.RoleAssistant, Content: "old answer"},
-		{Role: provider.RoleUser, Content: currentUser},
-	}
-
-	out := stripPastKnowledgeContext(msgs)
-	if len(out) != 3 {
-		t.Fatalf("expected 3 messages, got %d", len(out))
-	}
-
-	if strings.Contains(out[0].Content, "[knowledge_context]") {
-		t.Errorf("historical user message should have KC stripped, got: %q", out[0].Content)
-	}
-	if !strings.Contains(out[0].Content, "old question") {
-		t.Errorf("historical user message should preserve user text, got: %q", out[0].Content)
-	}
-
-	if out[1].Content != "old answer" {
-		t.Errorf("assistant message should be untouched, got: %q", out[1].Content)
-	}
-
-	if !strings.Contains(out[2].Content, "[knowledge_context]") {
-		t.Errorf("current-turn user message must keep its [knowledge_context] block, got: %q", out[2].Content)
-	}
-	if !strings.Contains(out[2].Content, "## Article: Onboarding") {
-		t.Errorf("current-turn user message must keep the KC body, got: %q", out[2].Content)
-	}
-	if !strings.Contains(out[2].Content, "new question") {
-		t.Errorf("current-turn user message must keep the user's actual question, got: %q", out[2].Content)
-	}
-}
-
-func TestStripPastKnowledgeContext_SingleUserTurnPreserved(t *testing.T) {
-	const kcBlock = "[knowledge_context]\nfirst-turn knowledge\n[/knowledge_context]\n"
-	msgs := []provider.Message{
-		{Role: provider.RoleSystem, Content: "system prompt"},
-		{Role: provider.RoleUser, Content: kcBlock + "hello"},
-	}
-
-	out := stripPastKnowledgeContext(msgs)
-	if len(out) != 2 {
-		t.Fatalf("expected 2 messages, got %d", len(out))
-	}
-	if !strings.Contains(out[1].Content, "[knowledge_context]") {
-		t.Errorf("single user turn is the current turn and must keep its KC, got: %q", out[1].Content)
-	}
-}
-
-func TestStripPastKnowledgeContext_ToolLoopPreservesUserTurn(t *testing.T) {
-	const kcBlock = "[knowledge_context]\n## Article: Inventory rules\n[/knowledge_context]\n"
-	msgs := []provider.Message{
-		{Role: provider.RoleUser, Content: kcBlock + "list my items"},
-		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: "c1", Name: "inventory__list-items"}}},
-		{Role: provider.RoleTool, ToolCallID: "c1", Content: "Items: 42"},
-	}
-
-	out := stripPastKnowledgeContext(msgs)
-	if len(out) != 3 {
-		t.Fatalf("expected 3 messages, got %d", len(out))
-	}
-	if !strings.Contains(out[0].Content, "[knowledge_context]") {
-		t.Errorf("original user message must keep its KC even after a tool round, got: %q", out[0].Content)
-	}
-	if !strings.Contains(out[0].Content, "list my items") {
-		t.Errorf("original user message must keep its user text, got: %q", out[0].Content)
-	}
-	if out[2].Role != provider.RoleTool || out[2].ToolCallID != "c1" || out[2].Content != "Items: 42" {
-		t.Errorf("tool result must pass through unchanged, got: %+v", out[2])
-	}
-}
-
-func TestStripPastKnowledgeContext_NoUserMessages(t *testing.T) {
-	msgs := []provider.Message{
-		{Role: provider.RoleSystem, Content: "system"},
-		{Role: provider.RoleAssistant, Content: "hi"},
-	}
-	out := stripPastKnowledgeContext(msgs)
-	if len(out) != 2 {
-		t.Fatalf("expected 2 messages, got %d", len(out))
-	}
-	if out[0].Content != "system" || out[1].Content != "hi" {
-		t.Errorf("non-user messages should pass through unchanged, got: %+v", out)
-	}
-}
-
-func TestRequestConversation_StripsKnowledgeContextFromPastUserMessagesOnly(t *testing.T) {
-	const kcBlock = "[knowledge_context]\n## Article: Inventory rules\n[/knowledge_context]\n"
-	call := provider.Message{Role: provider.RoleAssistant,
-		ToolCalls: []provider.ToolCall{{ID: "c1", Name: "inventory__list-items", Arguments: map[string]string{"q": "x"}}}}
-	result := provider.Message{Role: provider.RoleTool, ToolCallID: "c1", Content: "Items: 42"}
-	answer := provider.Message{Role: provider.RoleAssistant, Content: "You have 42 items."}
-	current := provider.Message{Role: provider.RoleUser, Content: kcBlock + "and how many are lent out?"}
-	stored := []provider.Message{
-		{Role: provider.RoleUser, Content: kcBlock + "list my items"},
-		call, result, answer, current,
-	}
-
-	got := requestConversation(stored)
-	if len(got) != len(stored) {
-		t.Fatalf("got %d messages, want %d: %+v", len(got), len(stored), got)
-	}
-	if past := got[0].Content; strings.Contains(past, "[knowledge_context]") || strings.Contains(past, "Inventory rules") ||
-		!strings.Contains(past, "list my items") {
-		t.Errorf("past user message = %q, want its text without the knowledge-context block", past)
-	}
-	if !reflect.DeepEqual(got[1:], []provider.Message{call, result, answer, current}) {
-		t.Errorf("rows after the past user message changed:\n got %+v\nwant %+v", got[1:], []provider.Message{call, result, answer, current})
 	}
 }
 

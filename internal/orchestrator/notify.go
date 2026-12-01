@@ -44,7 +44,7 @@ type NotifyConfig struct {
 // only the session-keyed path works.
 type ConversationSender func(ctx context.Context, channelID, conversationID string, msg pkgchannel.OutboundMessage) error
 
-// notifyRequest is parsed from the _notify.send call args.
+// notifyRequest is parsed from the _notify__send call args.
 type notifyRequest struct {
 	// Text is the message to deliver, verbatim. The orchestrator neither
 	// generates nor rewrites it — no model is involved on this path.

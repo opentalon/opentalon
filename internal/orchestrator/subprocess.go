@@ -24,11 +24,11 @@ type SubprocessConfig struct {
 	MaxDepth       int           // max nesting depth (default 2, hard cap 3)
 	MaxIterations  int           // default iterations per child (default 5, hard cap 10)
 	DefaultTimeout time.Duration // per-subprocess timeout (default 60s)
-	MaxParallel    int           // max concurrent children per _subprocess.parallel CALL (default 4, hard cap 8); process-wide in-flight can reach N_calls x MaxParallel under MaxConcurrentSessions > 1
+	MaxParallel    int           // max concurrent children per _subprocess__parallel CALL (default 4, hard cap 8); process-wide in-flight can reach N_calls x MaxParallel under MaxConcurrentSessions > 1
 	Models         []string      // chat model ids of the primary provider a RunAction caller may pick with `model`; empty = no check
 }
 
-// Bounds for _subprocess.parallel. defaultMaxParallel/maxMaxParallel clamp the
+// Bounds for _subprocess__parallel. defaultMaxParallel/maxMaxParallel clamp the
 // configured concurrency; maxParallelTasks caps how many tasks one call may
 // fan out (the LLM is told to split larger batches) to bound worst-case cost.
 const (
@@ -66,7 +66,7 @@ func (o *Orchestrator) callDeadline(call ToolCall) time.Duration {
 	return max(o.guard.Timeout, o.subprocessTimeout()*time.Duration(batches)+subprocessDeadlineMargin)
 }
 
-// subprocessRequest is parsed from the LLM's _subprocess.run tool call args.
+// subprocessRequest is parsed from the LLM's _subprocess__run tool call args.
 type subprocessRequest struct {
 	Task          string   `json:"task"`
 	AllowedTools  []string `json:"allowed_tools,omitempty"`
@@ -526,10 +526,9 @@ func (o *Orchestrator) resolveSubprocessRequest(ctx context.Context, call ToolCa
 	return req, err
 }
 
-// resolveSubprocessTools resolves each tool name the caller lists for a
-// sub-agent as load_tools resolves it (resolveVisibleTool), so it names the
-// tool by every name the agent loop calls it by, and returns the canonical
-// names subprocessTools compares. A name that is no tool the caller may use,
+// resolveSubprocessTools checks each tool name the caller lists for a
+// sub-agent as load_tools checks it (toolVisible) and returns the names
+// subprocessTools compares, each once. A name that is no tool the caller may use,
 // or _subprocess itself, fails loudly: a sub-agent without the tool its task
 // needs would only report that it could not do it.
 func (o *Orchestrator) resolveSubprocessTools(ctx context.Context, names []string) ([]string, error) {
@@ -539,11 +538,10 @@ func (o *Orchestrator) resolveSubprocessTools(ctx context.Context, names []strin
 	allowed, allowedPlugins := allowedToolsSet(ctx, o), o.resolveAllowedPlugins(ctx)
 	var resolved, unknown []string
 	for _, name := range names {
-		fqn, ok := o.resolveVisibleTool(name, allowed, allowedPlugins)
-		if plugin, _, _ := parseToolName(fqn); !ok || plugin == "_subprocess" {
+		if plugin, _, _ := parseToolName(name); !o.toolVisible(name, allowed, allowedPlugins) || plugin == "_subprocess" {
 			unknown = append(unknown, name)
-		} else if !slices.Contains(resolved, fqn) {
-			resolved = append(resolved, fqn)
+		} else if !slices.Contains(resolved, name) {
+			resolved = append(resolved, name)
 		}
 	}
 	if len(unknown) > 0 {
@@ -613,15 +611,15 @@ func parseSubprocessRequest(args map[string]string) (subprocessRequest, error) {
 	return req, nil
 }
 
-// parseParallelRequest parses the _subprocess.parallel `tasks` arg — a JSON
+// parseParallelRequest parses the _subprocess__parallel `tasks` arg — a JSON
 // array of {task, tools?, max_iterations?} — into per-child requests. Each
-// entry reuses the same fields as _subprocess.run. Rejects empty batches,
+// entry reuses the same fields as _subprocess__run. Rejects empty batches,
 // entries without a task, and batches over the total-tasks cap (the LLM is
 // told to split larger ones).
 func parseParallelRequest(args map[string]string) ([]subprocessRequest, error) {
 	raw := strings.TrimSpace(args["tasks"])
 	if raw == "" {
-		return nil, fmt.Errorf("_subprocess.parallel requires a 'tasks' argument (a JSON array of task objects)")
+		return nil, fmt.Errorf("_subprocess__parallel requires a 'tasks' argument (a JSON array of task objects)")
 	}
 
 	var items []struct {

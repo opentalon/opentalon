@@ -33,10 +33,6 @@ func TestRefusedRedirectErrorHidesLocation(t *testing.T) {
 			_, err := NewOpenAIProvider("gw", front.URL, "", nil, WithOpenAIHeaders(headers)).Complete(context.Background(), testCompletion)
 			return err
 		},
-		"openai stream": func() error {
-			_, err := NewOpenAIProvider("gw", front.URL, "", nil, WithOpenAIHeaders(headers)).Stream(context.Background(), testCompletion)
-			return err
-		},
 		"anthropic complete": func() error {
 			_, err := NewAnthropicProvider("gw", front.URL, "", nil, WithAnthropicHeaders(headers)).Complete(context.Background(), testCompletion)
 			return err

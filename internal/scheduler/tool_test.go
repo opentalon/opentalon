@@ -65,7 +65,7 @@ func TestToolCreateAndListJobs(t *testing.T) {
 		Args: map[string]string{
 			"name":           "test-job",
 			"interval":       "1h",
-			"action":         "scan.run",
+			"action":         "scan__run",
 			"notify_channel": "slack",
 		},
 	})
@@ -88,17 +88,31 @@ func TestToolCreateAndListJobs(t *testing.T) {
 	}
 }
 
+func TestToolCreateJobInDotFormIsRefused(t *testing.T) {
+	tool := newTestTool(t)
+	result := tool.Execute(testCtx("diana"), orchestrator.ToolCall{
+		ID: "1", Plugin: ToolName, Action: "create_job",
+		Args: map[string]string{"name": "dotted", "interval": "1h", "action": "scan.run"},
+	})
+	if want := `invalid action format "scan.run", expected plugin__action`; result.Error != want {
+		t.Errorf("create_job in dot form got error %q, want %q", result.Error, want)
+	}
+	if _, ok := tool.sched.GetJob("dotted"); ok {
+		t.Error("a job in dot form was registered")
+	}
+}
+
 func TestToolCreateDuplicate(t *testing.T) {
 	tool := newTestTool(t)
 
 	tool.Execute(context.Background(), orchestrator.ToolCall{
 		ID: "1", Plugin: ToolName, Action: "create_job",
-		Args: map[string]string{"name": "dup", "interval": "1h", "action": "a.b", "user_id": "diana"},
+		Args: map[string]string{"name": "dup", "interval": "1h", "action": "a__b", "user_id": "diana"},
 	})
 
 	result := tool.Execute(context.Background(), orchestrator.ToolCall{
 		ID: "2", Plugin: ToolName, Action: "create_job",
-		Args: map[string]string{"name": "dup", "interval": "1h", "action": "a.b", "user_id": "diana"},
+		Args: map[string]string{"name": "dup", "interval": "1h", "action": "a__b", "user_id": "diana"},
 	})
 	if result.Error == "" {
 		t.Error("expected error for duplicate job")
@@ -125,7 +139,7 @@ func TestToolCreateWithArgs(t *testing.T) {
 		Args: map[string]string{
 			"name":     "args-job",
 			"interval": "1h",
-			"action":   "a.b",
+			"action":   "a__b",
 			"args":     `{"key":"val"}`,
 		},
 	})
@@ -149,7 +163,7 @@ func TestToolCreateCapturesConversationID(t *testing.T) {
 
 	result := tool.Execute(ctx, orchestrator.ToolCall{
 		ID: "1", Plugin: ToolName, Action: "create_job",
-		Args: map[string]string{"name": "conv-capture", "interval": "1h", "action": "a.b"},
+		Args: map[string]string{"name": "conv-capture", "interval": "1h", "action": "a__b"},
 	})
 	if result.Error != "" {
 		t.Fatalf("create_job error: %s", result.Error)
@@ -226,7 +240,7 @@ func TestToolCreateJobEmptyMessageFallsThroughToArgs(t *testing.T) {
 		Args: map[string]string{
 			"name":     "fall",
 			"interval": "1h",
-			"action":   "a.b",
+			"action":   "a__b",
 			"message":  "",
 			"args":     `{"key":"val"}`,
 		},
@@ -246,7 +260,7 @@ func TestToolCreateBadArgsJSON(t *testing.T) {
 	result := tool.Execute(context.Background(), orchestrator.ToolCall{
 		ID: "1", Plugin: ToolName, Action: "create_job",
 		Args: map[string]string{
-			"name": "bad", "interval": "1h", "action": "a.b",
+			"name": "bad", "interval": "1h", "action": "a__b",
 			"args": "{invalid",
 		},
 	})
@@ -261,7 +275,7 @@ func TestToolDeleteJob(t *testing.T) {
 
 	tool.Execute(ctx, orchestrator.ToolCall{
 		ID: "1", Plugin: ToolName, Action: "create_job",
-		Args: map[string]string{"name": "del", "interval": "1h", "action": "a.b"},
+		Args: map[string]string{"name": "del", "interval": "1h", "action": "a__b"},
 	})
 
 	result := tool.Execute(ctx, orchestrator.ToolCall{
@@ -287,7 +301,7 @@ func TestToolPauseResumeJob(t *testing.T) {
 
 	tool.Execute(ctx, orchestrator.ToolCall{
 		ID: "1", Plugin: ToolName, Action: "create_job",
-		Args: map[string]string{"name": "pr", "interval": "1h", "action": "a.b"},
+		Args: map[string]string{"name": "pr", "interval": "1h", "action": "a__b"},
 	})
 
 	result := tool.Execute(ctx, orchestrator.ToolCall{
@@ -313,7 +327,7 @@ func TestToolUpdateJob(t *testing.T) {
 
 	tool.Execute(ctx, orchestrator.ToolCall{
 		ID: "1", Plugin: ToolName, Action: "create_job",
-		Args: map[string]string{"name": "upd", "interval": "1h", "action": "a.b"},
+		Args: map[string]string{"name": "upd", "interval": "1h", "action": "a__b"},
 	})
 
 	result := tool.Execute(ctx, orchestrator.ToolCall{
@@ -342,7 +356,7 @@ func TestToolUpdateJobRefreshesConversationIDOnChannelChange(t *testing.T) {
 	createCtx = actor.WithConversationID(createCtx, "C-old")
 	res := tool.Execute(createCtx, orchestrator.ToolCall{
 		ID: "1", Plugin: ToolName, Action: "create_job",
-		Args: map[string]string{"name": "cross", "interval": "1h", "action": "a.b"},
+		Args: map[string]string{"name": "cross", "interval": "1h", "action": "a__b"},
 	})
 	if res.Error != "" {
 		t.Fatalf("create_job: %s", res.Error)
@@ -378,7 +392,7 @@ func TestToolUpdateJobPreservesConversationIDWhenChannelUnchanged(t *testing.T) 
 	createCtx = actor.WithConversationID(createCtx, "C-original")
 	res := tool.Execute(createCtx, orchestrator.ToolCall{
 		ID: "1", Plugin: ToolName, Action: "create_job",
-		Args: map[string]string{"name": "keep", "interval": "1h", "action": "a.b"},
+		Args: map[string]string{"name": "keep", "interval": "1h", "action": "a__b"},
 	})
 	if res.Error != "" {
 		t.Fatalf("create_job: %s", res.Error)
@@ -433,7 +447,7 @@ func TestToolUpdateNoFields(t *testing.T) {
 
 	tool.Execute(context.Background(), orchestrator.ToolCall{
 		ID: "1", Plugin: ToolName, Action: "create_job",
-		Args: map[string]string{"name": "nf", "interval": "1h", "action": "a.b", "user_id": "diana"},
+		Args: map[string]string{"name": "nf", "interval": "1h", "action": "a__b", "user_id": "diana"},
 	})
 
 	result := tool.Execute(context.Background(), orchestrator.ToolCall{

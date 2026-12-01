@@ -160,8 +160,7 @@ func CheckAssertions(s Scenario, result RunResult) string {
 		}
 	}
 	if s.Assert.ToolCalled != "" {
-		// Decode via the shared single decoder so scenarios authored with either
-		// the canonical "plugin__action" or the legacy "plugin.action" form match.
+		// Decode via the shared single decoder of the "plugin__action" form.
 		wantPlugin, wantAction, err := toolfqn.Split(s.Assert.ToolCalled)
 		if err != nil {
 			return fmt.Sprintf("invalid tool_called format %q", s.Assert.ToolCalled)

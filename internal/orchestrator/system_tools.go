@@ -50,8 +50,8 @@ type loadToolsExecutor struct {
 }
 
 // loadToolsResult is the status-only payload load_tools returns. loaded
-// carries the canonical FQNs the call loads, companions included; failed
-// carries the names that didn't resolve or aren't visible to this session
+// carries the FQNs the call loads, companions included; failed
+// carries the names that are no tool or aren't visible to this session
 // (omitted when empty). ready is true whenever at least one
 // tool loaded.
 // instruction is set exactly when ready: models routinely treat the load
@@ -111,12 +111,11 @@ func (e *loadToolsExecutor) Execute(ctx context.Context, call ToolCall) ToolResu
 	var loaded, failed []string
 	listed := make(map[string]bool, len(names))
 	for _, name := range names {
-		canonical, ok := e.orch.resolveVisibleTool(name, allowed, allowedPlugins)
-		if !ok {
+		if !e.orch.toolVisible(name, allowed, allowedPlugins) {
 			failed = append(failed, name)
 			continue
 		}
-		for _, fqn := range append([]string{canonical}, e.orch.companionsOf(canonical, allowed, allowedPlugins)...) {
+		for _, fqn := range append([]string{name}, e.orch.companionsOf(name, allowed, allowedPlugins)...) {
 			if !listed[fqn] {
 				listed[fqn] = true
 				loaded = append(loaded, fqn)
@@ -141,11 +140,10 @@ func (e *loadToolsExecutor) Execute(ctx context.Context, call ToolCall) ToolResu
 	return ToolResult{CallID: call.ID, Content: string(body)}
 }
 
-// resolveVisibleTool maps one LLM-supplied tool name to its canonical
-// FQN, applying the same profile gate (the INSPECTED plugin, not the
-// _meta route-through) and action-visibility gate (allowedToolsSet) the
-// invoke path applies. Returns (canonicalFQN, true) when the tool
-// resolves AND is visible to this session; ("", false) otherwise.
+// toolVisible reports whether a tool name the LLM supplied names a
+// registered tool this session can see, applying the same profile gate
+// (the INSPECTED plugin, not the _meta route-through) and
+// action-visibility gate (allowedToolsSet) the invoke path applies.
 //
 // The two gates are why load_tools cannot enumerate tools the operator
 // hid: the profile gate blocks plugins hidden via WhoAmI.Plugins /
@@ -155,19 +153,14 @@ func (e *loadToolsExecutor) Execute(ctx context.Context, call ToolCall) ToolResu
 // tools an upstream manifest filter excluded for this auth path).
 // answerUnloadedCall decides with it too, so a tool is loaded on call
 // exactly when load_tools could load it.
-func (o *Orchestrator) resolveVisibleTool(
-	name string, allowed map[string]struct{}, allowedPlugins cachedAllowedPlugins,
-) (string, bool) {
+func (o *Orchestrator) toolVisible(name string, allowed map[string]struct{}, allowedPlugins cachedAllowedPlugins) bool {
 	plugin, action, err := parseToolName(name)
 	if err != nil {
-		return "", false
+		return false
 	}
 	cap, ok := o.registry.GetCapability(plugin)
-	if !ok {
-		return "", false
-	}
-	if !o.pluginAllowed(cap, allowedPlugins) {
-		return "", false
+	if !ok || !o.pluginAllowed(cap, allowedPlugins) {
+		return false
 	}
 	found := false
 	for i := range cap.Actions {
@@ -177,14 +170,10 @@ func (o *Orchestrator) resolveVisibleTool(
 		}
 	}
 	if !found {
-		return "", false
+		return false
 	}
-	// The name may use the legacy dot separator; allowedToolsSet's keys are canonical.
-	canonical := toolFQN(plugin, action)
-	if _, visible := allowed[canonical]; !visible {
-		return "", false
-	}
-	return canonical, true
+	_, visible := allowed[name]
+	return visible
 }
 
 // splitToolNames splits a comma-separated tool-name list into trimmed,
@@ -215,8 +204,8 @@ func (o *Orchestrator) companionsOf(canonical string, allowed map[string]struct{
 	}
 	var out []string
 	for _, companion := range action.Companions {
-		fqn, visible := o.resolveVisibleTool(toolFQN(plugin, companion), allowed, allowedPlugins)
-		if !visible {
+		fqn := toolFQN(plugin, companion)
+		if !o.toolVisible(fqn, allowed, allowedPlugins) {
 			continue
 		}
 		if a := o.resolveAction(plugin, companion); a == nil || a.AlwaysInclude {

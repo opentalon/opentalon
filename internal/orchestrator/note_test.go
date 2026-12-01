@@ -146,7 +146,7 @@ func (l *requestRecordingLLM) Complete(ctx context.Context, req *provider.Comple
 	return l.fakeLLM.Complete(ctx, req)
 }
 
-// The next turn sends the note to the model, while the latest user message and the reply language skip it.
+// The next turn sends the note to the model, while the reply language skips it.
 func TestStoreNote_NextTurnReadsTheNote(t *testing.T) {
 	eachStore(t, func(t *testing.T, kind storeKind) {
 		const asked = "Bitte zeige mir, wie ich einen neuen Artikel im Lager anlege."
@@ -163,9 +163,6 @@ func TestStoreNote_NextTurnReadsTheNote(t *testing.T) {
 		}
 
 		sess, _ := sessions.Get("s1")
-		if got := lastUserMessage(sess.Messages); got != asked {
-			t.Errorf("latest user message = %q, want the user's request", got)
-		}
 		if got := newDetectorOrchestrator().replyLanguageDirectiveFromHistory(sess.Messages); !strings.Contains(got, "Reply in German.") {
 			t.Errorf("reply language = %q, want the user's German", got)
 		}

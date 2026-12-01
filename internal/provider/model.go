@@ -31,9 +31,7 @@ func (r ModelRef) String() string {
 type Feature string
 
 const (
-	FeatureStreaming   Feature = "streaming"
 	FeatureReasoning   Feature = "reasoning"
-	FeatureImages      Feature = "images"
 	FeatureTools       Feature = "tools"
 	FeatureInlineTools Feature = "inline_tools"
 )

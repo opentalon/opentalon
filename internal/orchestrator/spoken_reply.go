@@ -12,8 +12,6 @@ import (
 	"github.com/opentalon/opentalon/internal/provider"
 )
 
-// Spoken turns are not streamed: the spoken version must be out before anything is shown.
-
 const (
 	// SpokenMetadataKey carries the spoken version on the result and the stored reply.
 	SpokenMetadataKey = "spoken"

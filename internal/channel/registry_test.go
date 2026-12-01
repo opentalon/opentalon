@@ -2,7 +2,13 @@ package channel
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -73,26 +79,6 @@ func (m *mockChannel) stopped() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.stop
-}
-
-// mockUpdatableChannel extends mockChannel with UpdatableChannel methods
-// so StreamWriter recognises it and uses SendAndCapture/SendUpdate.
-type mockUpdatableChannel struct {
-	mockChannel
-}
-
-func (m *mockUpdatableChannel) SendAndCapture(_ context.Context, msg pkg.OutboundMessage) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.sent = append(m.sent, msg)
-	return "msg-1", nil
-}
-
-func (m *mockUpdatableChannel) SendUpdate(_ context.Context, _ string, msg pkg.OutboundMessage) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.sent = append(m.sent, msg)
-	return nil
 }
 
 type failStartChannel struct{ mockChannel }
@@ -479,104 +465,6 @@ func TestRegistryDispatchInjectsCapabilities(t *testing.T) {
 	}
 }
 
-func TestRegistryDispatchStreamWriterInjected(t *testing.T) {
-	// When a channel declares edits:true, the dispatch should inject a
-	// StreamWriter into the context. The handler can verify this.
-	var gotSW bool
-	done := make(chan struct{})
-
-	handler := func(ctx context.Context, _ string, msg pkg.InboundMessage) (pkg.OutboundMessage, error) {
-		sw := pkg.StreamWriterFromContext(ctx)
-		gotSW = sw != nil
-		// Simulate streaming: call OnChunk so the StreamWriter flushes,
-		// which means the final Send should be skipped.
-		if sw != nil {
-			sw.OnChunk(ctx, "streamed!", true)
-		}
-		close(done)
-		return pkg.OutboundMessage{ConversationID: msg.ConversationID, Content: "streamed!"}, nil
-	}
-
-	reg := NewRegistry(handler)
-	defer reg.StopAll()
-
-	ch := &mockUpdatableChannel{
-		mockChannel: mockChannel{
-			id:   "slack-stream",
-			caps: pkg.Capabilities{ID: "slack-stream", Name: "Slack", Edits: true},
-		},
-	}
-	_ = reg.Register(ch)
-
-	ch.pushMessage(pkg.InboundMessage{
-		ChannelID:      "slack-stream",
-		ConversationID: "c1",
-		Content:        "hello",
-	})
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out")
-	}
-
-	if !gotSW {
-		t.Error("expected StreamWriter to be injected for edits:true channel")
-	}
-
-	// Give dispatch goroutine time to finish.
-	time.Sleep(50 * time.Millisecond)
-	sent := ch.sentMessages()
-
-	// The StreamWriter flushed (streaming delivered the content), so the
-	// registry dispatch should have skipped the final ch.Send. However,
-	// the StreamWriter itself called Send once for the streaming flush.
-	// So we expect exactly 1 Send (from StreamWriter), not 2.
-	if len(sent) != 1 {
-		t.Errorf("expected 1 Send call (from StreamWriter), got %d", len(sent))
-	}
-}
-
-func TestRegistryDispatchNoStreamWriterWithoutEdits(t *testing.T) {
-	// Channels without edits:true should not get a StreamWriter.
-	var gotSW bool
-	done := make(chan struct{})
-
-	handler := func(ctx context.Context, _ string, msg pkg.InboundMessage) (pkg.OutboundMessage, error) {
-		gotSW = pkg.StreamWriterFromContext(ctx) != nil
-		close(done)
-		return pkg.OutboundMessage{ConversationID: msg.ConversationID, Content: "reply"}, nil
-	}
-
-	reg := NewRegistry(handler)
-	defer reg.StopAll()
-
-	ch := newMockChannel("noedit")
-	_ = reg.Register(ch)
-
-	ch.pushMessage(pkg.InboundMessage{
-		ChannelID:      "noedit",
-		ConversationID: "c1",
-		Content:        "hello",
-	})
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out")
-	}
-
-	if gotSW {
-		t.Error("StreamWriter should NOT be injected when edits is false")
-	}
-
-	time.Sleep(50 * time.Millisecond)
-	sent := ch.sentMessages()
-	if len(sent) != 1 {
-		t.Errorf("expected 1 Send call, got %d", len(sent))
-	}
-}
-
 func TestTypingIndicatorSentDuringLongHandler(t *testing.T) {
 	// When the handler takes longer than the typing indicator interval,
 	// the registry should send keepalive typing-indicator messages.
@@ -649,71 +537,12 @@ func TestTypingIndicatorSentDuringLongHandler(t *testing.T) {
 	}
 }
 
-func TestTypingIndicatorSentEvenWithStreamWriter(t *testing.T) {
-	// Typing indicators should be sent even when StreamWriter is active,
-	// because some channels (e.g. websocket-channel) suppress streaming
-	// by returning errors from SendAndCapture. The typing indicator is the
-	// only thing keeping the connection alive in that case.
-	origInterval := typingIndicatorInterval
-	typingIndicatorInterval = 50 * time.Millisecond
-	t.Cleanup(func() { typingIndicatorInterval = origInterval })
-
-	unblock := make(chan struct{})
-	handler := func(ctx context.Context, _ string, msg pkg.InboundMessage) (pkg.OutboundMessage, error) {
-		<-unblock
-		return pkg.OutboundMessage{ConversationID: msg.ConversationID, Content: "done"}, nil
-	}
-
-	reg := NewRegistry(handler)
-	defer reg.StopAll()
-
-	ch := &mockUpdatableChannel{
-		mockChannel: mockChannel{
-			id:   "stream-typing",
-			caps: pkg.Capabilities{ID: "stream-typing", Name: "Test", Edits: true},
-		},
-	}
-	_ = reg.Register(ch)
-
-	ch.pushMessage(pkg.InboundMessage{
-		ChannelID:      "stream-typing",
-		ConversationID: "c1",
-		Content:        "hello",
-	})
-
-	// Wait for typing indicators.
-	deadline := time.After(2 * time.Second)
-	for {
-		sent := ch.sentMessages()
-		typingCount := 0
-		for _, m := range sent {
-			if m.Metadata != nil && m.Metadata["_typing"] == "true" {
-				typingCount++
-			}
-		}
-		if typingCount >= 1 {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatalf("timed out waiting for typing indicator with StreamWriter active, got %d", typingCount)
-		default:
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-
-	close(unblock)
-	time.Sleep(100 * time.Millisecond)
-}
-
-func TestRegistryDispatchNoStreamWriterForNonUpdatableChannel(t *testing.T) {
-	// A channel that reports Edits=true but does NOT implement
-	// UpdatableChannel (e.g. gRPC plugin) should NOT get a StreamWriter.
-	var gotSW bool
+func TestRegistryDispatchEditsChannelGetsOneSend(t *testing.T) {
+	// A channel that reports Edits=true (e.g. a gRPC plugin) gets the
+	// final response in one Send.
 	done := make(chan struct{})
 
-	handler := func(ctx context.Context, _ string, msg pkg.InboundMessage) (pkg.OutboundMessage, error) {
-		gotSW = pkg.StreamWriterFromContext(ctx) != nil
+	handler := func(_ context.Context, _ string, msg pkg.InboundMessage) (pkg.OutboundMessage, error) {
 		close(done)
 		return pkg.OutboundMessage{ConversationID: msg.ConversationID, Content: "reply"}, nil
 	}
@@ -739,13 +568,143 @@ func TestRegistryDispatchNoStreamWriterForNonUpdatableChannel(t *testing.T) {
 		t.Fatal("timed out")
 	}
 
-	if gotSW {
-		t.Error("StreamWriter should NOT be injected for Edits:true channel that doesn't implement UpdatableChannel")
-	}
-
 	time.Sleep(50 * time.Millisecond)
 	sent := ch.sentMessages()
 	if len(sent) != 1 {
 		t.Errorf("expected 1 Send call (final response only), got %d", len(sent))
+	}
+}
+
+type replyRunner string
+
+func (r replyRunner) Run(context.Context, string, string, ...pkg.FileAttachment) (string, string, map[string]string, error) {
+	return string(r), "", nil, nil
+}
+
+// A YAML channel whose spec still carries outbound.update or outbound.send_store_id gets the reply whole, in one send.
+func TestYAMLEditsChannelGetsTheFullReplyInOneSend(t *testing.T) {
+	const reply = "Three items are below their minimum quantity. The first is the drill, the second the ladder, " +
+		"the third the safety helmet, and all three were last counted a month ago."
+	update := `
+  update:
+    method: POST
+    url: "{{env.OPENTALON_TEST_CHANNEL_URL}}/update"
+    headers:
+      Content-Type: application/json
+    body: '{"channel":"{{msg.conversation_id}}","ts":"{{msg.message_id}}","text":"{{msg.content}}"}'`
+	storeID := `
+  send_store_id: ts`
+	cases := []struct {
+		name     string
+		outbound string
+	}{
+		{"update and send_store_id", update + storeID},
+		{"update", update},
+		{"send_store_id", storeID},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var sends, updates []string
+			polled := false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				mu.Lock()
+				defer mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/poll":
+					if polled {
+						_, _ = io.WriteString(w, `{"ok":true,"result":[]}`)
+						return
+					}
+					polled = true
+					_, _ = io.WriteString(w, `{"ok":true,"result":[{"update_id":1,"message":{"text":"what is low?","chat":{"id":"C1"},"from":{"id":"U1"}}}]}`)
+				case "/send":
+					sends = append(sends, string(body))
+					_, _ = io.WriteString(w, `{"ok":true,"ts":"1700000000.000100"}`)
+				case "/update":
+					updates = append(updates, string(body))
+					_, _ = io.WriteString(w, `{"ok":true}`)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+			t.Setenv("OPENTALON_TEST_CHANNEL_URL", srv.URL)
+
+			spec := `
+kind: channel
+version: 1
+id: slack
+name: Slack
+capabilities:
+  threads: true
+  edits: true
+inbound:
+  polling:
+    method: GET
+    url: "{{env.OPENTALON_TEST_CHANNEL_URL}}/poll"
+    interval: 10ms
+    result_path: result
+  event_path: message
+  mapping:
+    conversation_id: "chat.id"
+    sender_id: "from.id"
+    content: "text"
+outbound:
+  send:
+    method: POST
+    url: "{{env.OPENTALON_TEST_CHANNEL_URL}}/send"
+    headers:
+      Content-Type: application/json
+    body: '{"channel":"{{msg.conversation_id}}","text":"{{msg.content}}"}'` + tc.outbound + "\n"
+			path := filepath.Join(t.TempDir(), "channel.yaml")
+			if err := os.WriteFile(path, []byte(spec), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			cfg := baseHandlerConfig()
+			cfg.Runner = replyRunner(reply)
+			reg := NewRegistry(NewMessageHandler(cfg))
+			defer reg.StopAll()
+			if err := NewManager(reg, nil).Load(context.Background(), ChannelEntry{Name: "slack", Plugin: path, Enabled: true}); err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			if ch, ok := reg.Get("slack"); !ok || !ch.Capabilities().Edits {
+				t.Fatalf("registered channel = %v, %v; want the slack channel declaring edits", ch, ok)
+			}
+
+			deadline := time.After(5 * time.Second)
+			for {
+				mu.Lock()
+				n := len(sends)
+				mu.Unlock()
+				if n > 0 {
+					break
+				}
+				select {
+				case <-deadline:
+					t.Fatal("timed out waiting for the reply")
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			// StopAll returns once every dispatched message is handled.
+			reg.StopAll()
+
+			mu.Lock()
+			defer mu.Unlock()
+			if len(sends) != 1 || len(updates) != 0 {
+				t.Fatalf("send called %d times and update %d times, want one send and no update; sends %q, updates %q",
+					len(sends), len(updates), sends, updates)
+			}
+			var sent struct{ Channel, Text string }
+			if err := json.Unmarshal([]byte(sends[0]), &sent); err != nil {
+				t.Fatalf("send body %q: %v", sends[0], err)
+			}
+			if sent.Channel != "C1" || sent.Text != reply {
+				t.Errorf("send body = %+v, want the full reply to C1", sent)
+			}
+		})
 	}
 }
