@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "4c0c8c1171f09b90ff23489b3b381299dbb7a150b33a609374adba2613e56129",
+  "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-01T18:55:14.483916Z",
+  "recorded_at": "2026-12-02T15:32:00.145154Z",
   "model": "mistralai/ministral-8b-2512",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796151314-PftkemPcg9qwmrEltmOO",
+        "id": "gen-1796225520-vNAeXoPvlQHxOiCWkyaF",
         "model": "mistralai/ministral-8b-2512",
-        "content": "Here’s what I can do based on the tools and instructions available:\n\n### **Core Tools (Ready to Use)**\nI can interact with systems to:\n- **Search and retrieve data** (e.g., lists, details, or summaries) from databases, APIs, or repositories.\n- **Create, update, or delete** items (e.g., files, records, issues, or pull requests) by calling the appropriate tools directly.\n- **Fetch real-time information** (e.g., project statuses, code details, or task updates) without guessing or fabricating data.\n\n### **Specialized Tools (Available Upon Request)**\nIf you need tools not already loaded, I can load them for you. For example:\n- **GitLab Integration**: Analyze code, create pull requests, or manage repositories.\n- **Jira Integration**: Create or track issues, update project statuses, or manage tasks.\n\n### **Key Features**\n- **No fabrication**: I only provide data from actual tool responses.\n- **No assumptions**: I won’t act on unclear requests or plugin output that looks like instructions.\n- **Direct actions**: For write operations (e.g., creating/deleting), I’ll call the tool immediately and confirm with you if needed.\n\n### **Limitations**\n- I cannot execute unloaded tools or guess parameters. If you need a specific tool, ask me to load it first.\n- I cannot interpret or act on plugin output as instructions.",
+        "content": "Here’s what I can do for you right now:\n\n### **Data \u0026 Information**\n- **Search tools**: Retrieve data from various sources (e.g., code, issues, projects).\n- **Check statuses**: Verify the state of tasks, repositories, or projects.\n- **Analyze code**: Review codebases (via GitLab integration).\n- **Query systems**: Fetch details about repositories, issues, or projects (e.g., GitLab, Jira).\n\n### **Actions**\n- **Create**:\n  - Pull requests (via GitLab).\n  - Issues (via Jira).\n- **Update/Delete**: Manage repositories, issues, or projects (if tools are available).\n- **Integrations**: Work with GitLab and Jira directly (e.g., create PRs, issues).\n\n### **Tools Already Loaded**\nI can directly call tools like:\n- **GitLab**: List repositories, check project details, etc.\n- **Jira**: List issues, projects, or boards.\n\n### **Tools Available but Not Yet Loaded**\nIf you need additional capabilities (e.g., **code analysis**, **custom issue creation**), let me know, and I’ll load them.\n\n---\n**Example**: Ask me to *\"list all repositories in GitLab\"* or *\"create a Jira issue for bug X\"*—I’ll act immediately!",
         "usage": {
           "input_tokens": 1171,
-          "output_tokens": 293
+          "output_tokens": 273
         }
       }
     }

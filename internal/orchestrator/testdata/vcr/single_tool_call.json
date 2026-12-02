@@ -1,7 +1,7 @@
 {
-  "prompt_hash": "4c0c8c1171f09b90ff23489b3b381299dbb7a150b33a609374adba2613e56129",
+  "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-01T18:54:41.449817Z",
+  "recorded_at": "2026-12-02T15:31:28.034214Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChbWkZrx6EkDwUMpmXKpc",
+        "id": "msg_011Chd94exEhMBHQYaxiWMMj",
         "model": "claude-haiku-4-5-20251001",
-        "content": "I'll analyze the code in your repository. Let me load the GitLab code analysis tool first.",
+        "content": "I'll analyze the code in myrepo for you. Let me load the GitLab code analysis tool first.",
         "tool_calls": [
           {
-            "id": "toolu_01C7kqUjq2FrvFHWQPtKRbgm",
+            "id": "toolu_01FFbdSXumKDNBxsh2FB6hvL",
             "name": "_meta__load_tools",
             "arguments": {
               "names": "gitlab__analyze_code"
@@ -52,7 +52,7 @@
         ],
         "usage": {
           "input_tokens": 1585,
-          "output_tokens": 82
+          "output_tokens": 85
         }
       }
     },
@@ -70,10 +70,10 @@
           },
           {
             "role": "assistant",
-            "content": "I'll analyze the code in your repository. Let me load the GitLab code analysis tool first.",
+            "content": "I'll analyze the code in myrepo for you. Let me load the GitLab code analysis tool first.",
             "tool_calls": [
               {
-                "id": "toolu_01C7kqUjq2FrvFHWQPtKRbgm",
+                "id": "toolu_01FFbdSXumKDNBxsh2FB6hvL",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code"
@@ -84,7 +84,7 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "toolu_01C7kqUjq2FrvFHWQPtKRbgm"
+            "tool_call_id": "toolu_01FFbdSXumKDNBxsh2FB6hvL"
           }
         ],
         "tools": [
@@ -122,12 +122,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChbWkerLiaD6aHAKUfLi5",
+        "id": "msg_011Chd94jwPHfuDtWC9H8Pxd",
         "model": "claude-haiku-4-5-20251001",
-        "content": "Now let me analyze the code in your repository:",
+        "content": "Now let me analyze the code in myrepo:",
         "tool_calls": [
           {
-            "id": "toolu_014p32cUJm64JUE6tLtV764d",
+            "id": "toolu_01XBGL3ux25tTZd4LVf5uhvS",
             "name": "gitlab__analyze_code",
             "arguments": {
               "repo": "myrepo"
@@ -135,8 +135,8 @@
           }
         ],
         "usage": {
-          "input_tokens": 1890,
-          "output_tokens": 68
+          "input_tokens": 1893,
+          "output_tokens": 69
         }
       }
     },
@@ -154,10 +154,10 @@
           },
           {
             "role": "assistant",
-            "content": "I'll analyze the code in your repository. Let me load the GitLab code analysis tool first.",
+            "content": "I'll analyze the code in myrepo for you. Let me load the GitLab code analysis tool first.",
             "tool_calls": [
               {
-                "id": "toolu_01C7kqUjq2FrvFHWQPtKRbgm",
+                "id": "toolu_01FFbdSXumKDNBxsh2FB6hvL",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code"
@@ -168,14 +168,14 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "toolu_01C7kqUjq2FrvFHWQPtKRbgm"
+            "tool_call_id": "toolu_01FFbdSXumKDNBxsh2FB6hvL"
           },
           {
             "role": "assistant",
-            "content": "Now let me analyze the code in your repository:",
+            "content": "Now let me analyze the code in myrepo:",
             "tool_calls": [
               {
-                "id": "toolu_014p32cUJm64JUE6tLtV764d",
+                "id": "toolu_01XBGL3ux25tTZd4LVf5uhvS",
                 "name": "gitlab__analyze_code",
                 "arguments": {
                   "repo": "myrepo"
@@ -186,7 +186,7 @@
           {
             "role": "tool",
             "content": "executed gitlab.analyze_code",
-            "tool_call_id": "toolu_014p32cUJm64JUE6tLtV764d"
+            "tool_call_id": "toolu_01XBGL3ux25tTZd4LVf5uhvS"
           }
         ],
         "tools": [
@@ -224,12 +224,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChbWkj669by6mQGZ89rjT",
+        "id": "msg_011Chd94pQGTgs38gY5Qfvdc",
         "model": "claude-haiku-4-5-20251001",
-        "content": "I've started the code analysis for myrepo. The analysis has been executed and will examine your repository's codebase. The results should help identify code quality issues, potential bugs, style violations, and other insights about your code structure.",
+        "content": "The code analysis for myrepo has been completed. The analysis was executed successfully. The results should now be available for review. Would you like me to help you with any specific aspects of the code or do you need further details?",
         "usage": {
-          "input_tokens": 1976,
-          "output_tokens": 52
+          "input_tokens": 1980,
+          "output_tokens": 50
         }
       }
     }
