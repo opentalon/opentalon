@@ -1,7 +1,9 @@
 # .github/workflows/talooner.yml
 # Settings → Secrets and variables → Actions:
 #   secret   TALOONER_LICENSE_KEY     your Talooner license key
-#   secret   ANTHROPIC_API_KEY        AI review model provider (billed by Anthropic, not by Talooner)
+#   secret   OPENROUTER_API_KEY       AI review model provider (billed by OpenRouter, not by Talooner)
+#   variable TALOONER_MODEL           deepseek/deepseek-v4.1-flash-1017
+#   variable TALOONER_MODEL_BASE_URL  https://openrouter.ai/api/v1
 #   variable CDM_URL                  decision-model endpoint (SubQ Snap or Jev)
 #   secret   CDM_TOKEN                decision-model token
 # Settings → Actions → General: allow GitHub Actions to create and approve pull requests.
@@ -101,8 +103,9 @@ jobs:
         env:
           TALOONER_PROVIDER: github
           TALOONER_LICENSE_KEY: ${{ secrets.TALOONER_LICENSE_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          TALOONER_MODEL: claude-haiku-5-5
+          TALOONER_MODEL_BASE_URL: ${{ vars.TALOONER_MODEL_BASE_URL }}
+          TALOONER_MODEL: ${{ vars.TALOONER_MODEL }}
+          TALOONER_MODEL_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           CDM_URL: ${{ vars.CDM_URL }}
           CDM_TOKEN: ${{ secrets.CDM_TOKEN }}
           TALOONER_ADVICE_MODE: "1"

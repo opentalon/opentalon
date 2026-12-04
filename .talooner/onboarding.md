@@ -18,7 +18,7 @@ Changes here wait for a review before merge.
 
 ## AI review
 
-on — provider: anthropic, model: claude-haiku-5-5
+on — provider: openrouter, model: deepseek/deepseek-v4.1-flash-1017
 
 ## Decision model
 
