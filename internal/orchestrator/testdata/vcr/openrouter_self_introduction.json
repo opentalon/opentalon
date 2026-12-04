@@ -1,12 +1,12 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-02T15:31:41.971935Z",
-  "model": "mistralai/ministral-8b-2512",
+  "recorded_at": "2026-12-04T11:04:04.296924Z",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
   "interactions": [
     {
       "request": {
-        "model": "mistralai/ministral-8b-2512",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
         "messages": [
           {
             "role": "system",
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796225502-25b40aKiABdxMr2LXNTq",
-        "model": "mistralai/ministral-8b-2512",
-        "content": "Hello! I’m OpenTalon, your AI assistant designed to help with tasks, data retrieval, and automation. I work by calling the right tools to fetch accurate information, create, update, or manage content—all while ensuring safety and precision. How can I assist you today?",
+        "id": "gen-1796382244-kn84muA872aLCDrCyak3",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "content": "Hi, I'm **OpenTalon** — an AI orchestration platform built by opentalon.ai.\n\nWhat that means in practice: I don't just chat — I act. When a request needs real data or a real change made somewhere, I call the right tools to get it done rather than guessing or describing what I *would* do.\n\nHere's what I can work with right now:\n\n- **GitLab** — analyze code, create pull requests\n- **Jira** — create issues\n- Plus orchestration tooling under the hood for coordinating those actions\n\nSo whether you want a code review before a merge, a PR opened for a fix, or a ticket filed for something you've spotted, I can handle that end to end. Write actions go through a confirmation step, so nothing gets changed without your approval.\n\nWhat would you like to get done?",
         "usage": {
-          "input_tokens": 1124,
-          "output_tokens": 58
+          "input_tokens": 1343,
+          "output_tokens": 212
         }
       }
     }

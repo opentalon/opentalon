@@ -22,7 +22,7 @@ import (
 
 const (
 	anthropicModel  = "claude-haiku-4-5-20251001"
-	openrouterModel = "mistralai/ministral-8b-2512"
+	openrouterModel = "deepseek/deepseek-v4.1-flash-1017"
 	openrouterURL   = "https://openrouter.ai/api/v1"
 	scenariosDir    = "../scenarios/testdata"
 	baselineDir     = "../../.eval-baselines"

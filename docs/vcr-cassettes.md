@@ -25,6 +25,6 @@ git add internal/orchestrator/testdata/vcr/
 git commit -m "chore: re-record VCR cassettes"
 ```
 
-`ANTHROPIC_API_KEY` records the Anthropic/Haiku scenarios; `OPENROUTER_API_KEY` records the OpenRouter/Ministral scenarios. Each is optional — omitting one skips that provider's cassettes.
+`OPENROUTER_API_KEY` records the OpenRouter/deepseek scenarios; `ANTHROPIC_API_KEY` records the Anthropic/Haiku scenarios. Each is optional — omitting one skips that provider's cassettes and leaves its existing recordings untouched.
 
 A recording that fails, a 401 included, empties the cassettes it was recording: restore them with `git checkout -- internal/orchestrator/testdata/vcr` and record again.
