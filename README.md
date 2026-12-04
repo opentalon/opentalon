@@ -259,11 +259,11 @@ All LLM system prompt text lives in `internal/prompts/*.txt` and is loaded via `
 
 ### Structural integration tests
 
-`internal/orchestrator/integration_test.go` (build tag `integration`) hits the real Anthropic API at temperature=0 and asserts structural properties: correct tool selection, no hallucinated plugins, no max-iteration breach, no empty answer. Run before a release:
+`internal/orchestrator/integration_test.go` (build tag `integration`) hits the real provider APIs at temperature=0 and asserts structural properties: correct tool selection, no hallucinated plugins, no max-iteration breach, no empty answer. Run before a release:
 
 ```bash
-ANTHROPIC_API_KEY=<key> make test-structural
-# OpenRouter tests also run if OPENROUTER_API_KEY is set
+OPENROUTER_API_KEY=<key> make test-structural   # OpenRouter / deepseek/deepseek-v4.1-flash-1017
+# Anthropic tests also run if ANTHROPIC_API_KEY is set
 ```
 
 These are gated in CI by `.github/workflows/release-gate.yml` on every release and push to `release/*` branches.
@@ -273,7 +273,7 @@ These are gated in CI by `.github/workflows/release-gate.yml` on every release a
 `internal/eval/` contains a YAML-driven scenario runner with baseline tracking. Scenarios live in `internal/eval/scenarios/*.yaml`. Add new scenarios there without touching Go code.
 
 ```bash
-ANTHROPIC_API_KEY=<key> make eval
+OPENROUTER_API_KEY=<key> make eval   # deepseek via OpenRouter; Anthropic too if its key is set
 ```
 
 Pass rate is checked against a baseline stored in `.eval-baselines/<git-tag>.json`. On the first run for a given tag the baseline is saved; subsequent runs fail if pass rate regresses. The eval runs on minor/major releases only (patch releases skip it).

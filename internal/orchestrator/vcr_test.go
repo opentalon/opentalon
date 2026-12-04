@@ -20,7 +20,7 @@ import (
 
 const (
 	recordModelAnthropic  = "claude-haiku-4-5-20251001"
-	recordModelOpenRouter = "mistralai/ministral-8b-2512"
+	recordModelOpenRouter = "deepseek/deepseek-v4.1-flash-1017"
 	openrouterBaseURL     = "https://openrouter.ai/api/v1"
 )
 
@@ -95,7 +95,7 @@ func vcrCtx() context.Context {
 }
 
 // vcrCtxOpenRouter injects the OpenRouter model. The "openrouter/" prefix is
-// stripped, leaving "mistralai/ministral-8b-2512" which OpenRouter expects.
+// stripped, leaving "deepseek/deepseek-v4.1-flash-1017" which OpenRouter expects.
 func vcrCtxOpenRouter() context.Context {
 	return profile.WithProfile(context.Background(), &profile.Profile{
 		Model: "openrouter/" + recordModelOpenRouter,

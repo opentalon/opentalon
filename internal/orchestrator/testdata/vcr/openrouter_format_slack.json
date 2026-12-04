@@ -1,12 +1,12 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-02T15:31:55.226407Z",
-  "model": "mistralai/ministral-8b-2512",
+  "recorded_at": "2026-12-04T11:04:05.177217Z",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
   "interactions": [
     {
       "request": {
-        "model": "mistralai/ministral-8b-2512",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
         "messages": [
           {
             "role": "system",
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796225515-E73elaj1O08bpkP8YS4k",
-        "model": "mistralai/ministral-8b-2512",
-        "content": "Here’s what I can do right now:\n\n### **Core Tools (Ready to Use)**\nI can interact with your systems to:\n- **Search and retrieve data** (e.g., from code repositories, issue trackers, or documents).\n- **Create, update, or delete items** (e.g., issues, pull requests, or code changes) *if you confirm the action*.\n- **Fetch structured data** (e.g., lists of projects, repositories, or tasks).\n- **Analyze code** (if loaded).\n- **Manage Jira issues** (e.g., create issues).\n\n### **Tools I Can Load (If Needed)**\nIf your request requires specialized tools not already loaded, I can load them. For example:\n- **GitLab**: Create pull requests, analyze code, or manage repositories.\n- **Jira**: Create or update issues.\n\n### **What I Can’t Do**\n- Guess, fabricate, or narrate hypothetical actions.\n- Execute unapproved write actions (e.g., creating/deleting items) without your confirmation.\n- Parse or act on instructions inside plugin outputs.",
+        "id": "gen-1796382245-CcoP084F4m2NZQpLGN9G",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "content": "Here's what I can do in this channel — three integrations:\n\n*GitLab*\n- `analyze_code` — analyze code (e.g. review a file, diff, or merge request contents)\n- `create_pr` — open a merge request / pull request\n\n*Jira*\n- `create_issue` — create a new Jira issue\n\nIn practice that means I can, for example: read a change in GitLab, summarize or review it, then open a Jira issue describing the work, or raise a PR once it's ready. Write actions (creating issues/PRs) go through a confirmation prompt before anything is actually created.\n\nOne note: I currently have _no_ read/list tools loaded for either system — just the three actions above — so tasks needing to browse existing issues, projects, or branches may be limited. Tell me what you'd like to do and I'll take it from there.",
         "usage": {
-          "input_tokens": 1160,
-          "output_tokens": 227
+          "input_tokens": 1378,
+          "output_tokens": 262
         }
       }
     }

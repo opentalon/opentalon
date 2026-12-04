@@ -60,18 +60,21 @@ lint:
 	golangci-lint run
 
 # ── VCR cassettes ────────────────────────────────────────────────────────────
-# Re-record all VCR cassettes against the real Anthropic API.
-# Requires: ANTHROPIC_API_KEY to be set.
+# Re-record all VCR cassettes against the real provider APIs.
+# Requires OPENROUTER_API_KEY and/or ANTHROPIC_API_KEY; a missing key skips that
+# provider's cassettes and leaves its existing recordings untouched.
 # Run this after changing anything in internal/prompts/.
 # ── Structural integration tests ─────────────────────────────────────────────
-# Hits the real Anthropic API at temperature=0. Requires ANTHROPIC_API_KEY.
+# Hits the real provider APIs at temperature=0. Requires OPENROUTER_API_KEY
+# and/or ANTHROPIC_API_KEY.
 # Run before a release to verify structural correctness.
 test-structural:
 	go test -tags integration -race -v -run TestIntegrationScenarios ./internal/orchestrator/...
 
 # ── Eval framework ────────────────────────────────────────────────────────────
 # YAML-driven scenario runner with pass-rate baseline tracking.
-# Requires ANTHROPIC_API_KEY. Fails if pass rate regresses vs stored baseline.
+# Requires OPENROUTER_API_KEY and/or ANTHROPIC_API_KEY.
+# Fails if pass rate regresses vs stored baseline.
 eval:
 	go test -tags eval -v -run TestEval ./internal/eval/...
 

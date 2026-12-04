@@ -1,12 +1,12 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-02T15:32:00.145154Z",
-  "model": "mistralai/ministral-8b-2512",
+  "recorded_at": "2026-12-04T11:04:09.343457Z",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
   "interactions": [
     {
       "request": {
-        "model": "mistralai/ministral-8b-2512",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
         "messages": [
           {
             "role": "system",
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796225520-vNAeXoPvlQHxOiCWkyaF",
-        "model": "mistralai/ministral-8b-2512",
-        "content": "Here’s what I can do for you right now:\n\n### **Data \u0026 Information**\n- **Search tools**: Retrieve data from various sources (e.g., code, issues, projects).\n- **Check statuses**: Verify the state of tasks, repositories, or projects.\n- **Analyze code**: Review codebases (via GitLab integration).\n- **Query systems**: Fetch details about repositories, issues, or projects (e.g., GitLab, Jira).\n\n### **Actions**\n- **Create**:\n  - Pull requests (via GitLab).\n  - Issues (via Jira).\n- **Update/Delete**: Manage repositories, issues, or projects (if tools are available).\n- **Integrations**: Work with GitLab and Jira directly (e.g., create PRs, issues).\n\n### **Tools Already Loaded**\nI can directly call tools like:\n- **GitLab**: List repositories, check project details, etc.\n- **Jira**: List issues, projects, or boards.\n\n### **Tools Available but Not Yet Loaded**\nIf you need additional capabilities (e.g., **code analysis**, **custom issue creation**), let me know, and I’ll load them.\n\n---\n**Example**: Ask me to *\"list all repositories in GitLab\"* or *\"create a Jira issue for bug X\"*—I’ll act immediately!",
+        "id": "gen-1796382249-6dB4Qyz97HSf0c0BMPlO",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "content": "Here's what I can do in this chat:\n\n\u003cb\u003eJira\u003c/b\u003e\n• \u003ccode\u003ecreate_issue\u003c/code\u003e — create a new Jira issue (task, bug, story, etc.)\n\n\u003cb\u003eGitLab\u003c/b\u003e\n• \u003ccode\u003eanalyze_code\u003c/code\u003e — analyze code (e.g. review or explain a file/MR)\n• \u003ccode\u003ecreate_pr\u003c/code\u003e — open a merge/pull request\n\nFor write actions (creating issues or PRs) I'll fire the tool right away — the system will show you a confirmation step before anything is actually created.\n\nWant me to use any of these?",
         "usage": {
-          "input_tokens": 1171,
-          "output_tokens": 273
+          "input_tokens": 1390,
+          "output_tokens": 205
         }
       }
     }

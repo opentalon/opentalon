@@ -1,12 +1,12 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-02T15:31:26.946892Z",
-  "model": "mistralai/ministral-8b-2512",
+  "recorded_at": "2026-12-04T11:03:54.577827Z",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
   "interactions": [
     {
       "request": {
-        "model": "mistralai/ministral-8b-2512",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
         "messages": [
           {
             "role": "system",
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796225487-eqC9xT8PWbI38tIVtOos",
-        "model": "mistralai/ministral-8b-2512",
-        "content": "Hi! How can I assist you today?",
+        "id": "gen-1796382235-x2eARvKlwPhcQLRxgavX",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "content": "Hello! How can I help you today?",
         "usage": {
-          "input_tokens": 1057,
-          "output_tokens": 10
+          "input_tokens": 1276,
+          "output_tokens": 11
         }
       }
     }

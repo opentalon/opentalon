@@ -1,12 +1,12 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-02T15:31:31.348206Z",
-  "model": "mistralai/ministral-8b-2512",
+  "recorded_at": "2026-12-04T11:03:56.448749Z",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
   "interactions": [
     {
       "request": {
-        "model": "mistralai/ministral-8b-2512",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
         "messages": [
           {
             "role": "system",
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796225491-y9IZElStAwOvGTnMDy5v",
-        "model": "mistralai/ministral-8b-2512",
+        "id": "gen-1796382236-Yq9yzRM83nfPNVQ1QuIt",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
         "content": "",
         "tool_calls": [
           {
-            "id": "nYWRgMwi2",
+            "id": "chatcmpl-tool-93302a78ca1d46d7",
             "name": "_meta__load_tools",
             "arguments": {
               "names": "gitlab__analyze_code"
@@ -51,14 +51,14 @@
           }
         ],
         "usage": {
-          "input_tokens": 1062,
-          "output_tokens": 19
+          "input_tokens": 1281,
+          "output_tokens": 98
         }
       }
     },
     {
       "request": {
-        "model": "mistralai/ministral-8b-2512",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
         "messages": [
           {
             "role": "system",
@@ -73,7 +73,7 @@
             "content": "",
             "tool_calls": [
               {
-                "id": "nYWRgMwi2",
+                "id": "chatcmpl-tool-93302a78ca1d46d7",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code"
@@ -84,7 +84,7 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "nYWRgMwi2"
+            "tool_call_id": "chatcmpl-tool-93302a78ca1d46d7"
           }
         ],
         "tools": [
@@ -122,12 +122,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796225491-nOJMqTxffZtbsE2htlkd",
-        "model": "mistralai/ministral-8b-2512",
+        "id": "gen-1796382237-8rW0E5KkAjs4QvKpqIEo",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
         "content": "",
         "tool_calls": [
           {
-            "id": "NY7auyAZD",
+            "id": "chatcmpl-tool-8b889541d931655e",
             "name": "gitlab__analyze_code",
             "arguments": {
               "repo": "myrepo"
@@ -135,14 +135,14 @@
           }
         ],
         "usage": {
-          "input_tokens": 1294,
-          "output_tokens": 16
+          "input_tokens": 1539,
+          "output_tokens": 44
         }
       }
     },
     {
       "request": {
-        "model": "mistralai/ministral-8b-2512",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
         "messages": [
           {
             "role": "system",
@@ -157,7 +157,7 @@
             "content": "",
             "tool_calls": [
               {
-                "id": "nYWRgMwi2",
+                "id": "chatcmpl-tool-93302a78ca1d46d7",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code"
@@ -168,14 +168,14 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "nYWRgMwi2"
+            "tool_call_id": "chatcmpl-tool-93302a78ca1d46d7"
           },
           {
             "role": "assistant",
             "content": "",
             "tool_calls": [
               {
-                "id": "NY7auyAZD",
+                "id": "chatcmpl-tool-8b889541d931655e",
                 "name": "gitlab__analyze_code",
                 "arguments": {
                   "repo": "myrepo"
@@ -186,7 +186,7 @@
           {
             "role": "tool",
             "content": "executed gitlab.analyze_code",
-            "tool_call_id": "NY7auyAZD"
+            "tool_call_id": "chatcmpl-tool-8b889541d931655e"
           }
         ],
         "tools": [
@@ -224,12 +224,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796225492-vJCPYdt16ZRh8w3XGdju",
-        "model": "mistralai/ministral-8b-2512",
-        "content": "The code in your repository `myrepo` has been analyzed. Let me know if you need specific details or findings from the analysis!",
+        "id": "gen-1796382239-DWuWdc1g34lplcC9l6Ii",
+        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "content": "I ran the code analysis on `myrepo`, but the tool came back with only an execution acknowledgment — no findings, metrics, or report content. So I don't have any actual analysis results to share.\n\nA couple of things worth checking:\n- Confirm the repository name/namespace is exactly right (if it lives under a group or user, the full path may be needed).\n- Confirm the analysis service is enabled for that repo, since the call succeeded without producing output.\n\nIf you can confirm the repo path, I can re-run it.",
         "usage": {
-          "input_tokens": 1320,
-          "output_tokens": 28
+          "input_tokens": 1602,
+          "output_tokens": 143
         }
       }
     }
