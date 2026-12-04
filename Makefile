@@ -1,4 +1,4 @@
-.PHONY: all build test lint deps setup plugin channel run clean clean-cache clean-plugins clean-channels clean-skills clean-lua-plugins proto vcr-record-all test-structural eval
+.PHONY: all build test lint deps setup plugin channel run clean clean-cache clean-plugins clean-channels clean-skills clean-lua-plugins proto vcr-record-all test-structural eval eval-baseline
 
 BINARY      := opentalon
 CMD_PKG     := ./cmd/opentalon
@@ -77,6 +77,13 @@ test-structural:
 # Fails if pass rate regresses vs stored baseline.
 eval:
 	go test -tags eval -v -run TestEval ./internal/eval/...
+
+# Seed .eval-baselines/<tag>.json for a release before the tag exists.
+# Commit the file on the commit that will be tagged.
+# Usage: EVAL_TAG=v0.4.1 make eval-baseline
+eval-baseline:
+	@test -n "$$EVAL_TAG" || { echo "set EVAL_TAG=vX.Y.Z"; exit 1; }
+	EVAL_TAG=$$EVAL_TAG EVAL_SAVE_BASELINE=1 go test -tags eval -v -run TestEval ./internal/eval/...
 
 vcr-record-all:
 	@if [ -n "$$ANTHROPIC_API_KEY" ] || [ -n "$$OPENROUTER_API_KEY" ]; then \
