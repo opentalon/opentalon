@@ -276,7 +276,14 @@ These are gated in CI by `.github/workflows/release-gate.yml` on every release a
 OPENROUTER_API_KEY=<key> make eval   # deepseek via OpenRouter; Anthropic too if its key is set
 ```
 
-Pass rate is checked against a baseline stored in `.eval-baselines/<git-tag>.json`. On the first run for a given tag the baseline is saved; subsequent runs fail if pass rate regresses. The eval runs on minor/major releases only (patch releases skip it).
+Pass rate is checked against a baseline stored in `.eval-baselines/<git-tag>.json`. Seed it on the commit that will be tagged, before creating the tag, and commit the file:
+
+```bash
+EVAL_TAG=v0.4.1 make eval-baseline
+git add .eval-baselines/v0.4.1.json
+```
+
+Without a baseline the gate fails with "no baseline for tag"; with one, a lower pass rate fails. Release events run the eval for minor/major tags only (patch releases skip it); `workflow_dispatch` always runs it, so dispatch the gate on the tag to check a patch release.
 
 > Re-recording VCR cassettes after prompt or scenario changes is documented in [docs/vcr-cassettes.md](docs/vcr-cassettes.md).
 

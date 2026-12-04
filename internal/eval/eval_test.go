@@ -55,6 +55,9 @@ func evalProviders() []evalProvider {
 }
 
 func currentTag() string {
+	if tag := strings.TrimSpace(os.Getenv("EVAL_TAG")); tag != "" {
+		return tag
+	}
 	out, err := exec.Command("git", "describe", "--tags", "--exact-match").Output()
 	if err != nil {
 		return ""
@@ -189,7 +192,7 @@ func TestEval(t *testing.T) {
 				t.Logf("saved baseline to %s", baselinePath)
 			}
 		} else {
-			t.Errorf("no baseline for tag %s; run with EVAL_SAVE_BASELINE=1 to create one", tag)
+			t.Errorf("no baseline for tag %s; seed one with EVAL_TAG=%s make eval-baseline", tag, tag)
 		}
 	}
 
