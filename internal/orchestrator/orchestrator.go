@@ -143,7 +143,9 @@ type OrchestratorOpts struct {
 	SessionTitlePrompt   string                        // system prompt for the background title-generation pass (maybeGenerateTitle); empty = default in internal/prompts
 	SessionTitlesEnabled bool                          // master switch for first-turn title generation; default false so tests that don't allocate the extra LLM response don't deadlock on a shared fake. Production (main.go) sets true.
 	// Confirmation is the confirmation check and its reply classifier; zero = no check.
-	Confirmation           ConfirmationConfig
+	Confirmation ConfirmationConfig
+	// Policy is the tln policy check on tool calls; zero = no check.
+	Policy                 PolicyConfig
 	MaxConcurrentSessions  int                // max sessions running in parallel; default 1 (sequential)
 	GroupPluginLookup      GroupPluginLookup  // optional; when set, filters tool list by profile group
 	UsageRecorder          UsageRecorder      // optional; when set, records LLM usage after each run
@@ -343,6 +345,7 @@ type Orchestrator struct {
 	sessionTitlePrompt   string                        // system prompt for the title-generation pass; defaulted to prompts.SessionTitle in NewWithRules
 	sessionTitlesEnabled bool                          // master switch; when false maybeGenerateTitle returns immediately and the Run-defer spawn is a cheap no-op
 	confirmation         ConfirmationConfig
+	policy               PolicyConfig
 	repairConfig         RepairConfig       // normalized in NewWithRules (MaxAttempts and Timeout defaults applied)
 	calibrators          *calibrators       // per-model correction between the token estimate and what the provider charges; always allocated
 	groupPluginLookup    GroupPluginLookup  // optional; nil = no group-based filtering
@@ -624,6 +627,7 @@ func NewWithRules(
 		sessionTitlePrompt:   opts.SessionTitlePrompt,
 		sessionTitlesEnabled: opts.SessionTitlesEnabled,
 		confirmation:         opts.Confirmation,
+		policy:               opts.Policy,
 		repairConfig:         repairCfg,
 		calibrators:          newCalibrators(),
 		groupPluginLookup:    opts.GroupPluginLookup,
@@ -1869,7 +1873,9 @@ func (o *Orchestrator) decideConfirmation(ctx context.Context, call ToolCall) (g
 	}
 	// Shared head with the repair phase's consent boundary: gate configured,
 	// action not read-only, confirmation plugin says yes.
-	if !o.callRequiresConfirmation(ctx, call) {
+	// A call the policy requires approval for is asked about even when the
+	// confirmation plugin would let it run; executeCall refuses it unapproved.
+	if !o.callRequiresConfirmation(ctx, call) && !o.policyRequiresApproval(ctx, call) {
 		return gateDecision{outcome: gateExecute}, nil
 	}
 	log := logger.FromContext(ctx)
@@ -2548,6 +2554,9 @@ func (o *Orchestrator) executeCall(ctx context.Context, call ToolCall) ToolResul
 	if actorID := actor.Actor(ctx); actorID != "" && admitted.action != nil && admitted.action.AuditLog {
 		slog.Info("audit", "actor", actorID, "plugin", call.Plugin, "action", call.Action, "args", call.Args)
 	}
+	if msg, allowed := o.checkPolicyPre(ctx, call, admitted.action); !allowed {
+		return o.emitRefusalResult(ctx, call, msg, dispatchStart)
+	}
 
 	// Pick bidi when the plugin declared SupportsCallbacks AND the
 	// underlying executor implements BidiExecutor (today: the gRPC
@@ -2570,6 +2579,7 @@ func (o *Orchestrator) executeCall(ctx context.Context, call ToolCall) ToolResul
 	}
 	result = o.guard.ValidateResult(call, result)
 	result = o.guard.Sanitize(result)
+	result = o.checkPolicyPost(ctx, call, admitted.action, result)
 	if result.Suspended != nil {
 		// A paused sub-agent call emits its tool_call_result when it ends, under this event.
 		result.Suspended.EventID = emit.ParentID(ctx)
