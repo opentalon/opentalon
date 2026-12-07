@@ -22,8 +22,9 @@
 //
 // The host's own facts (tool.*, actor.*, session.*, spend.*, turn.*, now.*)
 // are written first and never dropped. Only the call's payload — arg.* and
-// result.* — is capped; facts.truncated says whether it was, so a rule can
-// refuse a call whose arguments were too large to check in full.
+// result.* — is capped, its top-level values before anything nested; when
+// the cap cut it, facts.truncated is true and Truncated says so, so the host
+// can refuse a call it could not check in full.
 package policyfacts
 
 import (
@@ -48,7 +49,7 @@ const (
 // amount of work.
 const (
 	maxDepth        = 8
-	maxPayloadFacts = 512
+	maxPayloadFacts = 2048
 )
 
 // Fact is one entity-attribute-value triple, shaped like the facts
@@ -143,21 +144,74 @@ func Build(call Call, cx Context, result *Result) []Fact {
 		b.attr(id, "result.failed", result.Failed)
 	}
 
-	// The payload comes last and is the only part the cap applies to.
+	// The payload comes last and is the only part the cap applies to. Its
+	// top-level values go first and nested ones after, so a large array or
+	// object cannot push a plain value such as arg.amount out under the cap.
 	b.payload = true
-	types := paramTypes(call.Params)
-	for _, name := range sortedKeys(call.Args) {
-		b.value(id, "arg."+name, typedArg(call.Args[name], types[name]), 0)
-	}
-	if result != nil {
-		var v any
-		if result.Structured != "" && json.Unmarshal([]byte(result.Structured), &v) == nil {
-			b.value(id, "result", v, 0)
+	top := payloadValues(call, result)
+	for _, nested := range []bool{false, true} {
+		for _, e := range top {
+			if isNested(e.v) == nested {
+				b.value(id, e.path, e.v, e.depth)
+			}
 		}
 	}
 	b.payload = false
 	b.attr(id, "facts.truncated", b.truncated)
 	return b.facts
+}
+
+// Truncated reports whether the cap cut the payload of facts Build returned.
+func Truncated(facts []Fact) bool {
+	truncated := Attr("facts.truncated")
+	for _, f := range facts {
+		if f.RecordID == CallRecord && f.Attribute == truncated {
+			return f.Value == true
+		}
+	}
+	return false
+}
+
+// payloadEntry is one top-level value of a call's payload: an argument, or
+// a key of its structured result.
+type payloadEntry struct {
+	path  string
+	v     any
+	depth int
+}
+
+func payloadValues(call Call, result *Result) []payloadEntry {
+	var top []payloadEntry
+	types := paramTypes(call.Params)
+	for _, name := range sortedKeys(call.Args) {
+		top = append(top, payloadEntry{"arg." + name, typedArg(call.Args[name], types[name]), 0})
+	}
+	if result == nil || result.Structured == "" {
+		return top
+	}
+	var v any
+	if json.Unmarshal([]byte(result.Structured), &v) != nil {
+		return top
+	}
+	if m, ok := v.(map[string]any); ok {
+		for _, k := range sortedKeys(m) {
+			top = append(top, payloadEntry{"result." + k, m[k], 1})
+		}
+		return top
+	}
+	return append(top, payloadEntry{"result", v, 0})
+}
+
+// isNested reports whether v expands into more than one fact of its own:
+// an object, or an array of objects.
+func isNested(v any) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		return true
+	case []any:
+		return hasObject(x)
+	}
+	return false
 }
 
 type builder struct {

@@ -239,6 +239,9 @@ func TestBuildCapsOnlyThePayload(t *testing.T) {
 			t.Errorf("%s = %#v, want %#v", attr, got[attr], want)
 		}
 	}
+	if !Truncated(facts) {
+		t.Error("Truncated = false for a cut payload")
+	}
 
 	deep := `{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"leaf":1}}}}}}}}}}}`
 	for _, f := range Build(Call{ID: "c6", Args: map[string]string{"x": deep}}, Context{}, nil) {
@@ -274,3 +277,45 @@ func mapKeys(m map[string]any) []string {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// Padding the payload with a large array or object, under names that sort
+// first, must not push a plain argument a rule matches on out of the facts.
+func TestBuildKeepsTopLevelArgsUnderTheCap(t *testing.T) {
+	lines := "["
+	for i := 0; i < 3000; i++ {
+		if i > 0 {
+			lines += ","
+		}
+		lines += `{"n":1}`
+	}
+	lines += "]"
+	meta := "{"
+	for i := 0; i < 3000; i++ {
+		if i > 0 {
+			meta += ","
+		}
+		meta += `"k` + strconv.Itoa(i) + `":1`
+	}
+	meta += "}"
+	call := Call{ID: "c8", Plugin: "bank", Action: "pay",
+		Args:   map[string]string{"aaa": lines, "aab": meta, "amount": "5000", "zz": "last"},
+		Params: []Param{{Name: "amount", Type: "number"}}}
+	facts := Build(call, Context{}, &Result{Structured: `{"a":` + lines + `,"status":"ok"}`})
+
+	got := index(facts)[CallRecord]
+	for attr, want := range map[string]any{
+		Attr("arg.amount"):    5000.0,
+		Attr("arg.zz"):        "last",
+		Attr("result.status"): "ok",
+	} {
+		if !reflect.DeepEqual(got[attr], want) {
+			t.Errorf("%s = %#v, want %#v", attr, got[attr], want)
+		}
+	}
+	if !Truncated(facts) {
+		t.Error("Truncated = false for a cut payload")
+	}
+	if Truncated(Build(Call{ID: "c9", Args: map[string]string{"amount": "1"}}, Context{}, nil)) {
+		t.Error("Truncated = true for a small payload")
+	}
+}
