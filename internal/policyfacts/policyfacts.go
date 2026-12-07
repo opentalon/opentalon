@@ -12,6 +12,10 @@
 // matched with `attr "<name>"` in a rule. tln rules match one record at a
 // time, so the context facts are written onto the call's own record rather
 // than onto separate records a rule would have to join.
+//
+// tln's store keys records by integer id, so the call's record is
+// CallRecord ("1") and child records are numbered after it; the call's own
+// id travels as the call.id attribute.
 package policyfacts
 
 import (
@@ -21,6 +25,9 @@ import (
 	"strings"
 	"time"
 )
+
+// CallRecord is the record id of the call itself.
+const CallRecord = "1"
 
 // Record types written under ":record/type".
 const (
@@ -63,11 +70,13 @@ type Call struct {
 	FromLLM  bool
 }
 
-// Spend is the usage recorded for the actor over one window.
+// Spend is the usage recorded for the actor over one window. A nil Tokens or
+// Price could not be read and yields no fact, rather than a zero a rule would
+// take for the truth.
 type Spend struct {
 	Window string // e.g. "24h", used in the attribute name
-	Tokens int64
-	Price  float64
+	Tokens *int64
+	Price  *float64
 }
 
 // PriorCall is a call already made earlier in the same turn.
@@ -98,15 +107,25 @@ type Context struct {
 	Now   time.Time
 }
 
+// Result is the outcome of a call, for the check after it returned.
+type Result struct {
+	Structured string // the result's structured JSON; empty for text-only results
+	Failed     bool
+}
+
 // Attr returns the store attribute name for a rule-level attribute name.
 func Attr(name string) string { return ":attr/" + name }
 
-// Build returns the facts for call made in cx, all on the record call.ID
-// except for arrays of objects, whose elements become child records.
-func Build(call Call, cx Context) []Fact {
-	b := &builder{}
-	id := call.ID
+// Build returns the facts for call made in cx, all on CallRecord except for
+// arrays of objects, whose elements become child records. A non-nil result
+// adds the call's outcome under result.*; text-only results add only
+// result.failed, since free text is not something a rule should match on
+// without an extraction step.
+func Build(call Call, cx Context, result *Result) []Fact {
+	b := &builder{next: 2}
+	id := CallRecord
 	b.add(id, ":record/type", TypeToolCall)
+	b.attrIf(id, "call.id", call.ID)
 	b.attr(id, "tool.plugin", call.Plugin)
 	b.attr(id, "tool.action", call.Action)
 	b.attr(id, "tool.name", call.Plugin+"."+call.Action)
@@ -119,28 +138,20 @@ func Build(call Call, cx Context) []Fact {
 	}
 
 	b.context(id, cx)
-	return b.facts
-}
 
-// BuildResult returns the facts for a call's structured result, written onto
-// the call's record under result.*. Text-only results yield no facts: free
-// text is not something a rule should match on without an extraction step.
-func BuildResult(callID, structured string, failed bool) []Fact {
-	b := &builder{}
-	b.attr(callID, "result.failed", failed)
-	if structured == "" {
-		return b.facts
+	if result != nil {
+		b.attr(id, "result.failed", result.Failed)
+		var v any
+		if result.Structured != "" && json.Unmarshal([]byte(result.Structured), &v) == nil {
+			b.value(id, "result", v, 0)
+		}
 	}
-	var v any
-	if err := json.Unmarshal([]byte(structured), &v); err != nil {
-		return b.facts
-	}
-	b.value(callID, "result", v, 0)
 	return b.facts
 }
 
 type builder struct {
 	facts []Fact
+	next  int // id of the next child record
 }
 
 func (b *builder) add(record, attribute string, value any) {
@@ -171,9 +182,10 @@ func (b *builder) value(record, path string, v any, depth int) {
 		}
 		b.attr(record, path+".count", len(x))
 		for i, el := range x {
-			child := record + "#" + path + "[" + strconv.Itoa(i) + "]"
+			child := strconv.Itoa(b.next)
+			b.next++
 			b.add(child, ":record/type", TypeItem)
-			b.attr(child, "parent", record)
+			b.attr(child, "parent", parentID(record))
 			b.attr(child, "path", path)
 			b.attr(child, "index", i)
 			b.value(child, "item", el, depth+1)
@@ -201,10 +213,20 @@ func (b *builder) context(id string, cx Context) {
 	b.attr(id, "session.interactive", cx.Interactive)
 
 	for _, s := range cx.Spend {
-		b.attr(id, "spend.tokens_"+s.Window, s.Tokens)
-		b.attr(id, "spend.price_"+s.Window, s.Price)
+		if s.Tokens != nil {
+			b.attr(id, "spend.tokens_"+s.Window, *s.Tokens)
+		}
+		if s.Price != nil {
+			b.attr(id, "spend.price_"+s.Window, *s.Price)
+		}
 	}
 
+	// Prior is nil when the caller does not track the turn's calls: no facts
+	// then, rather than a turn.calls of 0 a rule would take for the truth.
+	if cx.Prior == nil {
+		b.now(id, cx.Now)
+		return
+	}
 	failed := 0
 	counts := map[string]int{}
 	for _, p := range cx.Prior {
@@ -219,8 +241,12 @@ func (b *builder) context(id string, cx Context) {
 		b.attr(id, "turn.count."+name, counts[name])
 	}
 
-	if !cx.Now.IsZero() {
-		now := cx.Now.UTC()
+	b.now(id, cx.Now)
+}
+
+func (b *builder) now(id string, t time.Time) {
+	if !t.IsZero() {
+		now := t.UTC()
 		b.attr(id, "now.unix", now.Unix())
 		b.attr(id, "now.hour", now.Hour())
 		b.attr(id, "now.weekday", strings.ToLower(now.Weekday().String()))
@@ -271,6 +297,14 @@ func typedArg(raw, typ string) any {
 		return raw
 	}
 	return v
+}
+
+// parentID is a record's id as the integer a rule compares parent against.
+func parentID(record string) any {
+	if n, err := strconv.Atoi(record); err == nil {
+		return n
+	}
+	return record
 }
 
 func hasObject(xs []any) bool {

@@ -2,6 +2,8 @@ package policyfacts
 
 import (
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -39,10 +41,11 @@ func TestBuildCallFacts(t *testing.T) {
 		},
 		FromLLM: true,
 	}
-	got := index(Build(call, Context{}))["c1"]
+	got := index(Build(call, Context{}, nil))[CallRecord]
 
 	want := map[string]any{
 		":record/type":              TypeToolCall,
+		Attr("call.id"):             "c1",
 		Attr("tool.plugin"):         "timly",
 		Attr("tool.action"):         "pay_invoice",
 		Attr("tool.name"):           "timly.pay_invoice",
@@ -58,8 +61,6 @@ func TestBuildCallFacts(t *testing.T) {
 		Attr("arg.note"):            "pay before friday",
 		Attr("session.depth"):       0,
 		Attr("session.interactive"): false,
-		Attr("turn.calls"):          0,
-		Attr("turn.failed_calls"):   0,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("facts mismatch\n got: %#v\nwant: %#v", got, want)
@@ -74,15 +75,15 @@ func TestBuildArrayOfObjectsBecomesChildRecords(t *testing.T) {
 		Args:   map[string]string{"lines": `[{"sku":"A","qty":2},{"sku":"B","qty":1}]`},
 		Params: []Param{{Name: "lines", Type: "array"}},
 	}
-	idx := index(Build(call, Context{}))
+	idx := index(Build(call, Context{}, nil))
 
-	if got := idx["c2"][Attr("arg.lines.count")]; got != 2 {
+	if got := idx[CallRecord][Attr("arg.lines.count")]; got != 2 {
 		t.Fatalf("arg.lines.count = %v, want 2", got)
 	}
-	child := idx["c2#arg.lines[1]"]
+	child := idx["3"]
 	want := map[string]any{
 		":record/type":   TypeItem,
-		Attr("parent"):   "c2",
+		Attr("parent"):   1,
 		Attr("path"):     "arg.lines",
 		Attr("index"):    1,
 		Attr("item.sku"): "B",
@@ -123,7 +124,7 @@ func TestBuildContextFacts(t *testing.T) {
 		SessionID:   "s-1",
 		Depth:       1,
 		Interactive: true,
-		Spend:       []Spend{{Window: "24h", Tokens: 9000, Price: 1.25}},
+		Spend:       []Spend{{Window: "24h", Tokens: ptr(int64(9000)), Price: ptr(1.25)}, {Window: "720h"}},
 		Prior: []PriorCall{
 			{Plugin: "timly", Action: "pay_invoice"},
 			{Plugin: "timly", Action: "pay_invoice", Failed: true},
@@ -131,7 +132,7 @@ func TestBuildContextFacts(t *testing.T) {
 		},
 		Now: time.Date(2026, 12, 7, 15, 30, 0, 0, time.UTC),
 	}
-	got := index(Build(Call{ID: "c3", Plugin: "p", Action: "a"}, cx))["c3"]
+	got := index(Build(Call{ID: "c3", Plugin: "p", Action: "a"}, cx, nil))[CallRecord]
 
 	for attr, want := range map[string]any{
 		Attr("actor.entity"):                   "u-7",
@@ -154,30 +155,57 @@ func TestBuildContextFacts(t *testing.T) {
 			t.Errorf("%s = %#v, want %#v", attr, got[attr], want)
 		}
 	}
-	if _, ok := got[Attr("actor.channel")]; ok {
-		t.Errorf("empty context fields must not produce facts")
+	for _, attr := range []string{"actor.channel", "spend.tokens_720h", "spend.price_720h"} {
+		if _, ok := got[Attr(attr)]; ok {
+			t.Errorf("%s: unknown context must not produce a fact", attr)
+		}
 	}
 }
 
 func TestBuildResult(t *testing.T) {
-	got := index(BuildResult("c4", `{"status":"paid","total":99.9,"meta":null}`, false))["c4"]
-	want := map[string]any{
+	got := index(Build(Call{ID: "c4"}, Context{}, &Result{Structured: `{"status":"paid","total":99.9,"meta":null}`}))[CallRecord]
+	for attr, want := range map[string]any{
 		Attr("result.failed"): false,
 		Attr("result.status"): "paid",
 		Attr("result.total"):  99.9,
+	} {
+		if !reflect.DeepEqual(got[attr], want) {
+			t.Errorf("%s = %#v, want %#v", attr, got[attr], want)
+		}
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("result facts mismatch\n got: %#v\nwant: %#v", got, want)
+	if _, ok := got[Attr("result.meta")]; ok {
+		t.Errorf("a null must not produce a fact")
 	}
 
-	if facts := BuildResult("c5", "not json", true); len(facts) != 1 {
-		t.Fatalf("invalid structured content: got %d facts, want only result.failed", len(facts))
+	got = index(Build(Call{ID: "c5"}, Context{}, &Result{Structured: "not json", Failed: true}))[CallRecord]
+	if got[Attr("result.failed")] != true {
+		t.Errorf("result.failed = %v, want true", got[Attr("result.failed")])
+	}
+	for attr := range got {
+		if strings.HasPrefix(attr, Attr("result.")) && attr != Attr("result.failed") {
+			t.Errorf("invalid structured content produced %s", attr)
+		}
+	}
+}
+
+// Every record id must parse as an integer: tln's store rejects any other.
+func TestRecordIDsAreIntegers(t *testing.T) {
+	call := Call{ID: "toolu_01ABC", Args: map[string]string{"lines": `[{"a":1},{"a":2}]`, "more": `[{"b":1}]`}}
+	seen := map[string]bool{}
+	for _, f := range Build(call, Context{}, &Result{Structured: `{"rows":[{"c":1}]}`}) {
+		if _, err := strconv.Atoi(f.RecordID); err != nil {
+			t.Fatalf("record id %q is not an integer", f.RecordID)
+		}
+		seen[f.RecordID] = true
+	}
+	if len(seen) != 5 {
+		t.Fatalf("got %d records, want 5 (call + 4 items): %v", len(seen), seen)
 	}
 }
 
 func TestBuildIsBounded(t *testing.T) {
 	deep := `{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"leaf":1}}}}}}}}}}}`
-	facts := Build(Call{ID: "c6", Args: map[string]string{"x": deep}}, Context{})
+	facts := Build(Call{ID: "c6", Args: map[string]string{"x": deep}}, Context{}, nil)
 	for _, f := range facts {
 		if len(f.Attribute) > 0 && f.Attribute[len(f.Attribute)-4:] == "leaf" {
 			t.Fatalf("nesting beyond maxDepth produced %s", f.Attribute)
@@ -192,7 +220,9 @@ func TestBuildIsBounded(t *testing.T) {
 		big += `{"n":1}`
 	}
 	big += "]"
-	if n := len(Build(Call{ID: "c7", Args: map[string]string{"x": big}}, Context{})); n > maxFacts {
+	if n := len(Build(Call{ID: "c7", Args: map[string]string{"x": big}}, Context{}, nil)); n > maxFacts {
 		t.Fatalf("got %d facts, want at most %d", n, maxFacts)
 	}
 }
+
+func ptr[T any](v T) *T { return &v }
