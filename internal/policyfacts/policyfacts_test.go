@@ -46,6 +46,7 @@ func TestBuildCallFacts(t *testing.T) {
 	want := map[string]any{
 		":record/type":              TypeToolCall,
 		Attr("call.id"):             "c1",
+		Attr("facts.truncated"):     false,
 		Attr("tool.plugin"):         "timly",
 		Attr("tool.action"):         "pay_invoice",
 		Attr("tool.name"):           "timly.pay_invoice",
@@ -203,15 +204,9 @@ func TestRecordIDsAreIntegers(t *testing.T) {
 	}
 }
 
-func TestBuildIsBounded(t *testing.T) {
-	deep := `{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"leaf":1}}}}}}}}}}}`
-	facts := Build(Call{ID: "c6", Args: map[string]string{"x": deep}}, Context{}, nil)
-	for _, f := range facts {
-		if len(f.Attribute) > 0 && f.Attribute[len(f.Attribute)-4:] == "leaf" {
-			t.Fatalf("nesting beyond maxDepth produced %s", f.Attribute)
-		}
-	}
-
+// A model can pad an argument to push facts out; the cap must cost it only
+// its own payload, never the host's facts, and must say it cut something.
+func TestBuildCapsOnlyThePayload(t *testing.T) {
 	big := "["
 	for i := 0; i < 2000; i++ {
 		if i > 0 {
@@ -220,9 +215,62 @@ func TestBuildIsBounded(t *testing.T) {
 		big += `{"n":1}`
 	}
 	big += "]"
-	if n := len(Build(Call{ID: "c7", Args: map[string]string{"x": big}}, Context{}, nil)); n > maxFacts {
-		t.Fatalf("got %d facts, want at most %d", n, maxFacts)
+	cx := Context{EntityID: "u1", Group: "trial", Spend: []Spend{{Window: "24h", Tokens: ptr(int64(5))}}}
+	facts := Build(Call{ID: "c7", Plugin: "p", Action: "a", Args: map[string]string{"lines": big}}, cx, nil)
+
+	payload := 0
+	for _, f := range facts {
+		if f.RecordID != CallRecord || strings.HasPrefix(f.Attribute, Attr("arg.")) {
+			payload++
+		}
 	}
+	if payload > maxPayloadFacts {
+		t.Fatalf("payload facts = %d, want at most %d", payload, maxPayloadFacts)
+	}
+	got := index(facts)[CallRecord]
+	for attr, want := range map[string]any{
+		Attr("actor.entity"):     "u1",
+		Attr("actor.group"):      "trial",
+		Attr("spend.tokens_24h"): int64(5),
+		Attr("tool.name"):        "p.a",
+		Attr("facts.truncated"):  true,
+	} {
+		if !reflect.DeepEqual(got[attr], want) {
+			t.Errorf("%s = %#v, want %#v", attr, got[attr], want)
+		}
+	}
+
+	deep := `{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"leaf":1}}}}}}}}}}}`
+	for _, f := range Build(Call{ID: "c6", Args: map[string]string{"x": deep}}, Context{}, nil) {
+		if strings.HasSuffix(f.Attribute, "leaf") {
+			t.Fatalf("nesting beyond maxDepth produced %s", f.Attribute)
+		}
+	}
+}
+
+// A rule's attr "x" is looked up with spaces and hyphens as underscores
+// (tln's sanitizeIdent); a fact spelled any other way is unreachable.
+func TestBuildNamesMatchRuleLookup(t *testing.T) {
+	call := Call{ID: "c8", Plugin: "tln-plugin", Action: "check_call",
+		Args: map[string]string{"user-id": "7", "full name": "Ada"}}
+	cx := Context{Prior: []PriorCall{{Plugin: "mcp-plugin", Action: "get-item"}}}
+	got := index(Build(call, cx, nil))[CallRecord]
+	for _, attr := range []string{"arg.user_id", "arg.full_name", "turn.count.mcp_plugin.get_item"} {
+		if _, ok := got[":attr/"+attr]; !ok {
+			t.Errorf("missing :attr/%s; have %v", attr, mapKeys(got))
+		}
+	}
+	if got[Attr("tool.plugin")] != "tln-plugin" {
+		t.Errorf("values keep their spelling, got tool.plugin = %v", got[Attr("tool.plugin")])
+	}
+}
+
+func mapKeys(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }
 
 func ptr[T any](v T) *T { return &v }

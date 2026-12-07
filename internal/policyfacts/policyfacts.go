@@ -15,7 +15,15 @@
 //
 // tln's store keys records by integer id, so the call's record is
 // CallRecord ("1") and child records are numbered after it; the call's own
-// id travels as the call.id attribute.
+// id travels as the call.id attribute. A rule's `attr "x"` is looked up with
+// spaces and hyphens turned into underscores, so attribute names are written
+// that way too: the facts for plugin "tln-plugin" or argument "user-id" are
+// turn.count.tln_plugin.<action> and arg.user_id.
+//
+// The host's own facts (tool.*, actor.*, session.*, spend.*, turn.*, now.*)
+// are written first and never dropped. Only the call's payload — arg.* and
+// result.* — is capped; facts.truncated says whether it was, so a rule can
+// refuse a call whose arguments were too large to check in full.
 package policyfacts
 
 import (
@@ -35,11 +43,12 @@ const (
 	TypeItem     = "tool_call.item"
 )
 
-// Limits on how much one call may expand into, so a huge or deeply nested
-// argument cannot turn a policy check into an unbounded amount of work.
+// Limits on how much a call's payload may expand into, so a huge or deeply
+// nested argument or result cannot turn a policy check into an unbounded
+// amount of work.
 const (
-	maxDepth = 8
-	maxFacts = 512
+	maxDepth        = 8
+	maxPayloadFacts = 512
 )
 
 // Fact is one entity-attribute-value triple, shaped like the facts
@@ -113,9 +122,6 @@ type Result struct {
 	Failed     bool
 }
 
-// Attr returns the store attribute name for a rule-level attribute name.
-func Attr(name string) string { return ":attr/" + name }
-
 // Build returns the facts for call made in cx, all on CallRecord except for
 // arrays of objects, whose elements become child records. A non-nil result
 // adds the call's outcome under result.*; text-only results add only
@@ -132,36 +138,57 @@ func Build(call Call, cx Context, result *Result) []Fact {
 	b.attr(id, "tool.read_only", call.ReadOnly)
 	b.attr(id, "tool.from_llm", call.FromLLM)
 
+	b.context(id, cx)
+	if result != nil {
+		b.attr(id, "result.failed", result.Failed)
+	}
+
+	// The payload comes last and is the only part the cap applies to.
+	b.payload = true
 	types := paramTypes(call.Params)
 	for _, name := range sortedKeys(call.Args) {
 		b.value(id, "arg."+name, typedArg(call.Args[name], types[name]), 0)
 	}
-
-	b.context(id, cx)
-
 	if result != nil {
-		b.attr(id, "result.failed", result.Failed)
 		var v any
 		if result.Structured != "" && json.Unmarshal([]byte(result.Structured), &v) == nil {
 			b.value(id, "result", v, 0)
 		}
 	}
+	b.payload = false
+	b.attr(id, "facts.truncated", b.truncated)
 	return b.facts
 }
 
 type builder struct {
 	facts []Fact
 	next  int // id of the next child record
+
+	payload      bool // adding arg.* / result.* facts, which count against the cap
+	payloadFacts int
+	truncated    bool
 }
 
 func (b *builder) add(record, attribute string, value any) {
-	if len(b.facts) >= maxFacts {
-		return
+	if b.payload {
+		if b.payloadFacts >= maxPayloadFacts {
+			b.truncated = true
+			return
+		}
+		b.payloadFacts++
 	}
 	b.facts = append(b.facts, Fact{RecordID: record, Attribute: attribute, Value: value})
 }
 
 func (b *builder) attr(record, name string, value any) { b.add(record, Attr(name), value) }
+
+// Attr returns the store attribute name for a rule-level attribute name,
+// spelled the way a rule's `attr "<name>"` looks it up.
+func Attr(name string) string { return ":attr/" + ruleName.Replace(name) }
+
+// ruleName mirrors tln's planner (sanitizeIdent): a rule's attribute name is
+// looked up with spaces and hyphens replaced by underscores.
+var ruleName = strings.NewReplacer(" ", "_", "-", "_")
 
 // value flattens v under path: objects into dot paths, arrays of scalars into
 // one list value, arrays of objects into child records linked by parent.
