@@ -1,0 +1,292 @@
+// Package policyfacts turns a tool call and the context it runs in into flat
+// facts that tln policy rules can match on.
+//
+// Facts are built by the host from data it already holds — the call, the
+// action's declared parameters, the verified profile, the session and the
+// spend — never by asking a model. A model's arguments are claims about the
+// call, so they land under arg.* and a rule can tell them apart from the
+// host's own actor.*, session.*, spend.* and turn.* facts.
+//
+// Attribute names follow tln's store namespacing (":record/type",
+// ":attr/<name>"), so the output can be asserted into a tln session as is and
+// matched with `attr "<name>"` in a rule. tln rules match one record at a
+// time, so the context facts are written onto the call's own record rather
+// than onto separate records a rule would have to join.
+package policyfacts
+
+import (
+	"encoding/json"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Record types written under ":record/type".
+const (
+	TypeToolCall = "tool_call"
+	TypeItem     = "tool_call.item"
+)
+
+// Limits on how much one call may expand into, so a huge or deeply nested
+// argument cannot turn a policy check into an unbounded amount of work.
+const (
+	maxDepth = 8
+	maxFacts = 512
+)
+
+// Fact is one entity-attribute-value triple, shaped like the facts
+// tln-plugin's evaluate action accepts.
+type Fact struct {
+	RecordID  string `json:"record_id"`
+	Attribute string `json:"attribute"`
+	Value     any    `json:"value"`
+}
+
+// Param is one declared parameter of the called action: its name, its JSON
+// Schema type name and, when the plugin supplied one, its raw JSON Schema
+// fragment.
+type Param struct {
+	Name   string
+	Type   string
+	Schema string
+}
+
+// Call is the tool call a policy is asked about.
+type Call struct {
+	ID       string
+	Plugin   string
+	Action   string
+	Args     map[string]string
+	Params   []Param
+	ReadOnly bool
+	FromLLM  bool
+}
+
+// Spend is the usage recorded for the actor over one window.
+type Spend struct {
+	Window string // e.g. "24h", used in the attribute name
+	Tokens int64
+	Price  float64
+}
+
+// PriorCall is a call already made earlier in the same turn.
+type PriorCall struct {
+	Plugin string
+	Action string
+	Failed bool
+}
+
+// Context is what the host knows about who makes the call and where.
+type Context struct {
+	EntityID     string
+	Group        string
+	ChannelID    string
+	ChannelType  string
+	Kind         string
+	SystemSource string
+	Language     string
+
+	SessionID      string
+	ConversationID string
+	CallerPlugin   string
+	Depth          int
+	Interactive    bool
+
+	Spend []Spend
+	Prior []PriorCall
+	Now   time.Time
+}
+
+// Attr returns the store attribute name for a rule-level attribute name.
+func Attr(name string) string { return ":attr/" + name }
+
+// Build returns the facts for call made in cx, all on the record call.ID
+// except for arrays of objects, whose elements become child records.
+func Build(call Call, cx Context) []Fact {
+	b := &builder{}
+	id := call.ID
+	b.add(id, ":record/type", TypeToolCall)
+	b.attr(id, "tool.plugin", call.Plugin)
+	b.attr(id, "tool.action", call.Action)
+	b.attr(id, "tool.name", call.Plugin+"."+call.Action)
+	b.attr(id, "tool.read_only", call.ReadOnly)
+	b.attr(id, "tool.from_llm", call.FromLLM)
+
+	types := paramTypes(call.Params)
+	for _, name := range sortedKeys(call.Args) {
+		b.value(id, "arg."+name, typedArg(call.Args[name], types[name]), 0)
+	}
+
+	b.context(id, cx)
+	return b.facts
+}
+
+// BuildResult returns the facts for a call's structured result, written onto
+// the call's record under result.*. Text-only results yield no facts: free
+// text is not something a rule should match on without an extraction step.
+func BuildResult(callID, structured string, failed bool) []Fact {
+	b := &builder{}
+	b.attr(callID, "result.failed", failed)
+	if structured == "" {
+		return b.facts
+	}
+	var v any
+	if err := json.Unmarshal([]byte(structured), &v); err != nil {
+		return b.facts
+	}
+	b.value(callID, "result", v, 0)
+	return b.facts
+}
+
+type builder struct {
+	facts []Fact
+}
+
+func (b *builder) add(record, attribute string, value any) {
+	if len(b.facts) >= maxFacts {
+		return
+	}
+	b.facts = append(b.facts, Fact{RecordID: record, Attribute: attribute, Value: value})
+}
+
+func (b *builder) attr(record, name string, value any) { b.add(record, Attr(name), value) }
+
+// value flattens v under path: objects into dot paths, arrays of scalars into
+// one list value, arrays of objects into child records linked by parent.
+func (b *builder) value(record, path string, v any, depth int) {
+	if depth > maxDepth {
+		return
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		for _, k := range sortedKeys(x) {
+			b.value(record, path+"."+k, x[k], depth+1)
+		}
+	case []any:
+		if !hasObject(x) {
+			b.attr(record, path, x)
+			b.attr(record, path+".count", len(x))
+			return
+		}
+		b.attr(record, path+".count", len(x))
+		for i, el := range x {
+			child := record + "#" + path + "[" + strconv.Itoa(i) + "]"
+			b.add(child, ":record/type", TypeItem)
+			b.attr(child, "parent", record)
+			b.attr(child, "path", path)
+			b.attr(child, "index", i)
+			b.value(child, "item", el, depth+1)
+		}
+	case nil:
+		// An explicit null says nothing a rule can match on.
+	default:
+		b.attr(record, path, x)
+	}
+}
+
+func (b *builder) context(id string, cx Context) {
+	b.attrIf(id, "actor.entity", cx.EntityID)
+	b.attrIf(id, "actor.group", cx.Group)
+	b.attrIf(id, "actor.channel", cx.ChannelID)
+	b.attrIf(id, "actor.channel_type", cx.ChannelType)
+	b.attrIf(id, "actor.kind", cx.Kind)
+	b.attrIf(id, "actor.system_source", cx.SystemSource)
+	b.attrIf(id, "actor.language", cx.Language)
+
+	b.attrIf(id, "session.id", cx.SessionID)
+	b.attrIf(id, "session.conversation", cx.ConversationID)
+	b.attrIf(id, "session.caller_plugin", cx.CallerPlugin)
+	b.attr(id, "session.depth", cx.Depth)
+	b.attr(id, "session.interactive", cx.Interactive)
+
+	for _, s := range cx.Spend {
+		b.attr(id, "spend.tokens_"+s.Window, s.Tokens)
+		b.attr(id, "spend.price_"+s.Window, s.Price)
+	}
+
+	failed := 0
+	counts := map[string]int{}
+	for _, p := range cx.Prior {
+		counts[p.Plugin+"."+p.Action]++
+		if p.Failed {
+			failed++
+		}
+	}
+	b.attr(id, "turn.calls", len(cx.Prior))
+	b.attr(id, "turn.failed_calls", failed)
+	for _, name := range sortedKeys(counts) {
+		b.attr(id, "turn.count."+name, counts[name])
+	}
+
+	if !cx.Now.IsZero() {
+		now := cx.Now.UTC()
+		b.attr(id, "now.unix", now.Unix())
+		b.attr(id, "now.hour", now.Hour())
+		b.attr(id, "now.weekday", strings.ToLower(now.Weekday().String()))
+	}
+}
+
+func (b *builder) attrIf(record, name, value string) {
+	if value != "" {
+		b.attr(record, name, value)
+	}
+}
+
+// paramTypes maps each parameter to its effective JSON Schema type: the
+// fragment's own "type" when it states one, the declared Type otherwise.
+func paramTypes(params []Param) map[string]string {
+	out := make(map[string]string, len(params))
+	for _, p := range params {
+		t := p.Type
+		if p.Schema != "" {
+			var frag struct {
+				Type any `json:"type"`
+			}
+			if json.Unmarshal([]byte(p.Schema), &frag) == nil {
+				if s, ok := frag.Type.(string); ok {
+					t = s
+				}
+			}
+		}
+		out[p.Name] = t
+	}
+	return out
+}
+
+// typedArg restores the typed value the provider layer flattened into a
+// string. A parameter declared as string stays a string even when it looks
+// like a number, so "00123" keeps its leading zeros; an undeclared one is
+// decoded when it parses as JSON and kept as text otherwise.
+func typedArg(raw, typ string) any {
+	if typ == "string" {
+		return raw
+	}
+	var v any
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		return raw
+	}
+	if _, isString := v.(string); isString && typ == "" {
+		// A quoted JSON string for an undeclared parameter: keep what was sent.
+		return raw
+	}
+	return v
+}
+
+func hasObject(xs []any) bool {
+	for _, x := range xs {
+		if _, ok := x.(map[string]any); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
