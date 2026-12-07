@@ -129,22 +129,26 @@ func (o *Orchestrator) checkPolicyPost(ctx context.Context, call ToolCall, actio
 // gatePolicy is the confirmation gate's one question to the policy, asked
 // before the confirmation plugin's: the verdict decides whether the user is
 // asked (requires), and rides on the call into executeCall so the call is not
-// checked twice. nil when the call is not checked.
+// checked twice. It is asked about the call as executeCall will run it —
+// admitted, with the host's context args injected — and under the ctx the
+// call runs with. nil when the call is not checked, or not admitted:
+// executeCall refuses that one before any policy check.
 func (o *Orchestrator) gatePolicy(ctx context.Context, call ToolCall) *policyVerdict {
 	if !o.policy.Pre || call.ConfirmationBypass {
 		return nil
 	}
-	action := o.resolveAction(call.Plugin, call.Action)
-	if !o.policyApplies(ctx, call, action) {
+	admitted, _, ok := o.admitCall(ctx, call, time.Now())
+	if !ok || !o.policyApplies(ctx, admitted.call, admitted.action) {
 		return nil
 	}
-	v := o.askPolicy(ctx, policyStagePre, call, action, nil)
+	v := o.askPolicy(ctx, policyStagePre, admitted.call, admitted.action, nil)
 	return &v
 }
 
 // askPolicy sends the call's facts to the policy action and returns its
-// verdict. A check that cannot be answered — an error, a timeout, an unknown
-// verdict — allows the call with FailOpen and blocks it otherwise.
+// verdict. A check that cannot be answered — facts the cap cut, an error, a
+// timeout, an unknown verdict — allows the call with FailOpen and blocks it
+// otherwise.
 func (o *Orchestrator) askPolicy(ctx context.Context, stage string, call ToolCall, action *Action, result *ToolResult) policyVerdict {
 	log := logger.FromContext(ctx)
 	var outcome *policyfacts.Result
@@ -158,6 +162,9 @@ func (o *Orchestrator) askPolicy(ctx context.Context, stage string, call ToolCal
 			return policyVerdict{Verdict: policyAllow}
 		}
 		return policyVerdict{Verdict: policyBlock, Reason: "the policy check could not be completed"}
+	}
+	if policyfacts.Truncated(facts) {
+		return unanswered("payload too large to check in full")
 	}
 	factsJSON, err := json.Marshal(facts)
 	if err != nil {

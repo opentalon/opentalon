@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opentalon/opentalon/pkg/plugin/contextargs"
+
 	"github.com/opentalon/opentalon/internal/actor"
 	"github.com/opentalon/opentalon/internal/policyfacts"
 	"github.com/opentalon/opentalon/internal/profile"
@@ -84,7 +86,10 @@ func policyRunOrch(t *testing.T, pol *policyExecutor, cfg PolicyConfig, target *
 	t.Helper()
 	registry := NewToolRegistry()
 	if err := registry.Register(PluginCapability{Name: "bank", Actions: []Action{
-		{Name: "pay", Description: "Pay.", AlwaysInclude: true, Parameters: []Parameter{{Name: "amount", Description: "Amount.", Type: "number"}}},
+		{Name: "pay", Description: "Pay.", AlwaysInclude: true, InjectContextArgs: []string{contextargs.SessionID}, Parameters: []Parameter{
+			{Name: "amount", Description: "Amount.", Type: "number"},
+			{Name: "lines", Description: "Invoice lines.", Type: "array"},
+		}},
 		{Name: "balance", Description: "Balance.", ReadOnly: true},
 	}}, target); err != nil {
 		t.Fatalf("register bank: %v", err)
@@ -308,4 +313,57 @@ type failingExecutor struct{}
 
 func (failingExecutor) Execute(_ context.Context, call ToolCall) ToolResult {
 	return ToolResult{CallID: call.ID, Error: "db password is hunter2"}
+}
+
+// The gate's one check is about the call as it runs: with the args the
+// host injects, and with the execution's session.interactive, the same
+// before the call and after it.
+func TestPolicyGateSeesTheCallThatRuns(t *testing.T) {
+	sessions := state.NewSessionStore("")
+	sessions.Create(state.SessionParams{ID: "s1"})
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
+		{ToolCalls: []provider.ToolCall{{ID: "c1", Name: "bank__pay", Arguments: map[string]string{"amount": "50"}}}},
+		{Content: "paid"},
+	}}
+	target := &resultExecutor{}
+	pol := &policyExecutor{decide: paymentPolicy}
+	o := policyRunOrch(t, pol, PolicyConfig{Pre: true, Post: true}, target, llm, sessions)
+	if _, err := o.Run(actor.WithSessionID(context.Background(), "s1"), "s1", "pay 50"); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if target.count != 1 || len(pol.facts) != 2 {
+		t.Fatalf("ran %d, policy asked %d times; want 1 and 2 (pre, post)", target.count, len(pol.facts))
+	}
+	for i, f := range pol.facts {
+		if f["arg.session_id"] != "s1" || f["session.interactive"] != true {
+			t.Errorf("%s check: arg.session_id = %#v, session.interactive = %#v; want \"s1\", true",
+				pol.stages[i], f["arg.session_id"], f["session.interactive"])
+		}
+	}
+}
+
+// A call whose payload is too large to turn into facts in full is not
+// checked on the part that fit: it is a check that could not be answered.
+func TestPolicyTruncatedFactsAreUnanswered(t *testing.T) {
+	lines := make([]string, 3000)
+	for i := range lines {
+		lines[i] = `{"amount":1}`
+	}
+	call := payCall("5")
+	call.Args["lines"] = "[" + strings.Join(lines, ",") + "]"
+	for _, failOpen := range []bool{false, true} {
+		target := &resultExecutor{}
+		pol := &policyExecutor{decide: paymentPolicy}
+		o := policyOrch(t, pol, PolicyConfig{Pre: true, FailOpen: failOpen}, target)
+		res := o.executeCall(context.Background(), call)
+		if len(pol.stages) != 0 {
+			t.Errorf("fail_open=%v: the policy was asked about a cut payload", failOpen)
+		}
+		if failOpen && target.count != 1 {
+			t.Errorf("fail_open: call ran %d times, want 1", target.count)
+		}
+		if !failOpen && (target.count != 0 || !strings.Contains(res.Error, "could not be completed")) {
+			t.Errorf("fail closed: ran %d, error %q", target.count, res.Error)
+		}
+	}
 }
