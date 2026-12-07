@@ -821,6 +821,7 @@ func main() {
 			Action:            cfg.Orchestrator.Confirmation.Action,
 			ClassifierEnabled: cfg.Orchestrator.Confirmation.ClassifierEnabled,
 		},
+		Policy:                policyConfig(cfg.Orchestrator.Policy),
 		MaxConcurrentSessions: cfg.Orchestrator.MaxConcurrentSessions,
 		GroupPluginLookup:     groupPluginStore,
 		UsageRecorder:         usageRecorder,
@@ -1813,6 +1814,42 @@ func buildProviderRef(cfg *config.Config, ref string, debugSink provider.DebugEv
 		return nil, "", provider.ProviderConfig{}, err
 	}
 	return prov, modelID, provCfg, nil
+}
+
+// policyConfig maps the policy config section onto the orchestrator's
+// runtime form; stages default to pre only.
+func policyConfig(c config.PolicyConfig) orchestrator.PolicyConfig {
+	pc := orchestrator.PolicyConfig{
+		Plugin:       c.Plugin,
+		Action:       c.Action,
+		FailOpen:     c.FailOpen,
+		Timeout:      parseDurationOrZero(c.Timeout),
+		SkipReadOnly: c.SkipReadOnly,
+	}
+	stages := c.On
+	if len(stages) == 0 {
+		stages = []string{"pre"}
+	}
+	for _, st := range stages {
+		switch st {
+		case "pre":
+			pc.Pre = true
+		case "post":
+			pc.Post = true
+		default:
+			slog.Warn("unknown orchestrator.policy.on stage; ignoring", "stage", st)
+		}
+	}
+	for _, w := range c.SpendWindows {
+		if d := parseDurationOrZero(w); d > 0 {
+			pc.SpendWindows = append(pc.SpendWindows, d)
+		}
+	}
+	if pc.Plugin != "" && pc.Action != "" {
+		slog.Info("policy check enabled", "plugin", pc.Plugin, "action", pc.Action,
+			"pre", pc.Pre, "post", pc.Post, "fail_open", pc.FailOpen)
+	}
+	return pc
 }
 
 // parseDurationOrZero parses a Go duration string, returning 0 (which the

@@ -236,6 +236,30 @@ orchestrator:
   #   plugin: planner
   #   action: check_confirmation
   #   classifier_enabled: true   # an LLM call reads a typed reply as approve, amend or reject; default false: only the buttons decide
+  # Policy check (tln rules for security, finance, …): before a tool call runs
+  # ("pre") and after it returned ("post"), the core builds facts about the
+  # call and its caller — tool.*, arg.* (the model's arguments, typed by the
+  # action's schema), actor.* (WhoAmI profile), session.*, spend.*, now.*,
+  # and result.* / result.failed on post (failed calls are checked too) —
+  # and asks plugin/action for a verdict: allow,
+  # block (the model gets the rule's reason) or requires (the user is asked
+  # to approve, as with confirmation; a plugin callback is refused). Model
+  # calls and plugin callbacks are checked; the host's own calls are not.
+  # The rules live with the plugin: tln-plugin runs the *.tln files in its
+  # rules_dir (plugins.tln-plugin.config.rules_dir). Each model call is
+  # checked once: the confirmation gate's verdict rides into the execution.
+  # facts.truncated is true when a huge argument or result was cut to the
+  # payload cap; write a rule on it to refuse calls too large to check.
+  # Attribute names use _ for - and space (arg.user-id -> arg.user_id), as
+  # tln looks them up. Opt-in: without plugin and action nothing is checked.
+  # policy:
+  #   plugin: tln-plugin
+  #   action: check_call
+  #   on: [pre, post]             # default [pre]
+  #   fail_open: false            # default false: a check that cannot be answered blocks the call
+  #   timeout: 2s                 # per check; default 2s
+  #   skip_read_only: true        # don't check read-only actions (also skips their post check)
+  #   spend_windows: [24h, 720h]  # spend.tokens_24h / spend.price_24h, … facts
   # Once a tool failed this many times in a row within one turn, the turn's
   # next request asks the model to try another approach. Opt-in: omit it or
   # set <= 0 to turn it off.
@@ -414,6 +438,8 @@ plugins:
   #   github: "opentalon/tln-plugin"
   #   ref: "v0.2.0"
   #   config: {}
+  #   # config:
+  #   #   rules_dir: "/etc/opentalon/tln-rules"   # *.tln rules check_call runs (orchestrator.policy)
 
   # MCP bridge: connects to MCP-compatible tool servers.
   # Config block is passed to the plugin via the Init RPC.

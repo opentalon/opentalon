@@ -406,7 +406,7 @@ func (o *Orchestrator) subprocessCall(ctx context.Context, call ToolCall, mayAsk
 		return ToolResult{CallID: call.ID, Error: fmt.Sprintf(
 			"tool %s needs the user's approval, which this sub-agent cannot ask for; the call did not run", name)}, gateAnswered, nil
 	}
-	return o.executeSubprocessCall(ctx, call, inputTokens, outputTokens), gateExecute, nil
+	return o.executeSubprocessCall(ctx, decision.executable(call), inputTokens, outputTokens), gateExecute, nil
 }
 
 // A sub-agent's call names a tool as the agent loop's calls do. A tool it was not

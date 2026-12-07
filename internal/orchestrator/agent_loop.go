@@ -214,7 +214,10 @@ func (l *agentLoop) runCalls(ctx context.Context, calls []ToolCall, resp *provid
 			}
 		}
 
-		decision, gateErr := l.o.maybeRequireConfirmation(ctx, l.sessions, l.sessionID, calls[i], l.userMessage, calls[i+1:], &thinking)
+		// The gate asks the policy with the ctx the call runs with, so the
+		// pre check sees the same session.interactive as the post check.
+		runCtx := withInteractiveTurn(ctx)
+		decision, gateErr := l.o.maybeRequireConfirmation(runCtx, l.sessions, l.sessionID, calls[i], l.userMessage, calls[i+1:], &thinking)
 		if gateErr != nil {
 			return nil, gateErr
 		}
@@ -228,7 +231,7 @@ func (l *agentLoop) runCalls(ctx context.Context, calls []ToolCall, resp *provid
 		pluginStart := time.Now()
 		toolResult := decision.result
 		if decision.outcome == gateExecute {
-			toolResult = l.o.executeCall(withInteractiveTurn(ctx), calls[i])
+			toolResult = l.o.executeCall(runCtx, decision.executable(calls[i]))
 		}
 		if c := toolResult.Suspended; c != nil {
 			c.Call, c.ReplyText, c.UserMessage = continuationCallOf(calls[i]), replyText, l.userMessage

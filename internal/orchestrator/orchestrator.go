@@ -143,7 +143,9 @@ type OrchestratorOpts struct {
 	SessionTitlePrompt   string                        // system prompt for the background title-generation pass (maybeGenerateTitle); empty = default in internal/prompts
 	SessionTitlesEnabled bool                          // master switch for first-turn title generation; default false so tests that don't allocate the extra LLM response don't deadlock on a shared fake. Production (main.go) sets true.
 	// Confirmation is the confirmation check and its reply classifier; zero = no check.
-	Confirmation           ConfirmationConfig
+	Confirmation ConfirmationConfig
+	// Policy is the tln policy check on tool calls; zero = no check.
+	Policy                 PolicyConfig
 	MaxConcurrentSessions  int                // max sessions running in parallel; default 1 (sequential)
 	GroupPluginLookup      GroupPluginLookup  // optional; when set, filters tool list by profile group
 	UsageRecorder          UsageRecorder      // optional; when set, records LLM usage after each run
@@ -343,6 +345,7 @@ type Orchestrator struct {
 	sessionTitlePrompt   string                        // system prompt for the title-generation pass; defaulted to prompts.SessionTitle in NewWithRules
 	sessionTitlesEnabled bool                          // master switch; when false maybeGenerateTitle returns immediately and the Run-defer spawn is a cheap no-op
 	confirmation         ConfirmationConfig
+	policy               PolicyConfig
 	repairConfig         RepairConfig       // normalized in NewWithRules (MaxAttempts and Timeout defaults applied)
 	calibrators          *calibrators       // per-model correction between the token estimate and what the provider charges; always allocated
 	groupPluginLookup    GroupPluginLookup  // optional; nil = no group-based filtering
@@ -624,6 +627,7 @@ func NewWithRules(
 		sessionTitlePrompt:   opts.SessionTitlePrompt,
 		sessionTitlesEnabled: opts.SessionTitlesEnabled,
 		confirmation:         opts.Confirmation,
+		policy:               opts.Policy,
 		repairConfig:         repairCfg,
 		calibrators:          newCalibrators(),
 		groupPluginLookup:    opts.GroupPluginLookup,
@@ -1334,7 +1338,9 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				break
 			}
 			log.Debug("tool call confirmed, executing", "plugin", tc.Plugin, "action", tc.Action)
-			result := o.executeCall(ctx, *tc)
+			approvedCall := *tc
+			approvedCall.ConfirmationBypass = true
+			result := o.executeCall(ctx, approvedCall)
 			// Repair phase: a failed approved call gets a bounded corrector
 			// loop INSIDE the already-granted approval before the error is
 			// recorded into session history — the user is never re-asked to
@@ -1808,6 +1814,16 @@ type gateDecision struct {
 	outcome  gateOutcome
 	question *RunResult
 	result   ToolResult
+	// policy is the policy verdict the gate asked for, which the caller puts
+	// on the call it executes (gateExecute) so executeCall does not ask again.
+	policy *policyVerdict
+}
+
+// executable returns call as the gate's caller executes it, carrying the
+// gate's policy verdict.
+func (d gateDecision) executable(call ToolCall) ToolCall {
+	call.policy = d.policy
+	return call
 }
 
 // Interrupted calls are stored as "not executed" before the prompt; without them the model reported dropped calls as done.
@@ -1869,8 +1885,17 @@ func (o *Orchestrator) decideConfirmation(ctx context.Context, call ToolCall) (g
 	}
 	// Shared head with the repair phase's consent boundary: gate configured,
 	// action not read-only, confirmation plugin says yes.
-	if !o.callRequiresConfirmation(ctx, call) {
-		return gateDecision{outcome: gateExecute}, nil
+	// The policy first: a call it blocks never costs the user a question
+	// (executeCall refuses it with the carried verdict), and a call it
+	// requires approval for is asked about even when the confirmation plugin
+	// would let it run.
+	pol := o.gatePolicy(ctx, call)
+	if pol != nil && pol.Verdict == policyBlock {
+		return gateDecision{outcome: gateExecute, policy: pol}, nil
+	}
+	policyRequiresApproval := pol != nil && pol.Verdict == policyRequires
+	if !policyRequiresApproval && !o.callRequiresConfirmation(ctx, call) {
+		return gateDecision{outcome: gateExecute, policy: pol}, nil
 	}
 	log := logger.FromContext(ctx)
 	log.Info("tool call requires confirmation", "plugin", call.Plugin, "action", call.Action)
@@ -2548,6 +2573,9 @@ func (o *Orchestrator) executeCall(ctx context.Context, call ToolCall) ToolResul
 	if actorID := actor.Actor(ctx); actorID != "" && admitted.action != nil && admitted.action.AuditLog {
 		slog.Info("audit", "actor", actorID, "plugin", call.Plugin, "action", call.Action, "args", call.Args)
 	}
+	if msg, allowed := o.checkPolicyPre(ctx, call, admitted.action); !allowed {
+		return o.emitRefusalResult(ctx, call, msg, dispatchStart)
+	}
 
 	// Pick bidi when the plugin declared SupportsCallbacks AND the
 	// underlying executor implements BidiExecutor (today: the gRPC
@@ -2570,6 +2598,7 @@ func (o *Orchestrator) executeCall(ctx context.Context, call ToolCall) ToolResul
 	}
 	result = o.guard.ValidateResult(call, result)
 	result = o.guard.Sanitize(result)
+	result = o.checkPolicyPost(ctx, call, admitted.action, result)
 	if result.Suspended != nil {
 		// A paused sub-agent call emits its tool_call_result when it ends, under this event.
 		result.Suspended.EventID = emit.ParentID(ctx)
