@@ -228,7 +228,9 @@ func (o *Orchestrator) resumeChild(ctx context.Context, child subprocessChild, a
 	if approved {
 		// As the agent loop's approved call, it runs where no tool array is in scope.
 		callCtx, _ := subprocessContext(ctx, child.Request, child.Depth)
-		result = o.executeSubprocessCall(callCtx, waiting.toolCall(), waiting.InputTokens, waiting.OutputTokens)
+		approvedCall := waiting.toolCall()
+		approvedCall.ConfirmationBypass = true
+		result = o.executeSubprocessCall(callCtx, approvedCall, waiting.InputTokens, waiting.OutputTokens)
 	} else {
 		callCtx, _, _ := o.subprocessScope(ctx, child.Request, child.Depth)
 		var err error

@@ -240,13 +240,18 @@ orchestrator:
   # ("pre") and after it returned ("post"), the core builds facts about the
   # call and its caller — tool.*, arg.* (the model's arguments, typed by the
   # action's schema), actor.* (WhoAmI profile), session.*, spend.*, now.*,
-  # and result.* on post — and asks plugin/action for a verdict: allow,
+  # and result.* / result.failed on post (failed calls are checked too) —
+  # and asks plugin/action for a verdict: allow,
   # block (the model gets the rule's reason) or requires (the user is asked
   # to approve, as with confirmation; a plugin callback is refused). Model
   # calls and plugin callbacks are checked; the host's own calls are not.
   # The rules live with the plugin: tln-plugin runs the *.tln files in its
-  # rules_dir (plugins.tln-plugin.config.rules_dir). Opt-in: without plugin
-  # and action nothing is checked.
+  # rules_dir (plugins.tln-plugin.config.rules_dir). Each model call is
+  # checked once: the confirmation gate's verdict rides into the execution.
+  # facts.truncated is true when a huge argument or result was cut to the
+  # payload cap; write a rule on it to refuse calls too large to check.
+  # Attribute names use _ for - and space (arg.user-id -> arg.user_id), as
+  # tln looks them up. Opt-in: without plugin and action nothing is checked.
   # policy:
   #   plugin: tln-plugin
   #   action: check_call

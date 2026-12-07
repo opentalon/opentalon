@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -84,15 +85,20 @@ func (o *Orchestrator) policyApplies(ctx context.Context, call ToolCall, action 
 	return true
 }
 
-// checkPolicyPre is the pre-dispatch check. A call the policy requires
-// approval for runs only once the user approved it (ConfirmationBypass); the
-// confirmation gate asks for that approval (policyRequiresApproval), and a
-// call that cannot be asked about — a plugin callback — is refused.
+// checkPolicyPre is the pre-dispatch check. A call the confirmation gate
+// already asked about carries that verdict (ToolCall.policy) and is not asked
+// again. A call the policy requires approval for runs only once the user
+// approved it (ConfirmationBypass); a call that cannot be asked about — a
+// plugin callback — is refused.
 func (o *Orchestrator) checkPolicyPre(ctx context.Context, call ToolCall, action *Action) (string, bool) {
 	if !o.policy.Pre || !o.policyApplies(ctx, call, action) {
 		return "", true
 	}
-	v := o.askPolicy(ctx, policyStagePre, call, action, nil)
+	v := call.policy
+	if v == nil {
+		asked := o.askPolicy(ctx, policyStagePre, call, action, nil)
+		v = &asked
+	}
 	switch v.Verdict {
 	case policyAllow:
 		return "", true
@@ -106,10 +112,11 @@ func (o *Orchestrator) checkPolicyPre(ctx context.Context, call ToolCall, action
 	}
 }
 
-// checkPolicyPost checks a call's result before the model sees it. A result
-// cannot be approved after the fact, so requires withholds it like block.
+// checkPolicyPost checks a call's result before the model sees it, a failed
+// one included: its error text reaches the model too. A result cannot be
+// approved after the fact, so requires withholds it like block.
 func (o *Orchestrator) checkPolicyPost(ctx context.Context, call ToolCall, action *Action, result ToolResult) ToolResult {
-	if !o.policy.Post || result.Error != "" || result.Suspended != nil || !o.policyApplies(ctx, call, action) {
+	if !o.policy.Post || result.Suspended != nil || !o.policyApplies(ctx, call, action) {
 		return result
 	}
 	v := o.askPolicy(ctx, policyStagePost, call, action, &result)
@@ -119,17 +126,20 @@ func (o *Orchestrator) checkPolicyPost(ctx context.Context, call ToolCall, actio
 	return ToolResult{CallID: result.CallID, Error: "result withheld by policy: " + v.message()}
 }
 
-// policyRequiresApproval is the confirmation gate's question to the policy:
-// does this call need the user's approval before it runs?
-func (o *Orchestrator) policyRequiresApproval(ctx context.Context, call ToolCall) bool {
-	if !o.policy.Pre {
-		return false
+// gatePolicy is the confirmation gate's one question to the policy, asked
+// before the confirmation plugin's: the verdict decides whether the user is
+// asked (requires), and rides on the call into executeCall so the call is not
+// checked twice. nil when the call is not checked.
+func (o *Orchestrator) gatePolicy(ctx context.Context, call ToolCall) *policyVerdict {
+	if !o.policy.Pre || call.ConfirmationBypass {
+		return nil
 	}
 	action := o.resolveAction(call.Plugin, call.Action)
 	if !o.policyApplies(ctx, call, action) {
-		return false
+		return nil
 	}
-	return o.askPolicy(ctx, policyStagePre, call, action, nil).Verdict == policyRequires
+	v := o.askPolicy(ctx, policyStagePre, call, action, nil)
+	return &v
 }
 
 // askPolicy sends the call's facts to the policy action and returns its
@@ -248,11 +258,20 @@ func (o *Orchestrator) policyContext(ctx context.Context) policyfacts.Context {
 	return cx
 }
 
-// spendWindowName renders a window for an attribute name: 24h0m0s -> "24h".
+// spendWindowName renders a window for an attribute name, without the zero
+// units Duration.String writes: 24h, 30m, 1h30m, 30s, 1m30s.
 func spendWindowName(d time.Duration) string {
-	s := strings.TrimSuffix(d.String(), "0s")
-	if strings.HasSuffix(s, "h0m") {
-		s = strings.TrimSuffix(s, "0m")
+	d = d.Round(time.Second)
+	h, m, sec := int(d/time.Hour), int(d%time.Hour/time.Minute), int(d%time.Minute/time.Second)
+	var b strings.Builder
+	if h > 0 {
+		b.WriteString(strconv.Itoa(h) + "h")
 	}
-	return s
+	if m > 0 {
+		b.WriteString(strconv.Itoa(m) + "m")
+	}
+	if sec > 0 || b.Len() == 0 {
+		b.WriteString(strconv.Itoa(sec) + "s")
+	}
+	return b.String()
 }

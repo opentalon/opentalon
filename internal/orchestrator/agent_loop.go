@@ -228,7 +228,7 @@ func (l *agentLoop) runCalls(ctx context.Context, calls []ToolCall, resp *provid
 		pluginStart := time.Now()
 		toolResult := decision.result
 		if decision.outcome == gateExecute {
-			toolResult = l.o.executeCall(withInteractiveTurn(ctx), calls[i])
+			toolResult = l.o.executeCall(withInteractiveTurn(ctx), decision.executable(calls[i]))
 		}
 		if c := toolResult.Suspended; c != nil {
 			c.Call, c.ReplyText, c.UserMessage = continuationCallOf(calls[i]), replyText, l.userMessage

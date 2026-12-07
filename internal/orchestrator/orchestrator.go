@@ -1338,7 +1338,9 @@ func (o *Orchestrator) Run(ctx context.Context, sessionID, userMessage string, f
 				break
 			}
 			log.Debug("tool call confirmed, executing", "plugin", tc.Plugin, "action", tc.Action)
-			result := o.executeCall(ctx, *tc)
+			approvedCall := *tc
+			approvedCall.ConfirmationBypass = true
+			result := o.executeCall(ctx, approvedCall)
 			// Repair phase: a failed approved call gets a bounded corrector
 			// loop INSIDE the already-granted approval before the error is
 			// recorded into session history — the user is never re-asked to
@@ -1812,6 +1814,16 @@ type gateDecision struct {
 	outcome  gateOutcome
 	question *RunResult
 	result   ToolResult
+	// policy is the policy verdict the gate asked for, which the caller puts
+	// on the call it executes (gateExecute) so executeCall does not ask again.
+	policy *policyVerdict
+}
+
+// executable returns call as the gate's caller executes it, carrying the
+// gate's policy verdict.
+func (d gateDecision) executable(call ToolCall) ToolCall {
+	call.policy = d.policy
+	return call
 }
 
 // Interrupted calls are stored as "not executed" before the prompt; without them the model reported dropped calls as done.
@@ -1873,10 +1885,17 @@ func (o *Orchestrator) decideConfirmation(ctx context.Context, call ToolCall) (g
 	}
 	// Shared head with the repair phase's consent boundary: gate configured,
 	// action not read-only, confirmation plugin says yes.
-	// A call the policy requires approval for is asked about even when the
-	// confirmation plugin would let it run; executeCall refuses it unapproved.
-	if !o.callRequiresConfirmation(ctx, call) && !o.policyRequiresApproval(ctx, call) {
-		return gateDecision{outcome: gateExecute}, nil
+	// The policy first: a call it blocks never costs the user a question
+	// (executeCall refuses it with the carried verdict), and a call it
+	// requires approval for is asked about even when the confirmation plugin
+	// would let it run.
+	pol := o.gatePolicy(ctx, call)
+	if pol != nil && pol.Verdict == policyBlock {
+		return gateDecision{outcome: gateExecute, policy: pol}, nil
+	}
+	policyRequiresApproval := pol != nil && pol.Verdict == policyRequires
+	if !policyRequiresApproval && !o.callRequiresConfirmation(ctx, call) {
+		return gateDecision{outcome: gateExecute, policy: pol}, nil
 	}
 	log := logger.FromContext(ctx)
 	log.Info("tool call requires confirmation", "plugin", call.Plugin, "action", call.Action)

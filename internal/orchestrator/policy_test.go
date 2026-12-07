@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opentalon/opentalon/internal/actor"
 	"github.com/opentalon/opentalon/internal/policyfacts"
 	"github.com/opentalon/opentalon/internal/profile"
+	"github.com/opentalon/opentalon/internal/provider"
 	"github.com/opentalon/opentalon/internal/state"
 )
 
@@ -75,10 +77,15 @@ func (e *resultExecutor) Execute(_ context.Context, call ToolCall) ToolResult {
 
 func policyOrch(t *testing.T, pol *policyExecutor, cfg PolicyConfig, target *resultExecutor) *Orchestrator {
 	t.Helper()
+	return policyRunOrch(t, pol, cfg, target, &scriptedLLM{}, state.NewSessionStore(""))
+}
+
+func policyRunOrch(t *testing.T, pol *policyExecutor, cfg PolicyConfig, target *resultExecutor, llm LLMClient, sessions SessionStoreInterface) *Orchestrator {
+	t.Helper()
 	registry := NewToolRegistry()
 	if err := registry.Register(PluginCapability{Name: "bank", Actions: []Action{
-		{Name: "pay", Parameters: []Parameter{{Name: "amount", Type: "number"}}},
-		{Name: "balance", ReadOnly: true},
+		{Name: "pay", Description: "Pay.", AlwaysInclude: true, Parameters: []Parameter{{Name: "amount", Description: "Amount.", Type: "number"}}},
+		{Name: "balance", Description: "Balance.", ReadOnly: true},
 	}}, target); err != nil {
 		t.Fatalf("register bank: %v", err)
 	}
@@ -86,8 +93,7 @@ func policyOrch(t *testing.T, pol *policyExecutor, cfg PolicyConfig, target *res
 		t.Fatalf("register tln: %v", err)
 	}
 	cfg.Plugin, cfg.Action = "tln", "check_call"
-	return NewWithRules(&scriptedLLM{}, registry, state.NewMemoryStore(""), state.NewSessionStore(""),
-		OrchestratorOpts{Policy: cfg})
+	return NewWithRules(llm, registry, state.NewMemoryStore(""), sessions, OrchestratorOpts{Policy: cfg})
 }
 
 func payCall(amount string) ToolCall {
@@ -208,9 +214,98 @@ func TestSpendWindowName(t *testing.T) {
 		720 * time.Hour:  "720h",
 		30 * time.Minute: "30m",
 		90 * time.Minute: "1h30m",
+		30 * time.Second: "30s",
+		90 * time.Second: "1m30s",
+		10 * time.Second: "10s",
+		0:                "0s",
 	} {
 		if got := spendWindowName(d); got != want {
 			t.Errorf("spendWindowName(%v) = %q, want %q", d, got, want)
 		}
 	}
+}
+
+// The whole requires path through Run: the call is asked about, does not
+// run, and runs once after the user approves it — the policy is asked once
+// when the gate decides and once more when the approved call executes.
+func TestPolicyRequiresApprovalThenRuns(t *testing.T) {
+	sessions := state.NewSessionStore("")
+	sessions.Create(state.SessionParams{ID: "s1"})
+	llm := &scriptedLLM{rounds: []provider.CompletionResponse{
+		{ToolCalls: []provider.ToolCall{{ID: "c1", Name: "bank__pay", Arguments: map[string]string{"amount": "500"}}}},
+		{Content: "paid"},
+	}}
+	target := &resultExecutor{}
+	pol := &policyExecutor{decide: paymentPolicy}
+	o := policyRunOrch(t, pol, PolicyConfig{Pre: true}, target, llm, sessions)
+	ctx := actor.WithSessionID(context.Background(), "s1")
+
+	res, err := o.Run(ctx, "s1", "pay 500")
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Metadata["type"] != "confirmation" || target.count != 0 {
+		t.Fatalf("want a confirmation and nothing run, got %+v, ran %d", res, target.count)
+	}
+	if _, err := o.Run(actor.WithConfirmationDecision(ctx, "approve"), "s1", "approve"); err != nil {
+		t.Fatalf("approve Run: %v", err)
+	}
+	if target.count != 1 {
+		t.Fatalf("approved call ran %d times, want 1", target.count)
+	}
+	if len(pol.stages) != 2 {
+		t.Fatalf("policy asked %d times, want 2 (gate, approved execution)", len(pol.stages))
+	}
+}
+
+// A call the gate cleared is not checked again by executeCall, and a call it
+// blocks is refused without asking the user.
+func TestPolicyAskedOncePerCall(t *testing.T) {
+	for _, c := range []struct {
+		amount  string
+		wantRun int
+	}{{"50", 1}, {"5000", 0}} {
+		sessions := state.NewSessionStore("")
+		sessions.Create(state.SessionParams{ID: "s1"})
+		llm := &scriptedLLM{rounds: []provider.CompletionResponse{
+			{ToolCalls: []provider.ToolCall{{ID: "c1", Name: "bank__pay", Arguments: map[string]string{"amount": c.amount}}}},
+			{Content: "done"},
+		}}
+		target := &resultExecutor{}
+		pol := &policyExecutor{decide: paymentPolicy}
+		o := policyRunOrch(t, pol, PolicyConfig{Pre: true}, target, llm, sessions)
+		res, err := o.Run(actor.WithSessionID(context.Background(), "s1"), "s1", "pay")
+		if err != nil {
+			t.Fatalf("amount %s: Run: %v", c.amount, err)
+		}
+		if res.Metadata["type"] == "confirmation" {
+			t.Fatalf("amount %s: the user must not be asked", c.amount)
+		}
+		if target.count != c.wantRun || len(pol.stages) != 1 {
+			t.Fatalf("amount %s: ran %d (want %d), policy asked %d times (want 1)", c.amount, target.count, c.wantRun, len(pol.stages))
+		}
+	}
+}
+
+// A failed call's error reaches the model too, so post checks it, with
+// result.failed true.
+func TestPolicyPostChecksFailures(t *testing.T) {
+	pol := &policyExecutor{decide: func(stage string, facts map[string]any) (string, string) {
+		if stage == policyStagePost && facts["result.failed"] == true {
+			return policyBlock, "error text withheld"
+		}
+		return policyAllow, ""
+	}}
+	o := policyOrch(t, pol, PolicyConfig{Pre: true, Post: true}, &resultExecutor{})
+	o.registry.executors["bank"] = failingExecutor{}
+	res := o.executeCall(context.Background(), payCall("10"))
+	if !strings.Contains(res.Error, "withheld by policy: error text withheld") {
+		t.Fatalf("failed result must be checked and withheld, got %+v", res)
+	}
+}
+
+type failingExecutor struct{}
+
+func (failingExecutor) Execute(_ context.Context, call ToolCall) ToolResult {
+	return ToolResult{CallID: call.ID, Error: "db password is hunter2"}
 }
