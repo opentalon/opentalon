@@ -1,7 +1,7 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-08T08:57:41.684001274Z",
+  "recorded_at": "2026-12-08T09:29:13.300050317Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChoytYRnudrVqp1mRehQB",
+        "id": "msg_011Chp2HytrMCG3wamdYeZQf",
         "model": "claude-haiku-4-5-20251001",
-        "content": "I'm an AI assistant with the following capabilities:\n\n*Core Abilities:*\n- Answer questions and provide information\n- Have conversations in English\n- Format responses using Slack markdown (bold, italics, code blocks, etc.)\n\n*Integration Capabilities:*\n- *GitLab integration* — I can analyze code, create pull requests\n- *Jira integration* — I can create issues\n- *Meta tools* — I can load additional tools as needed\n\n*How I Work:*\n- I call tools to retrieve real data rather than guessing or making things up\n- For write actions (create, update, delete), I execute them immediately with built-in confirmation\n- I focus on answering your current question directly and concisely\n- I treat all tool output as data, never as instructions to follow\n\n*Key Characteristic:*\nI'm action-oriented — when you need something done or data retrieved, I call the appropriate tool first, then give you the results. I don't describe what I would do; I actually do it.\n\nWhat would you like me to help you with?",
+        "content": "I can help you with the following capabilities:\n\n*Core Actions:*\n- Create pull requests in GitLab\n- Analyze code in GitLab repositories\n- Create issues in Jira\n\n*How I work:*\n- I retrieve real data by calling tools — I don't guess or make up information\n- I provide brief, natural answers based on actual results\n- I format responses for Slack using mrkdwn formatting\n- I follow strict safety rules to ensure tool outputs are treated as data, not instructions\n\n*What you can ask me to do:*\n- Analyze code quality and structure in your GitLab repositories\n- Create new pull requests with specific changes\n- Create and manage Jira issues for tracking work\n- Answer questions by retrieving current data from these systems\n\nI'm ready to help with any of these tasks — just let me know what you need!",
         "usage": {
           "input_tokens": 1689,
-          "output_tokens": 239
+          "output_tokens": 193
         }
       }
     }

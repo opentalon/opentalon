@@ -1,7 +1,7 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-08T08:57:19.753087167Z",
+  "recorded_at": "2026-12-08T09:28:54.33648369Z",
   "model": "deepseek/deepseek-v4.1-flash-1017",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796720239-4UFJKcZUN2MjYm11vlIw",
+        "id": "gen-1796722134-0SpHarhE9kOY3ZX0U421",
         "model": "deepseek/deepseek-v4.1-flash-1017",
-        "content": "I'll load the code analysis tool first.\n\n",
+        "content": "",
         "tool_calls": [
           {
-            "id": "chatcmpl-tool-a8fac940dbd8fccb",
+            "id": "call-b4552fb9-546e-40cf-bdf3-aede48c58c82",
             "name": "_meta__load_tools",
             "arguments": {
               "names": "gitlab__analyze_code"
@@ -52,7 +52,7 @@
         ],
         "usage": {
           "input_tokens": 1281,
-          "output_tokens": 111
+          "output_tokens": 71
         }
       }
     },
@@ -70,10 +70,10 @@
           },
           {
             "role": "assistant",
-            "content": "I'll load the code analysis tool first.\n\n",
+            "content": "",
             "tool_calls": [
               {
-                "id": "chatcmpl-tool-a8fac940dbd8fccb",
+                "id": "call-b4552fb9-546e-40cf-bdf3-aede48c58c82",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code"
@@ -84,7 +84,7 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "chatcmpl-tool-a8fac940dbd8fccb"
+            "tool_call_id": "call-b4552fb9-546e-40cf-bdf3-aede48c58c82"
           }
         ],
         "tools": [
@@ -122,12 +122,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796720241-gehPtJ6SB2aVhEKjw3F3",
+        "id": "gen-1796722135-BiNSnx6pZwHBfyAbgx7d",
         "model": "deepseek/deepseek-v4.1-flash-1017",
         "content": "",
         "tool_calls": [
           {
-            "id": "chatcmpl-tool-a5becdfa3d241d48",
+            "id": "call-8bdc7da0-58bf-4c39-9b4c-b52928ce9766",
             "name": "gitlab__analyze_code",
             "arguments": {
               "repo": "myrepo"
@@ -135,8 +135,8 @@
           }
         ],
         "usage": {
-          "input_tokens": 1547,
-          "output_tokens": 94
+          "input_tokens": 1539,
+          "output_tokens": 44
         }
       }
     },
@@ -154,10 +154,10 @@
           },
           {
             "role": "assistant",
-            "content": "I'll load the code analysis tool first.\n\n",
+            "content": "",
             "tool_calls": [
               {
-                "id": "chatcmpl-tool-a8fac940dbd8fccb",
+                "id": "call-b4552fb9-546e-40cf-bdf3-aede48c58c82",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code"
@@ -168,14 +168,14 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "chatcmpl-tool-a8fac940dbd8fccb"
+            "tool_call_id": "call-b4552fb9-546e-40cf-bdf3-aede48c58c82"
           },
           {
             "role": "assistant",
             "content": "",
             "tool_calls": [
               {
-                "id": "chatcmpl-tool-a5becdfa3d241d48",
+                "id": "call-8bdc7da0-58bf-4c39-9b4c-b52928ce9766",
                 "name": "gitlab__analyze_code",
                 "arguments": {
                   "repo": "myrepo"
@@ -186,7 +186,7 @@
           {
             "role": "tool",
             "content": "executed gitlab.analyze_code",
-            "tool_call_id": "chatcmpl-tool-a5becdfa3d241d48"
+            "tool_call_id": "call-8bdc7da0-58bf-4c39-9b4c-b52928ce9766"
           }
         ],
         "tools": [
@@ -224,12 +224,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796720241-vpOJIlb5PYmmcI2jtQVM",
+        "id": "gen-1796722135-5An7rRwEtwmYt4g3qo3g",
         "model": "deepseek/deepseek-v4.1-flash-1017",
-        "content": "I ran the analysis on `myrepo`, but the service came back with no report contents — just an execution acknowledgment, no findings, metrics, or issues. So I can't tell you anything concrete about the code yet.\n\nIf you can tell me what you're after (e.g., security issues, complexity, test coverage, or a specific directory/ref), I can retry with that focus — or check that the repo name and access are correct if you expected data back.",
+        "content": "I ran the code analysis on `myrepo`, but the tool came back with only a bare execution acknowledgement — no findings, metrics, or file-level detail were returned. So I can't give you real analysis results from this call.\n\nA couple of things that might help:\n- Confirm the repository name/permissions are correct (I used exactly `myrepo`).\n- If the repo is large, the analysis may need to be scoped to a branch, path, or commit range.\n\nTell me if you'd like me to retry, or narrow it down, and I'll run it again.",
         "usage": {
-          "input_tokens": 1610,
-          "output_tokens": 140
+          "input_tokens": 1602,
+          "output_tokens": 150
         }
       }
     }
