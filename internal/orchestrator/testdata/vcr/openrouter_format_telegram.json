@@ -1,7 +1,7 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-08T08:57:48.775466266Z",
+  "recorded_at": "2026-12-08T09:29:20.966274646Z",
   "model": "deepseek/deepseek-v4.1-flash-1017",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796720268-ifikeBvGo1H1RABCs6eS",
+        "id": "gen-1796722160-3DEgMVhyxUM9g3NHwNl0",
         "model": "deepseek/deepseek-v4.1-flash-1017",
-        "content": "Here's what I can do in this chat:\n\n\u003cb\u003eGitLab\u003c/b\u003e\n• \u003cb\u003eAnalyze code\u003c/b\u003e — review/analyze code in a repository\n• \u003cb\u003eCreate PR\u003c/b\u003e — open a merge/pull request with your changes\n\n\u003cb\u003eJira\u003c/b\u003e\n• \u003cb\u003eCreate issue\u003c/b\u003e — file a new ticket with details you give me\n\n\u003cb\u003eGeneral\u003c/b\u003e\n• Answer questions, explain code, draft text, and help plan tasks\n• Reply here in Telegram-formatted messages\n\nJust tell me what you need — e.g. \"create a Jira issue for the login bug\", \"analyze this file in GitLab\", or \"open a PR for my branch\" — and I'll take it from there.",
+        "content": "Here's what I can do in this chat:\n\n\u003cb\u003eGitLab\u003c/b\u003e\n• \u003ccode\u003eanalyze_code\u003c/code\u003e — review/analyze code in a repository\n• \u003ccode\u003ecreate_pr\u003c/code\u003e — open a merge/pull request\n\n\u003cb\u003eJira\u003c/b\u003e\n• \u003ccode\u003ecreate_issue\u003c/code\u003e — create a new issue (task, bug, etc.)\n\n\u003cb\u003eTooling\u003c/b\u003e\n• I can load additional integration tools on demand as needed\n\nJust tell me what you want to do — e.g. \"create a Jira issue for the login bug\" or \"analyze the auth module\" — and I'll take care of it.",
         "usage": {
-          "input_tokens": 1394,
-          "output_tokens": 240
+          "input_tokens": 1390,
+          "output_tokens": 231
         }
       }
     }

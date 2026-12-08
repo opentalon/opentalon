@@ -1,7 +1,7 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-08T08:57:25.939297692Z",
+  "recorded_at": "2026-12-08T09:29:00.142940007Z",
   "model": "deepseek/deepseek-v4.1-flash-1017",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796720245-WL1r1BmhdJcgcYizbwoR",
+        "id": "gen-1796722140-mwuQrs7bp5PFhwlpJbdE",
         "model": "deepseek/deepseek-v4.1-flash-1017",
-        "content": "I'll load the tools I need first.",
+        "content": "",
         "tool_calls": [
           {
-            "id": "call-af75121d-9191-4196-ac4a-445457c29d21",
+            "id": "call_f1f73229bbe2433f865fcced",
             "name": "_meta__load_tools",
             "arguments": {
               "names": "gitlab__analyze_code,jira__create_issue"
@@ -70,10 +70,10 @@
           },
           {
             "role": "assistant",
-            "content": "I'll load the tools I need first.",
+            "content": "",
             "tool_calls": [
               {
-                "id": "call-af75121d-9191-4196-ac4a-445457c29d21",
+                "id": "call_f1f73229bbe2433f865fcced",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code,jira__create_issue"
@@ -84,7 +84,7 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\",\"jira__create_issue\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "call-af75121d-9191-4196-ac4a-445457c29d21"
+            "tool_call_id": "call_f1f73229bbe2433f865fcced"
           }
         ],
         "tools": [
@@ -136,19 +136,19 @@
         ]
       },
       "response": {
-        "id": "gen-1796720247-nHs6CdbPogGdGomzUcYs",
+        "id": "gen-1796722141-aTE3sUdLYfMSARSjQqV6",
         "model": "deepseek/deepseek-v4.1-flash-1017",
         "content": "",
         "tool_calls": [
           {
-            "id": "call-5d9d6ca7-8a3f-4840-b459-bcd30c7196c7",
+            "id": "call-4e595998-7ea9-4c56-acab-b250b1227671",
             "name": "gitlab__analyze_code",
             "arguments": {
               "repo": "myrepo"
             }
           },
           {
-            "id": "call-61fa82e3-0008-421c-baec-959645818ed7",
+            "id": "call-e29b7067-02ab-44fb-b242-7df9a76355de",
             "name": "jira__create_issue",
             "arguments": {
               "title": "Code review"
@@ -156,8 +156,8 @@
           }
         ],
         "usage": {
-          "input_tokens": 1676,
-          "output_tokens": 201
+          "input_tokens": 1668,
+          "output_tokens": 129
         }
       }
     },
@@ -175,10 +175,10 @@
           },
           {
             "role": "assistant",
-            "content": "I'll load the tools I need first.",
+            "content": "",
             "tool_calls": [
               {
-                "id": "call-af75121d-9191-4196-ac4a-445457c29d21",
+                "id": "call_f1f73229bbe2433f865fcced",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code,jira__create_issue"
@@ -189,14 +189,14 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\",\"jira__create_issue\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "call-af75121d-9191-4196-ac4a-445457c29d21"
+            "tool_call_id": "call_f1f73229bbe2433f865fcced"
           },
           {
             "role": "assistant",
             "content": "",
             "tool_calls": [
               {
-                "id": "call-5d9d6ca7-8a3f-4840-b459-bcd30c7196c7",
+                "id": "call-4e595998-7ea9-4c56-acab-b250b1227671",
                 "name": "gitlab__analyze_code",
                 "arguments": {
                   "repo": "myrepo"
@@ -207,14 +207,14 @@
           {
             "role": "tool",
             "content": "executed gitlab.analyze_code",
-            "tool_call_id": "call-5d9d6ca7-8a3f-4840-b459-bcd30c7196c7"
+            "tool_call_id": "call-4e595998-7ea9-4c56-acab-b250b1227671"
           },
           {
             "role": "assistant",
             "content": "",
             "tool_calls": [
               {
-                "id": "call-61fa82e3-0008-421c-baec-959645818ed7",
+                "id": "call-e29b7067-02ab-44fb-b242-7df9a76355de",
                 "name": "jira__create_issue",
                 "arguments": {
                   "title": "Code review"
@@ -225,7 +225,7 @@
           {
             "role": "tool",
             "content": "executed jira.create_issue",
-            "tool_call_id": "call-61fa82e3-0008-421c-baec-959645818ed7"
+            "tool_call_id": "call-e29b7067-02ab-44fb-b242-7df9a76355de"
           }
         ],
         "tools": [
@@ -277,12 +277,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796720248-GqDmHBuI8HpUtL1otyna",
+        "id": "gen-1796722142-puXefSy9TG5sCTK2jvio",
         "model": "deepseek/deepseek-v4.1-flash-1017",
-        "content": "Done — I analyzed the code in `myrepo` and created a Jira issue titled \"Code review\".",
+        "content": "Done — I ran the code analysis on `myrepo` and created a Jira issue titled **Code review**.",
         "usage": {
-          "input_tokens": 1801,
-          "output_tokens": 42
+          "input_tokens": 1793,
+          "output_tokens": 31
         }
       }
     }
