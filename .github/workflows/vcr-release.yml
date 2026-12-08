@@ -1,14 +1,22 @@
 name: VCR Re-record (release)
 # Fires when a GitHub release is published (Actions → Releases → "Publish release").
 # Re-records VCR cassettes so they reflect current model behavior at the release point,
-# then commits the updated cassettes back to master.
+# then opens a pull request with the updated cassettes: master is protected
+# (PRs, resolved conversations and required checks), so a direct push fails.
 
 on:
   release:
     types: [published]
+  # Manual re-record, e.g. when the release run failed; tag names the branch and PR.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag the cassettes are for, e.g. v0.5.0"
+        required: true
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   vcr-rerecord:
@@ -30,14 +38,23 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: make vcr-record-all
 
-      - name: Commit refreshed cassettes to master
+      - name: Open a pull request with the refreshed cassettes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
           git add internal/orchestrator/testdata/vcr/
           if git diff --cached --quiet; then
             echo "No cassette changes to commit"
-          else
-            git commit -m "chore: re-record VCR cassettes for ${{ github.event.release.tag_name }}"
-            git push origin master
+            exit 0
           fi
+          BRANCH="chore/vcr-${TAG}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git commit -m "chore: re-record VCR cassettes for ${TAG}"
+          git push --force origin "$BRANCH"
+          # A rerun updates the branch; its pull request is already open.
+          gh pr view "$BRANCH" >/dev/null 2>&1 || gh pr create --base master --head "$BRANCH" \
+            --title "chore: re-record VCR cassettes for ${TAG}" \
+            --body "Cassettes re-recorded by the VCR Re-record (release) workflow for ${TAG}. A pull request opened with GITHUB_TOKEN starts no workflows: close and reopen it (or push to it) to run the required checks."
