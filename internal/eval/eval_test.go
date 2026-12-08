@@ -180,18 +180,32 @@ func TestEval(t *testing.T) {
 		if err != nil {
 			t.Logf("warn: load baseline: %v", err)
 		}
-		if baseline != nil {
+		// A release tagged without its own baseline is held to the last
+		// seeded one; saving a baseline still needs the tag's own file.
+		if baseline == nil && os.Getenv("EVAL_SAVE_BASELINE") != "1" {
+			if prior, perr := eval.PriorBaselinePath(baselineDir, tag); perr != nil {
+				t.Logf("warn: find prior baseline: %v", perr)
+			} else if prior != "" {
+				if baseline, err = eval.LoadBaseline(prior); err != nil {
+					t.Logf("warn: load baseline: %v", err)
+				} else {
+					t.Logf("no baseline for tag %s; comparing against %s", tag, prior)
+				}
+			}
+		}
+		switch {
+		case baseline != nil:
 			if passRate < baseline.PassRate {
 				t.Errorf("pass rate regressed: %.0f%% < baseline %.0f%% (tag %s)",
 					passRate*100, baseline.PassRate*100, baseline.Tag)
 			}
-		} else if os.Getenv("EVAL_SAVE_BASELINE") == "1" {
+		case os.Getenv("EVAL_SAVE_BASELINE") == "1":
 			if err := eval.SaveBaseline(baselinePath, result); err != nil {
 				t.Logf("warn: save baseline: %v", err)
 			} else {
 				t.Logf("saved baseline to %s", baselinePath)
 			}
-		} else {
+		default:
 			t.Errorf("no baseline for tag %s; seed one with EVAL_TAG=%s make eval-baseline", tag, tag)
 		}
 	}

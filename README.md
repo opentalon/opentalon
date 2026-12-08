@@ -283,7 +283,7 @@ EVAL_TAG=v0.4.1 make eval-baseline
 git add .eval-baselines/v0.4.1.json
 ```
 
-Without a baseline the gate fails with "no baseline for tag"; with one, a lower pass rate fails. Release events run the eval for minor/major tags only (patch releases skip it); `workflow_dispatch` always runs it, so dispatch the gate on the tag to check a patch release.
+A lower pass rate than the baseline fails. A tag without its own baseline is compared against the newest earlier release's baseline instead; only when there is none does the gate fail with "no baseline for tag". Seed each release's own baseline anyway: the fallback is for a seed that was forgotten, since a tag cannot be moved to add one. Release events run the eval for minor/major tags only (patch releases skip it); `workflow_dispatch` always runs it, so dispatch the gate on the tag to check a patch release.
 
 > Re-recording VCR cassettes after prompt or scenario changes is documented in [docs/vcr-cassettes.md](docs/vcr-cassettes.md).
 
