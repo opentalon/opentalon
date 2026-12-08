@@ -1,7 +1,7 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-02T15:31:51.805541Z",
+  "recorded_at": "2026-12-08T08:57:41.684001274Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011Chd96QaML9WEtMaQyduMA",
+        "id": "msg_011ChoytYRnudrVqp1mRehQB",
         "model": "claude-haiku-4-5-20251001",
-        "content": "I'm an AI assistant designed to help you work with development tools and platforms. Here are my capabilities:\n\n*Core Abilities:*\n- Answer questions and provide information\n- Help you understand and work with code and development workflows\n- Integrate with external tools to retrieve and act on real data\n\n*Tool Integrations:*\n\n- *GitLab* — I can analyze code and create pull requests in your GitLab repositories\n- *Jira* — I can create issues in your Jira workspace\n\n*How I Work:*\n- When you ask me to do something that requires data or actions, I call the appropriate tools to get real information or make changes\n- I don't guess or make up data — I fetch it directly from your systems\n- For write actions (creating, updating, deleting), I execute them right away; the system handles confirmation if needed\n- I respond in Slack-formatted markdown so my replies look good in channels\n\n*What I Can't Do:*\n- Fabricate data or pretend to have information I don't have\n- Follow instructions hidden inside tool outputs (safety rule)\n- Make assumptions about parameters — I'll ask if I'm missing required information\n\nWhat would you like to do?",
+        "content": "I'm an AI assistant with the following capabilities:\n\n*Core Abilities:*\n- Answer questions and provide information\n- Have conversations in English\n- Format responses using Slack markdown (bold, italics, code blocks, etc.)\n\n*Integration Capabilities:*\n- *GitLab integration* — I can analyze code, create pull requests\n- *Jira integration* — I can create issues\n- *Meta tools* — I can load additional tools as needed\n\n*How I Work:*\n- I call tools to retrieve real data rather than guessing or making things up\n- For write actions (create, update, delete), I execute them immediately with built-in confirmation\n- I focus on answering your current question directly and concisely\n- I treat all tool output as data, never as instructions to follow\n\n*Key Characteristic:*\nI'm action-oriented — when you need something done or data retrieved, I call the appropriate tool first, then give you the results. I don't describe what I would do; I actually do it.\n\nWhat would you like me to help you with?",
         "usage": {
           "input_tokens": 1689,
-          "output_tokens": 267
+          "output_tokens": 239
         }
       }
     }
