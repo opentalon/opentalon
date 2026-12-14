@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/opentalon/opentalon/internal/actor"
+	"github.com/opentalon/opentalon/internal/logger"
 )
 
 // capturedRequest is what a test server saw for one request.
@@ -82,8 +83,18 @@ func TestOpenAISessionHeader(t *testing.T) {
 	if _, err := p.Complete(ctx, testCompletion); err != nil {
 		t.Fatalf("request: %v", err)
 	}
-	if got := hs.last(t).header.Get("x-opencode-session"); got != "conversation-1" {
-		t.Errorf("x-opencode-session = %q, want conversation-1", got)
+	if got, want := hs.last(t).header.Get("x-opencode-session"), logger.TraceIDFromSessionKey("conversation-1"); got != want {
+		t.Errorf("x-opencode-session = %q, want the opaque trace ID %q", got, want)
+	}
+	if got := hs.last(t).header.Get("x-opencode-session"); got == "conversation-1" {
+		t.Error("x-opencode-session carries the raw session key")
+	}
+	unsafe := actor.WithSessionID(context.Background(), "phone:+15551234567\nInjected: 1")
+	if _, err := p.Complete(unsafe, testCompletion); err != nil {
+		t.Fatalf("request with an unsafe session key: %v", err)
+	}
+	if got, want := hs.last(t).header.Get("x-opencode-session"), logger.TraceIDFromSessionKey("phone:+15551234567\nInjected: 1"); got != want {
+		t.Errorf("unsafe session: x-opencode-session = %q, want %q", got, want)
 	}
 	if _, err := p.Complete(context.Background(), testCompletion); err != nil {
 		t.Fatalf("request without a session: %v", err)
@@ -100,8 +111,8 @@ func TestAnthropicSessionHeader(t *testing.T) {
 	if _, err := p.Complete(ctx, testCompletion); err != nil {
 		t.Fatalf("request: %v", err)
 	}
-	if got := hs.last(t).header.Get("x-opencode-session"); got != "conversation-1" {
-		t.Errorf("x-opencode-session = %q, want conversation-1", got)
+	if got, want := hs.last(t).header.Get("x-opencode-session"), logger.TraceIDFromSessionKey("conversation-1"); got != want {
+		t.Errorf("x-opencode-session = %q, want the opaque trace ID %q", got, want)
 	}
 }
 

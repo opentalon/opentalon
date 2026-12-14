@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"github.com/opentalon/opentalon/internal/logger"
 )
 
 // HeaderMap holds extra HTTP request headers configured for a provider
@@ -73,14 +75,17 @@ func applyExtraHeaders(req *http.Request, h map[string]string) {
 	}
 }
 
-// applySessionHeader sets the provider's session header to the conversation's
-// session ID, with a stable fallback when the context has none.
+// applySessionHeader sets the provider's session header to an opaque trace ID
+// derived from the conversation's session key, with a stable fallback when the
+// context has none.
 func applySessionHeader(req *http.Request, name, sessionID string) {
 	if name == "" {
 		return
 	}
 	if sessionID == "" {
 		sessionID = "opentalon"
+	} else {
+		sessionID = logger.TraceIDFromSessionKey(sessionID)
 	}
 	req.Header.Set(name, sessionID)
 }

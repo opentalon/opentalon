@@ -1505,6 +1505,7 @@ func TestParseProviderSessionHeader(t *testing.T) {
 		wantErr string // "" = must parse
 	}{
 		{"valid", "openai-completions", "x-opencode-session", "", "x-opencode-session", ""},
+		{"padded is trimmed", "openai-completions", `" x-opencode-session "`, "", "x-opencode-session", ""},
 		{"empty is absent", "openai-completions", `""`, "", "", ""},
 		{"invalid name", "openai-completions", `"X Bad"`, "", "", "is not a valid HTTP header name"},
 		{"content-type", "openai-completions", "content-type", "", "", "is set by OpenTalon itself"},

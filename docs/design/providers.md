@@ -160,7 +160,7 @@ routing:
 - **YAML as primary format** — cleaner than JSON, supports comments, easier to read and edit
 - **Environment variable substitution** — secrets use `${VAR}` syntax, never hardcoded
 - **Custom providers** just need `base_url` + `api` format + `models[]`, each entry with `features: [tools]` and optional cost info; every routing reference resolves to such an entry
-- **Session headers** — `session_header` carries the conversation's session ID on every request; OpenCode Go requires `x-opencode-session` and rejects requests without it, and the health probe sends a stable fallback
+- **Session headers** — `session_header` carries an opaque trace ID derived from the conversation's session key on every request; OpenCode Go requires `x-opencode-session` and rejects requests without it, and the health probe sends a stable fallback
 
 ## Plugin Integration
 

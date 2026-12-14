@@ -47,8 +47,8 @@ models:
     # OpenCode Go — subscription-billed OpenAI-compatible endpoint. Use
     # /inference/go, not /inference/openai: the latter bills the workspace
     # balance. Go requires x-opencode-session on every request; session_header
-    # sends the conversation's session ID there. See docs/configuration.md,
-    # "OpenCode Go (subscription)".
+    # sends an opaque trace ID for the conversation there. See
+    # docs/configuration.md, "OpenCode Go (subscription)".
     # opencode:
     #   base_url: "https://opencode.ai/inference/go/openai/v1"
     #   api_key: "${OPENCODE_API_KEY}"

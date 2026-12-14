@@ -120,8 +120,8 @@ models:
 ```
 
 - Go rejects a request without `x-opencode-session` (HTTP 400).
-  `session_header` sends the conversation's session ID there; a static
-  `headers` entry works too, but every conversation then shares one ID.
+  `session_header` sends an opaque trace ID for the conversation there; a
+  static `headers` entry works too, but every conversation then shares one ID.
 - Personal and service-account keys both work. The key belongs to one
   workspace, and Go covers that workspace's service accounts.
 - Free-tier models are for OpenCode's own client only; other clients get
@@ -233,9 +233,12 @@ models:
       session_header: x-opencode-session
 ```
 
-- OpenTalon sends the conversation's session ID (`actor.SessionID`) in that
-  header on every completion request. A call without a session, and the
-  health probe, send `opentalon`, so the header is never missing.
+- OpenTalon sends an opaque trace ID derived from the conversation's session
+  key (`sha256`, 16 hex characters — the same ID the logs carry) in that
+  header on every completion request. The raw session key, which can hold a
+  channel, conversation or phone number, never leaves the process. A call
+  without a session, and the health probe, send `opentalon`, so the header is
+  never missing.
 - `session_header` takes the same name rules as `headers`, and it cannot name
   a header that also appears under `headers`. That is refused at start.
 - Use `headers` when the value is the same for every request.
