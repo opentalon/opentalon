@@ -306,6 +306,23 @@ func TestPrimaryModels(t *testing.T) {
 	}
 }
 
+func TestNewProviderProbeSessionHeader(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("x-opencode-session")
+	}))
+	defer srv.Close()
+	probe, _ := NewProviderProbe(ProviderConfig{
+		API: APIOpenAI, BaseURL: srv.URL, APIKey: "sk", SessionHeader: "x-opencode-session",
+	}, "")
+	if err := probe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got != "opentalon" {
+		t.Errorf("x-opencode-session = %q, want opentalon", got)
+	}
+}
+
 func TestNewProviderProbe(t *testing.T) {
 	type seen struct{ path, apiKey, bearer string }
 	var got seen

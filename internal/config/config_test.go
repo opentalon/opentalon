@@ -1495,6 +1495,52 @@ func TestParseProviderHeadersValidation(t *testing.T) {
 	}
 }
 
+func TestParseProviderSessionHeader(t *testing.T) {
+	cases := []struct {
+		name    string
+		api     string
+		header  string
+		headers string
+		want    string
+		wantErr string // "" = must parse
+	}{
+		{"valid", "openai-completions", "x-opencode-session", "", "x-opencode-session", ""},
+		{"empty is absent", "openai-completions", `""`, "", "", ""},
+		{"invalid name", "openai-completions", `"X Bad"`, "", "", "is not a valid HTTP header name"},
+		{"content-type", "openai-completions", "content-type", "", "", "is set by OpenTalon itself"},
+		{"connection header", "openai-completions", "connection", "", "", "is a connection-level header"},
+		{"accept-encoding", "openai-completions", "Accept-Encoding", "", "", "managed by the HTTP client"},
+		{"anthropic-version on anthropic", "anthropic-messages", "anthropic-version", "", "", "for the anthropic-messages API"},
+		{"same name as a configured header", "openai-completions", "x-opencode-session", "x-opencode-session: abc", "", "name the same header"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			yaml := "models:\n  providers:\n    gw:\n      api: \"" + tc.api + "\"\n" +
+				"      models:\n        - id: m\n          features: [tools]\n" +
+				"      session_header: " + tc.header + "\n"
+			if tc.headers != "" {
+				yaml += "      headers:\n        " + tc.headers + "\n"
+			}
+			cfg, err := Parse([]byte(yaml))
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if got := cfg.Models.Providers["gw"].SessionHeader; got != tc.want {
+					t.Errorf("session_header = %q, want %q", got, tc.want)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "models.providers.gw.session_header") {
+				t.Errorf("error = %q, want it to name the provider and contain %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestProviderHeadersNeverPrinted(t *testing.T) {
 	const secret = "s3cr3t-gateway-token-value"
 	t.Setenv("LLM_ACCESS_TOKEN", secret)

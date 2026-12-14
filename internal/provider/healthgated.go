@@ -332,8 +332,15 @@ func NewProviderProbe(cfg ProviderConfig, path string) (HealthProbe, string) {
 	if path == "" {
 		path = modelsPath
 	}
+	headers := copyExtraHeaders(cfg.Headers)
+	if cfg.SessionHeader != "" {
+		if headers == nil {
+			headers = map[string]string{}
+		}
+		headers[cfg.SessionHeader] = "opentalon"
+	}
 	probeURL := strings.TrimRight(base, "/") + path
-	return NewHTTPHealthProbeWithHeaders(probeURL, cfg.APIKey, auth, cfg.Headers, nil), probeURL
+	return NewHTTPHealthProbeWithHeaders(probeURL, cfg.APIKey, auth, headers, nil), probeURL
 }
 
 // isAnthropicNativeHost reports whether baseURL points at Anthropic's API

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/opentalon/opentalon/internal/actor"
 )
 
 // capturedRequest is what a test server saw for one request.
@@ -71,6 +73,36 @@ func callProvider(t *testing.T, p Provider) error {
 	t.Helper()
 	_, err := p.Complete(context.Background(), testCompletion)
 	return err
+}
+
+func TestOpenAISessionHeader(t *testing.T) {
+	hs := newHeaderServer(t)
+	p := NewOpenAIProvider("opencode", hs.URL, "key", nil, WithOpenAISessionHeader("x-opencode-session"))
+	ctx := actor.WithSessionID(context.Background(), "conversation-1")
+	if _, err := p.Complete(ctx, testCompletion); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if got := hs.last(t).header.Get("x-opencode-session"); got != "conversation-1" {
+		t.Errorf("x-opencode-session = %q, want conversation-1", got)
+	}
+	if _, err := p.Complete(context.Background(), testCompletion); err != nil {
+		t.Fatalf("request without a session: %v", err)
+	}
+	if got := hs.last(t).header.Get("x-opencode-session"); got != "opentalon" {
+		t.Errorf("x-opencode-session without a session = %q, want opentalon", got)
+	}
+}
+
+func TestAnthropicSessionHeader(t *testing.T) {
+	hs := newHeaderServer(t)
+	p := NewAnthropicProvider("opencode", hs.URL, "key", nil, WithAnthropicSessionHeader("x-opencode-session"))
+	ctx := actor.WithSessionID(context.Background(), "conversation-1")
+	if _, err := p.Complete(ctx, testCompletion); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if got := hs.last(t).header.Get("x-opencode-session"); got != "conversation-1" {
+		t.Errorf("x-opencode-session = %q, want conversation-1", got)
+	}
 }
 
 func TestOpenAIHeaders(t *testing.T) {

@@ -73,6 +73,18 @@ func applyExtraHeaders(req *http.Request, h map[string]string) {
 	}
 }
 
+// applySessionHeader sets the provider's session header to the conversation's
+// session ID, with a stable fallback when the context has none.
+func applySessionHeader(req *http.Request, name, sessionID string) {
+	if name == "" {
+		return
+	}
+	if sessionID == "" {
+		sessionID = "opentalon"
+	}
+	req.Header.Set(name, sessionID)
+}
+
 // addListHeader appends value to the comma-separated header name, keeping the
 // values it already holds (a configured one included), unless it is one of them.
 func addListHeader(h http.Header, name, value string) {

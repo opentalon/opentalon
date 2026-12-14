@@ -561,6 +561,10 @@ type ProviderConfig struct {
 	// value is empty is not sent. See validateProviderHeaders for the names
 	// that are rejected.
 	Headers ProviderHeaders `yaml:"headers,omitempty"`
+	// SessionHeader names a request header that carries the conversation's
+	// session ID. OpenCode Go needs x-opencode-session on every request; a
+	// static headers entry would give every conversation the same ID.
+	SessionHeader string `yaml:"session_header,omitempty"`
 	// PromptCache puts Anthropic cache markers on the chat loop's requests.
 	// anthropic-messages only; see validatePromptCache.
 	PromptCache StrictBool `yaml:"prompt_cache"`
@@ -1120,6 +1124,31 @@ func validateProviderHeaders(cfg *Config) error {
 			}
 			if !validHeaderValue(p.Headers[name]) {
 				return fmt.Errorf("models.providers.%s.headers: the value of %q contains a control character such as a line break", id, name)
+			}
+		}
+		if name := strings.TrimSpace(p.SessionHeader); name != "" {
+			if !validHeaderName(name) {
+				return fmt.Errorf("models.providers.%s.session_header: %q is not a valid HTTP header name", id, name)
+			}
+			canonical := http.CanonicalHeaderKey(name)
+			if prev, dup := seen[canonical]; dup {
+				return fmt.Errorf("models.providers.%s.session_header: %q and headers entry %q name the same header (names are not case-sensitive)", id, name, prev)
+			}
+			for _, owned := range clientOwnedHeaders {
+				if canonical == owned {
+					return fmt.Errorf("models.providers.%s.session_header: %q is set by OpenTalon itself and cannot be configured", id, name)
+				}
+			}
+			for _, hop := range connectionHeaders {
+				if canonical == hop {
+					return fmt.Errorf("models.providers.%s.session_header: %q is a connection-level header and cannot be configured", id, name)
+				}
+			}
+			if canonical == "Accept-Encoding" {
+				return fmt.Errorf("models.providers.%s.session_header: %q is managed by the HTTP client and cannot be configured", id, name)
+			}
+			if p.API == "anthropic-messages" && canonical == "Anthropic-Version" {
+				return fmt.Errorf("models.providers.%s.session_header: %q is set by OpenTalon for the anthropic-messages API and cannot be configured", id, name)
 			}
 		}
 	}

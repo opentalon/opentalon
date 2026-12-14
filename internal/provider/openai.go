@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opentalon/opentalon/internal/actor"
 	"github.com/opentalon/opentalon/internal/state/store/events/emit"
 )
 
@@ -25,18 +26,19 @@ const (
 // OpenAI-compatible API (OpenAI, Azure, Ollama, vLLM, Groq,
 // Together, OVH, etc.).
 type OpenAIProvider struct {
-	id           string
-	baseURL      string
-	apiKey       string
-	models       []ModelInfo
-	currency     string // ISO 4217 code of the models' prices; "" names none
-	client       *http.Client
-	debugSink    DebugEventSink       // optional; nil disables persistent debug capture
-	debugResolve DebugContextResolver // optional; returns (sessionID, traceID, enabled?) for this ctx
-	eventSink    emit.Sink            // structured session event sink; always non-nil (NoOpSink default)
-	retry        RetryPolicy          // transient-failure retry policy (DefaultRetryPolicy unless configured)
-	headers      map[string]string    // extra request headers from config; never logged or captured
-	secrets      []string             // header values to redact from responses and errors
+	id            string
+	baseURL       string
+	apiKey        string
+	models        []ModelInfo
+	currency      string // ISO 4217 code of the models' prices; "" names none
+	client        *http.Client
+	debugSink     DebugEventSink       // optional; nil disables persistent debug capture
+	debugResolve  DebugContextResolver // optional; returns (sessionID, traceID, enabled?) for this ctx
+	eventSink     emit.Sink            // structured session event sink; always non-nil (NoOpSink default)
+	retry         RetryPolicy          // transient-failure retry policy (DefaultRetryPolicy unless configured)
+	headers       map[string]string    // extra request headers from config; never logged or captured
+	sessionHeader string               // header that carries the conversation's session ID
+	secrets       []string             // header values to redact from responses and errors
 }
 
 // OpenAIOption configures an OpenAIProvider.
@@ -86,6 +88,13 @@ func WithOpenAISessionEventSink(s emit.Sink) OpenAIOption {
 // value are dropped. The map is copied.
 func WithOpenAIHeaders(h map[string]string) OpenAIOption {
 	return func(p *OpenAIProvider) { p.headers = copyExtraHeaders(h) }
+}
+
+// WithOpenAISessionHeader sets a header that carries actor.SessionID on every
+// request. Endpoints that route or cache by conversation need it; OpenCode Go
+// uses x-opencode-session.
+func WithOpenAISessionHeader(name string) OpenAIOption {
+	return func(p *OpenAIProvider) { p.sessionHeader = name }
 }
 
 // WithOpenAICurrency names the currency of the provider's model prices.
@@ -313,7 +322,7 @@ func (p *OpenAIProvider) Complete(ctx context.Context, req *CompletionRequest) (
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	p.setHeaders(httpReq)
+	p.setHeaders(ctx, httpReq)
 
 	// Raw HTTP capture: emitted as a slog event for live tailing and (when
 	// /debug capture is wired + this session opted in) persisted to the
@@ -599,12 +608,13 @@ func (p *OpenAIProvider) toOAIRequest(req *CompletionRequest) (oaiRequest, error
 	return oai, nil
 }
 
-func (p *OpenAIProvider) setHeaders(req *http.Request) {
+func (p *OpenAIProvider) setHeaders(ctx context.Context, req *http.Request) {
 	req.Header.Set("Content-Type", "application/json")
 	if p.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	}
 	applyExtraHeaders(req, p.headers)
+	applySessionHeader(req, p.sessionHeader, actor.SessionID(ctx))
 }
 
 // rawJSONOrString returns body as json.RawMessage when the bytes are valid

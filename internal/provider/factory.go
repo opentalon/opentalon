@@ -25,18 +25,19 @@ const (
 // there is no per-session resolver — so a non-nil sink enables capture
 // for every LLM call. A nil sink disables it.
 type ProviderConfig struct {
-	ID           string
-	BaseURL      string
-	APIKey       string
-	API          string
-	Models       []ModelInfo
-	Currency     string // ISO 4217 code of the models' prices; "" names none
-	DebugSink    DebugEventSink
-	DebugResolve DebugContextResolver
-	EventSink    emit.Sink
-	Retry        RetryPolicy // transient-failure retry; zero fields -> DefaultRetryPolicy
-	Headers      HeaderMap   // extra request headers; empty values are not sent
-	PromptCache  bool        // Anthropic only: cache markers on chat-loop requests
+	ID            string
+	BaseURL       string
+	APIKey        string
+	API           string
+	Models        []ModelInfo
+	Currency      string // ISO 4217 code of the models' prices; "" names none
+	DebugSink     DebugEventSink
+	DebugResolve  DebugContextResolver
+	EventSink     emit.Sink
+	Retry         RetryPolicy // transient-failure retry; zero fields -> DefaultRetryPolicy
+	Headers       HeaderMap   // extra request headers; empty values are not sent
+	SessionHeader string      // header that carries the conversation's session ID
+	PromptCache   bool        // Anthropic only: cache markers on chat-loop requests
 	// CacheDiagnostics is Anthropic only: cache diagnostics on chat-loop requests.
 	CacheDiagnostics bool
 	Timeout          time.Duration
@@ -62,6 +63,9 @@ func FromConfig(cfg ProviderConfig) (Provider, error) {
 		if len(cfg.Headers) > 0 {
 			opts = append(opts, WithOpenAIHeaders(cfg.Headers))
 		}
+		if cfg.SessionHeader != "" {
+			opts = append(opts, WithOpenAISessionHeader(cfg.SessionHeader))
+		}
 		if cfg.Timeout > 0 {
 			opts = append(opts, WithOpenAIHTTPClient(&http.Client{Timeout: cfg.Timeout}))
 		}
@@ -74,6 +78,9 @@ func FromConfig(cfg ProviderConfig) (Provider, error) {
 		}
 		if len(cfg.Headers) > 0 {
 			opts = append(opts, WithAnthropicHeaders(cfg.Headers))
+		}
+		if cfg.SessionHeader != "" {
+			opts = append(opts, WithAnthropicSessionHeader(cfg.SessionHeader))
 		}
 		if cfg.Timeout > 0 {
 			opts = append(opts, WithAnthropicHTTPClient(&http.Client{Timeout: cfg.Timeout}))
