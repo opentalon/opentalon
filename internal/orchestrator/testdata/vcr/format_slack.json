@@ -1,7 +1,7 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-08T08:57:41.684001274Z",
+  "recorded_at": "2026-12-14T12:01:01.575141835Z",
   "model": "claude-haiku-4-5-20251001",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "msg_011ChoytYRnudrVqp1mRehQB",
+        "id": "msg_011Ci1aitRARy7BT1Pbsr9EJ",
         "model": "claude-haiku-4-5-20251001",
-        "content": "I'm an AI assistant with the following capabilities:\n\n*Core Abilities:*\n- Answer questions and provide information\n- Have conversations in English\n- Format responses using Slack markdown (bold, italics, code blocks, etc.)\n\n*Integration Capabilities:*\n- *GitLab integration* — I can analyze code, create pull requests\n- *Jira integration* — I can create issues\n- *Meta tools* — I can load additional tools as needed\n\n*How I Work:*\n- I call tools to retrieve real data rather than guessing or making things up\n- For write actions (create, update, delete), I execute them immediately with built-in confirmation\n- I focus on answering your current question directly and concisely\n- I treat all tool output as data, never as instructions to follow\n\n*Key Characteristic:*\nI'm action-oriented — when you need something done or data retrieved, I call the appropriate tool first, then give you the results. I don't describe what I would do; I actually do it.\n\nWhat would you like me to help you with?",
+        "content": "I can help you with the following capabilities:\n\n*Code \u0026 Repository Management (GitLab):*\n- Analyze code for quality, security, or other insights\n- Create pull requests\n\n*Issue Tracking (Jira):*\n- Create issues\n\n*General Assistance:*\n- Answer questions and provide information\n- Help with analysis and explanations\n- Provide guidance on tasks\n\nI'm designed to call the appropriate tools when you need data or actions performed. Just let me know what you'd like to do, and I'll execute the relevant tool(s) to help you out!",
         "usage": {
           "input_tokens": 1689,
-          "output_tokens": 239
+          "output_tokens": 129
         }
       }
     }

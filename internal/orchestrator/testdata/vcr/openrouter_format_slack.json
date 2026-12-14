@@ -1,7 +1,7 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-08T08:57:44.528732137Z",
+  "recorded_at": "2026-12-14T12:01:03.162702621Z",
   "model": "deepseek/deepseek-v4.1-flash-1017",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796720264-eWxPnQeJqUhZ6yHlhLks",
+        "id": "gen-1797249663-42yYgYhiAgjX76L13zQL",
         "model": "deepseek/deepseek-v4.1-flash-1017",
-        "content": "Here's what I can do in this channel:\n\n*Jira*\n- Create issues (summary, description, project, type, and related fields)\n\n*GitLab*\n- Create merge/pull requests\n- Analyze code (review/explain changes, look for problems)\n\n*How I work*\n- I act on your request directly — for any create/update action, I call the tool right away and the system handles confirmation with you automatically.\n- I won't guess at data: if something requires a lookup or an action, I use the tool rather than inventing an answer.\n\nTell me what you'd like to file, ship, or review and I'll take it from there.",
+        "content": "Here's what I can do in this workspace:\n\n*GitLab*\n- `analyze_code` — run code analysis\n- `create_pr` — open a merge/pull request\n\n*Jira*\n- `create_issue` — create a new Jira issue\n\n*General*\n- I act through tools rather than guessing — if a request needs repository or ticket data, I'll call the relevant tool and answer from the real result.\n- Write actions (creating PRs or issues) are submitted immediately and then routed through the built-in confirmation step for your approval.\n\n_Note:_ this is the capability set currently exposed to me here — I can't browse arbitrary URLs or run shell commands. Tell me what you'd like to do and I'll take it from there.",
         "usage": {
           "input_tokens": 1379,
-          "output_tokens": 214
+          "output_tokens": 273
         }
       }
     }

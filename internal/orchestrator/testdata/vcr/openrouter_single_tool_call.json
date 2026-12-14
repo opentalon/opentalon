@@ -1,7 +1,7 @@
 {
   "prompt_hash": "8fa44159a2fd5e9bbedaf0bffdb1e6a33c0c1dfaebca472d137a7ac7356e9fec",
   "scenarios_hash": "d440c6a829e382f949519fd3ab774dbd1647257bfb646e1d0c3f6c655b45b517",
-  "recorded_at": "2026-12-08T08:57:19.753087167Z",
+  "recorded_at": "2026-12-14T12:00:34.164197322Z",
   "model": "deepseek/deepseek-v4.1-flash-1017",
   "interactions": [
     {
@@ -38,12 +38,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796720239-4UFJKcZUN2MjYm11vlIw",
+        "id": "gen-1797249634-DcUjCkATkVloI97VBfjN",
         "model": "deepseek/deepseek-v4.1-flash-1017",
-        "content": "I'll load the code analysis tool first.\n\n",
+        "content": "I'll load the code analysis tool first.",
         "tool_calls": [
           {
-            "id": "chatcmpl-tool-a8fac940dbd8fccb",
+            "id": "call-a0b1f3c2-f829-4ebe-9112-0c0562bbce93",
             "name": "_meta__load_tools",
             "arguments": {
               "names": "gitlab__analyze_code"
@@ -52,7 +52,7 @@
         ],
         "usage": {
           "input_tokens": 1281,
-          "output_tokens": 111
+          "output_tokens": 101
         }
       }
     },
@@ -70,10 +70,10 @@
           },
           {
             "role": "assistant",
-            "content": "I'll load the code analysis tool first.\n\n",
+            "content": "I'll load the code analysis tool first.",
             "tool_calls": [
               {
-                "id": "chatcmpl-tool-a8fac940dbd8fccb",
+                "id": "call-a0b1f3c2-f829-4ebe-9112-0c0562bbce93",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code"
@@ -84,7 +84,7 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "chatcmpl-tool-a8fac940dbd8fccb"
+            "tool_call_id": "call-a0b1f3c2-f829-4ebe-9112-0c0562bbce93"
           }
         ],
         "tools": [
@@ -122,12 +122,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796720241-gehPtJ6SB2aVhEKjw3F3",
+        "id": "gen-1797249635-8FuZH8WL7OcygO8dmB0X",
         "model": "deepseek/deepseek-v4.1-flash-1017",
         "content": "",
         "tool_calls": [
           {
-            "id": "chatcmpl-tool-a5becdfa3d241d48",
+            "id": "call-5b983f90-baf1-4307-9051-5829b99a2785",
             "name": "gitlab__analyze_code",
             "arguments": {
               "repo": "myrepo"
@@ -136,7 +136,7 @@
         ],
         "usage": {
           "input_tokens": 1547,
-          "output_tokens": 94
+          "output_tokens": 44
         }
       }
     },
@@ -154,10 +154,10 @@
           },
           {
             "role": "assistant",
-            "content": "I'll load the code analysis tool first.\n\n",
+            "content": "I'll load the code analysis tool first.",
             "tool_calls": [
               {
-                "id": "chatcmpl-tool-a8fac940dbd8fccb",
+                "id": "call-a0b1f3c2-f829-4ebe-9112-0c0562bbce93",
                 "name": "_meta__load_tools",
                 "arguments": {
                   "names": "gitlab__analyze_code"
@@ -168,14 +168,14 @@
           {
             "role": "tool",
             "content": "{\"loaded\":[\"gitlab__analyze_code\"],\"ready\":true,\"instruction\":\"Loaded tools are callable NOW. Keep executing the user's ORIGINAL request in this same turn until it is fully done — an intermediate lookup (resolving a person/item id) is not done: follow it with the call the request actually asked for. Never end the turn to report loaded tools or to ask in free text whether to proceed; write tools trigger the system's own confirmation when called.\"}",
-            "tool_call_id": "chatcmpl-tool-a8fac940dbd8fccb"
+            "tool_call_id": "call-a0b1f3c2-f829-4ebe-9112-0c0562bbce93"
           },
           {
             "role": "assistant",
             "content": "",
             "tool_calls": [
               {
-                "id": "chatcmpl-tool-a5becdfa3d241d48",
+                "id": "call-5b983f90-baf1-4307-9051-5829b99a2785",
                 "name": "gitlab__analyze_code",
                 "arguments": {
                   "repo": "myrepo"
@@ -186,7 +186,7 @@
           {
             "role": "tool",
             "content": "executed gitlab.analyze_code",
-            "tool_call_id": "chatcmpl-tool-a5becdfa3d241d48"
+            "tool_call_id": "call-5b983f90-baf1-4307-9051-5829b99a2785"
           }
         ],
         "tools": [
@@ -224,12 +224,12 @@
         ]
       },
       "response": {
-        "id": "gen-1796720241-vpOJIlb5PYmmcI2jtQVM",
+        "id": "gen-1797249636-b9DIi0HIj0tScYpyLN1r",
         "model": "deepseek/deepseek-v4.1-flash-1017",
-        "content": "I ran the analysis on `myrepo`, but the service came back with no report contents — just an execution acknowledgment, no findings, metrics, or issues. So I can't tell you anything concrete about the code yet.\n\nIf you can tell me what you're after (e.g., security issues, complexity, test coverage, or a specific directory/ref), I can retry with that focus — or check that the repo name and access are correct if you expected data back.",
+        "content": "The code analysis for **myrepo** has run, but the tool only returned a confirmation that it executed — no findings, metrics, or issues came back with it.\n\nIf you were after something specific (e.g. code smells, complexity, dependency or security review), let me know what to focus on and I can try again or narrow the scope.",
         "usage": {
           "input_tokens": 1610,
-          "output_tokens": 140
+          "output_tokens": 107
         }
       }
     }
