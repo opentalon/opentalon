@@ -44,6 +44,28 @@ models:
     #   headers:
     #     cf-access-token: "${LLM_ACCESS_TOKEN}"
 
+    # OpenCode Go — subscription-billed OpenAI-compatible endpoint. Use
+    # /inference/go, not /inference/openai: the latter bills the workspace
+    # balance. Go requires x-opencode-session on every request; session_header
+    # sends an opaque trace ID for the conversation there. See
+    # docs/configuration.md, "OpenCode Go (subscription)".
+    # opencode:
+    #   base_url: "https://opencode.ai/inference/go/openai/v1"
+    #   api_key: "${OPENCODE_API_KEY}"
+    #   api: openai-completions
+    #   session_header: x-opencode-session
+    #   currency: USD
+    #   models:
+    #     - id: deepseek-v4.1-flash
+    #       name: DeepSeek V4.1 Flash 1017
+    #       features: [tools]
+    #       input: [text]
+    #       context_window: 1000000
+    #       max_tokens: 384000
+    #       cost:
+    #         input: 0.15
+    #         output: 0.60
+
     # Anthropic with prompt caching: the chat loop's repeated system prompt,
     # tools and conversation are read from Anthropic's cache at the cache
     # price. Every model with a cost then needs cache_write and cache_read

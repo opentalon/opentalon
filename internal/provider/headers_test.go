@@ -13,6 +13,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/opentalon/opentalon/internal/actor"
+	"github.com/opentalon/opentalon/internal/logger"
 )
 
 // capturedRequest is what a test server saw for one request.
@@ -71,6 +74,46 @@ func callProvider(t *testing.T, p Provider) error {
 	t.Helper()
 	_, err := p.Complete(context.Background(), testCompletion)
 	return err
+}
+
+func TestOpenAISessionHeader(t *testing.T) {
+	hs := newHeaderServer(t)
+	p := NewOpenAIProvider("opencode", hs.URL, "key", nil, WithOpenAISessionHeader("x-opencode-session"))
+	ctx := actor.WithSessionID(context.Background(), "conversation-1")
+	if _, err := p.Complete(ctx, testCompletion); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if got, want := hs.last(t).header.Get("x-opencode-session"), logger.TraceIDFromSessionKey("conversation-1"); got != want {
+		t.Errorf("x-opencode-session = %q, want the opaque trace ID %q", got, want)
+	}
+	if got := hs.last(t).header.Get("x-opencode-session"); got == "conversation-1" {
+		t.Error("x-opencode-session carries the raw session key")
+	}
+	unsafe := actor.WithSessionID(context.Background(), "phone:+15551234567\nInjected: 1")
+	if _, err := p.Complete(unsafe, testCompletion); err != nil {
+		t.Fatalf("request with an unsafe session key: %v", err)
+	}
+	if got, want := hs.last(t).header.Get("x-opencode-session"), logger.TraceIDFromSessionKey("phone:+15551234567\nInjected: 1"); got != want {
+		t.Errorf("unsafe session: x-opencode-session = %q, want %q", got, want)
+	}
+	if _, err := p.Complete(context.Background(), testCompletion); err != nil {
+		t.Fatalf("request without a session: %v", err)
+	}
+	if got := hs.last(t).header.Get("x-opencode-session"); got != "opentalon" {
+		t.Errorf("x-opencode-session without a session = %q, want opentalon", got)
+	}
+}
+
+func TestAnthropicSessionHeader(t *testing.T) {
+	hs := newHeaderServer(t)
+	p := NewAnthropicProvider("opencode", hs.URL, "key", nil, WithAnthropicSessionHeader("x-opencode-session"))
+	ctx := actor.WithSessionID(context.Background(), "conversation-1")
+	if _, err := p.Complete(ctx, testCompletion); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if got, want := hs.last(t).header.Get("x-opencode-session"), logger.TraceIDFromSessionKey("conversation-1"); got != want {
+		t.Errorf("x-opencode-session = %q, want the opaque trace ID %q", got, want)
+	}
 }
 
 func TestOpenAIHeaders(t *testing.T) {

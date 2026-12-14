@@ -91,6 +91,45 @@ models:
           features: [tools]
 ```
 
+### OpenCode Go (subscription)
+
+OpenCode Go serves paid coding models through an OpenAI-compatible endpoint
+billed by a Go subscription instead of pay-as-you-go balance. Use the
+`/inference/go` base URL: `/inference/openai` is the balance-billed API and
+returns HTTP 402 when the workspace balance is empty.
+
+```yaml
+models:
+  providers:
+    opencode:
+      base_url: "https://opencode.ai/inference/go/openai/v1"
+      api_key: "${OPENCODE_API_KEY}"
+      api: openai-completions
+      session_header: x-opencode-session
+      currency: USD
+      models:
+        - id: deepseek-v4.1-flash
+          name: DeepSeek V4.1 Flash 1017
+          features: [tools]
+          input: [text]
+          context_window: 1000000
+          max_tokens: 384000
+          cost:
+            input: 0.15
+            output: 0.60
+```
+
+- Go rejects a request without `x-opencode-session` (HTTP 400).
+  `session_header` sends an opaque trace ID for the conversation there; a
+  static `headers` entry works too, but every conversation then shares one ID.
+- Personal and service-account keys both work. The key belongs to one
+  workspace, and Go covers that workspace's service accounts.
+- Free-tier models are for OpenCode's own client only; other clients get
+  HTTP 403. Use a paid model or a Go plan.
+- The prices above are list prices per 1M tokens, for the cost metrics. Go
+  bills the subscription and reports usage against its limits. The current
+  model list is at `https://opencode.ai/inference/go/v1/models`.
+
 ### Extra request headers
 
 Some endpoints need more than an API key. A typical case is an
@@ -179,6 +218,30 @@ Known limits:
   example an unquoted value that starts with `*`) can quote the text in the
   error, just as for `api_key`. Put values in quotes, as in the example
   above.
+
+### Session header
+
+An endpoint can require a header whose value is the conversation's session ID
+rather than a fixed token. Name that header under `session_header`:
+
+```yaml
+models:
+  providers:
+    opencode:
+      base_url: "https://opencode.ai/inference/go/openai/v1"
+      api: openai-completions
+      session_header: x-opencode-session
+```
+
+- OpenTalon sends an opaque trace ID derived from the conversation's session
+  key (`sha256`, 16 hex characters — the same ID the logs carry) in that
+  header on every completion request. The raw session key, which can hold a
+  channel, conversation or phone number, never leaves the process. A call
+  without a session, and the health probe, send `opentalon`, so the header is
+  never missing.
+- `session_header` takes the same name rules as `headers`, and it cannot name
+  a header that also appears under `headers`. That is refused at start.
+- Use `headers` when the value is the same for every request.
 
 ### Time limit
 

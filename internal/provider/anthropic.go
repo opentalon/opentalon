@@ -63,16 +63,17 @@ const (
 // AI-Analytics token/cost totals stay populated for Anthropic-routed
 // sessions. Mirrors the OpenAI provider's emit boundary.
 type AnthropicProvider struct {
-	id        string
-	baseURL   string
-	apiKey    string
-	models    []ModelInfo
-	currency  string // ISO 4217 code of the models' prices; "" names none
-	client    *http.Client
-	eventSink emit.Sink         // structured session-event sink; nil disables emission
-	retry     RetryPolicy       // transient-failure retry policy (DefaultRetryPolicy unless configured)
-	headers   map[string]string // extra request headers from config; never logged or captured
-	secrets   []string          // header values to redact from responses and errors
+	id            string
+	baseURL       string
+	apiKey        string
+	models        []ModelInfo
+	currency      string // ISO 4217 code of the models' prices; "" names none
+	client        *http.Client
+	eventSink     emit.Sink         // structured session-event sink; nil disables emission
+	retry         RetryPolicy       // transient-failure retry policy (DefaultRetryPolicy unless configured)
+	headers       map[string]string // extra request headers from config; never logged or captured
+	sessionHeader string
+	secrets       []string // header values to redact from responses and errors
 
 	promptCache bool // cache markers on requests that carry segments; see cachedSystemBlocks
 	// lastIDs is set when cache diagnostics is on: the previous response id
@@ -105,6 +106,10 @@ func WithAnthropicSessionEventSink(s emit.Sink) AnthropicOption {
 // dropped. The map is copied.
 func WithAnthropicHeaders(h map[string]string) AnthropicOption {
 	return func(p *AnthropicProvider) { p.headers = copyExtraHeaders(h) }
+}
+
+func WithAnthropicSessionHeader(name string) AnthropicOption {
+	return func(p *AnthropicProvider) { p.sessionHeader = name }
 }
 
 // WithAnthropicRetryPolicy sets the transient-failure retry policy. Zero-valued
@@ -383,7 +388,7 @@ func (p *AnthropicProvider) Complete(ctx context.Context, req *CompletionRequest
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	p.setHeaders(httpReq)
+	p.setHeaders(ctx, httpReq)
 	if diagnose {
 		addListHeader(httpReq.Header, "anthropic-beta", anthropicCacheDiagnosisBeta)
 	}
@@ -1067,11 +1072,12 @@ func joinStrings(parts []string) string {
 	return result
 }
 
-func (p *AnthropicProvider) setHeaders(req *http.Request) {
+func (p *AnthropicProvider) setHeaders(ctx context.Context, req *http.Request) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-api-key", p.apiKey)
 	req.Header.Set("anthropic-version", anthropicAPIVersion)
 	applyExtraHeaders(req, p.headers)
+	applySessionHeader(req, p.sessionHeader, actor.SessionID(ctx))
 }
 
 // lastResponseIDs holds the last response id of each session, for at most

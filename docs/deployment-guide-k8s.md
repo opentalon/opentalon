@@ -39,6 +39,7 @@ This guide covers deploying OpenTalon to any Kubernetes cluster (k3s, EKS, GKE, 
 | OpenAI | `OPENAI_API_KEY` | platform.openai.com |
 | DeepSeek | `DEEPSEEK_API_KEY` | platform.deepseek.com |
 | OpenRouter | `OPENROUTER_API_KEY` (uses `OPENAI_API_KEY` env var) | openrouter.ai |
+| OpenCode Go | `OPENCODE_API_KEY` | opencode.ai/console |
 | Ollama (self-hosted) | none | ollama.com |
 
 Optional channel tokens:
@@ -652,6 +653,35 @@ models:
             input: 0.15
             output: 0.15
 ```
+
+#### OpenCode Go (subscription)
+
+OpenCode Go is an OpenAI-compatible endpoint billed by a Go subscription. Use
+the `/inference/go` base URL; `/inference/openai` bills the workspace balance.
+Go requires `x-opencode-session` on every request, so set `session_header`.
+
+```yaml
+    opencode:
+      base_url: "https://opencode.ai/inference/go/openai/v1"
+      api_key: "${OPENCODE_API_KEY}"
+      api: openai-completions
+      session_header: x-opencode-session
+      currency: USD
+      models:
+        - id: deepseek-v4.1-flash
+          name: DeepSeek V4.1 Flash 1017
+          features: [tools]
+          input: [text]
+          context_window: 1000000
+          max_tokens: 384000
+          cost:
+            input: 0.15
+            output: 0.60
+```
+
+Service-account keys are supported, so a CI or cluster identity can hold the
+key. Free-tier models are only for OpenCode's own client; other clients get
+HTTP 403.
 
 #### Ollama (Self-Hosted)
 

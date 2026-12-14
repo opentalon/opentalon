@@ -129,12 +129,23 @@ models:
             input: 0
             output: 0
 
+    opencode:
+      base_url: "https://opencode.ai/inference/go/openai/v1"
+      api_key: "${OPENCODE_API_KEY}"
+      api: openai-completions
+      session_header: x-opencode-session
+      models:
+        - id: deepseek-v4.1-flash
+          features: [tools]
+          cost: { input: 0.15, output: 0.60 }
+
   catalog:
     anthropic/claude-haiku-4: {}
     anthropic/claude-sonnet-4: {}
     anthropic/claude-opus-4-6: {}
     openai/gpt-5.2: {}
     ovh/gpt-oss-120b: {}
+    opencode/deepseek-v4.1-flash: {}
 
 routing:
   primary: anthropic/claude-haiku-4
@@ -149,6 +160,7 @@ routing:
 - **YAML as primary format** — cleaner than JSON, supports comments, easier to read and edit
 - **Environment variable substitution** — secrets use `${VAR}` syntax, never hardcoded
 - **Custom providers** just need `base_url` + `api` format + `models[]`, each entry with `features: [tools]` and optional cost info; every routing reference resolves to such an entry
+- **Session headers** — `session_header` carries an opaque trace ID derived from the conversation's session key on every request; OpenCode Go requires `x-opencode-session` and rejects requests without it, and the health probe sends a stable fallback
 
 ## Plugin Integration
 

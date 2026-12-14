@@ -577,7 +577,8 @@ type ProviderConfig struct {
 	// Authorization (or x-api-key) replaces the default one. A header whose
 	// value is empty is not sent. See validateProviderHeaders for the names
 	// that are rejected.
-	Headers ProviderHeaders `yaml:"headers,omitempty"`
+	Headers       ProviderHeaders `yaml:"headers,omitempty"`
+	SessionHeader string          `yaml:"session_header,omitempty"`
 	// PromptCache puts Anthropic cache markers on the chat loop's requests.
 	// anthropic-messages only; see validatePromptCache.
 	PromptCache StrictBool `yaml:"prompt_cache"`
@@ -1068,6 +1069,7 @@ func expandEnvInProviders(cfg *Config) {
 	for name, p := range cfg.Models.Providers {
 		p.BaseURL = expandEnv(p.BaseURL)
 		p.APIKey = expandEnv(p.APIKey)
+		p.SessionHeader = strings.TrimSpace(p.SessionHeader)
 		for k, v := range p.Headers {
 			p.Headers[k] = expandEnv(v)
 		}
@@ -1137,6 +1139,31 @@ func validateProviderHeaders(cfg *Config) error {
 			}
 			if !validHeaderValue(p.Headers[name]) {
 				return fmt.Errorf("models.providers.%s.headers: the value of %q contains a control character such as a line break", id, name)
+			}
+		}
+		if name := strings.TrimSpace(p.SessionHeader); name != "" {
+			if !validHeaderName(name) {
+				return fmt.Errorf("models.providers.%s.session_header: %q is not a valid HTTP header name", id, name)
+			}
+			canonical := http.CanonicalHeaderKey(name)
+			if prev, dup := seen[canonical]; dup {
+				return fmt.Errorf("models.providers.%s.session_header: %q and headers entry %q name the same header (names are not case-sensitive)", id, name, prev)
+			}
+			for _, owned := range clientOwnedHeaders {
+				if canonical == owned {
+					return fmt.Errorf("models.providers.%s.session_header: %q is set by OpenTalon itself and cannot be configured", id, name)
+				}
+			}
+			for _, hop := range connectionHeaders {
+				if canonical == hop {
+					return fmt.Errorf("models.providers.%s.session_header: %q is a connection-level header and cannot be configured", id, name)
+				}
+			}
+			if canonical == "Accept-Encoding" {
+				return fmt.Errorf("models.providers.%s.session_header: %q is managed by the HTTP client and cannot be configured", id, name)
+			}
+			if p.API == "anthropic-messages" && canonical == "Anthropic-Version" {
+				return fmt.Errorf("models.providers.%s.session_header: %q is set by OpenTalon for the anthropic-messages API and cannot be configured", id, name)
 			}
 		}
 	}
