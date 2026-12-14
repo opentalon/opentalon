@@ -577,12 +577,8 @@ type ProviderConfig struct {
 	// Authorization (or x-api-key) replaces the default one. A header whose
 	// value is empty is not sent. See validateProviderHeaders for the names
 	// that are rejected.
-	Headers ProviderHeaders `yaml:"headers,omitempty"`
-	// SessionHeader names a request header that carries an opaque trace ID
-	// derived from the conversation's session key. OpenCode Go needs
-	// x-opencode-session on every request; a static headers entry would give
-	// every conversation the same ID.
-	SessionHeader string `yaml:"session_header,omitempty"`
+	Headers       ProviderHeaders `yaml:"headers,omitempty"`
+	SessionHeader string          `yaml:"session_header,omitempty"`
 	// PromptCache puts Anthropic cache markers on the chat loop's requests.
 	// anthropic-messages only; see validatePromptCache.
 	PromptCache StrictBool `yaml:"prompt_cache"`

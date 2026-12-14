@@ -36,8 +36,8 @@ type ProviderConfig struct {
 	EventSink     emit.Sink
 	Retry         RetryPolicy // transient-failure retry; zero fields -> DefaultRetryPolicy
 	Headers       HeaderMap   // extra request headers; empty values are not sent
-	SessionHeader string      // header that carries the conversation's session ID
-	PromptCache   bool        // Anthropic only: cache markers on chat-loop requests
+	SessionHeader string
+	PromptCache   bool // Anthropic only: cache markers on chat-loop requests
 	// CacheDiagnostics is Anthropic only: cache diagnostics on chat-loop requests.
 	CacheDiagnostics bool
 	Timeout          time.Duration

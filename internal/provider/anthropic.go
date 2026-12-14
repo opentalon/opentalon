@@ -72,8 +72,8 @@ type AnthropicProvider struct {
 	eventSink     emit.Sink         // structured session-event sink; nil disables emission
 	retry         RetryPolicy       // transient-failure retry policy (DefaultRetryPolicy unless configured)
 	headers       map[string]string // extra request headers from config; never logged or captured
-	sessionHeader string            // header that carries the conversation's session ID
-	secrets       []string          // header values to redact from responses and errors
+	sessionHeader string
+	secrets       []string // header values to redact from responses and errors
 
 	promptCache bool // cache markers on requests that carry segments; see cachedSystemBlocks
 	// lastIDs is set when cache diagnostics is on: the previous response id
@@ -108,8 +108,6 @@ func WithAnthropicHeaders(h map[string]string) AnthropicOption {
 	return func(p *AnthropicProvider) { p.headers = copyExtraHeaders(h) }
 }
 
-// WithAnthropicSessionHeader sets a header that carries actor.SessionID on
-// every request. Endpoints that route or cache by conversation need it.
 func WithAnthropicSessionHeader(name string) AnthropicOption {
 	return func(p *AnthropicProvider) { p.sessionHeader = name }
 }

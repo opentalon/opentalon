@@ -75,9 +75,6 @@ func applyExtraHeaders(req *http.Request, h map[string]string) {
 	}
 }
 
-// applySessionHeader sets the provider's session header to an opaque trace ID
-// derived from the conversation's session key, with a stable fallback when the
-// context has none.
 func applySessionHeader(req *http.Request, name, sessionID string) {
 	if name == "" {
 		return

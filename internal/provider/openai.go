@@ -37,8 +37,8 @@ type OpenAIProvider struct {
 	eventSink     emit.Sink            // structured session event sink; always non-nil (NoOpSink default)
 	retry         RetryPolicy          // transient-failure retry policy (DefaultRetryPolicy unless configured)
 	headers       map[string]string    // extra request headers from config; never logged or captured
-	sessionHeader string               // header that carries the conversation's session ID
-	secrets       []string             // header values to redact from responses and errors
+	sessionHeader string
+	secrets       []string // header values to redact from responses and errors
 }
 
 // OpenAIOption configures an OpenAIProvider.
@@ -90,9 +90,6 @@ func WithOpenAIHeaders(h map[string]string) OpenAIOption {
 	return func(p *OpenAIProvider) { p.headers = copyExtraHeaders(h) }
 }
 
-// WithOpenAISessionHeader sets a header that carries actor.SessionID on every
-// request. Endpoints that route or cache by conversation need it; OpenCode Go
-// uses x-opencode-session.
 func WithOpenAISessionHeader(name string) OpenAIOption {
 	return func(p *OpenAIProvider) { p.sessionHeader = name }
 }
