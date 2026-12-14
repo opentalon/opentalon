@@ -377,6 +377,7 @@ type OrchestratorConfig struct {
 	Notify                NotifyOrchestratorConfig     `yaml:"notify,omitempty"`          // background-trigger message push entrypoint (_notify)
 	ShowToolCalls         string                       `yaml:"show_tool_calls,omitempty"` // "raw" = debug blocks, "friendly" = short labels, "" = hidden
 	Confirmation          ConfirmationConfig           `yaml:"confirmation,omitempty"`
+	Policy                PolicyConfig                 `yaml:"policy,omitempty"` // tln policy check on tool calls; default off
 	ToolErrorHandling     ToolErrorHandlingConfig      `yaml:"tool_error_handling,omitempty"`
 	Repair                RepairOrchestratorConfig     `yaml:"repair,omitempty"` // post-failure tool-call repair phase; default off
 }
@@ -391,6 +392,22 @@ type ConfirmationConfig struct {
 	Plugin            string `yaml:"plugin"`             // e.g. "planner"
 	Action            string `yaml:"action"`             // e.g. "check_confirmation"
 	ClassifierEnabled bool   `yaml:"classifier_enabled"` // default false
+}
+
+// PolicyConfig configures the policy check: before a tool call runs (pre)
+// and after it returned (post), the core builds facts about the call, its
+// caller and their spend (internal/policyfacts) and asks Plugin's Action for a
+// verdict — allow, block, or requires (the user's approval). Without Plugin
+// and Action nothing is checked. The rules themselves live with the plugin
+// (tln-plugin: the *.tln files in its rules_dir).
+type PolicyConfig struct {
+	Plugin       string   `yaml:"plugin"`                   // e.g. "tln-plugin"
+	Action       string   `yaml:"action"`                   // e.g. "check_call"
+	On           []string `yaml:"on,omitempty"`             // stages to check: "pre", "post"; default ["pre"]
+	FailOpen     bool     `yaml:"fail_open,omitempty"`      // default false: a check that cannot be answered blocks the call
+	Timeout      string   `yaml:"timeout,omitempty"`        // Go duration for each check; default "2s"
+	SkipReadOnly bool     `yaml:"skip_read_only,omitempty"` // don't check read-only actions
+	SpendWindows []string `yaml:"spend_windows,omitempty"`  // Go durations (e.g. "24h") for spend.tokens_<w> / spend.price_<w> facts
 }
 
 // RepairOrchestratorConfig configures the post-failure tool-call repair

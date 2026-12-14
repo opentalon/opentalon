@@ -75,6 +75,9 @@ type ToolCall struct {
 	Args               map[string]string `yaml:"args,omitempty"`
 	FromLLM            bool              `yaml:"-"` // yaml:"-": must not be deserializable — prevents LLM from spoofing user-origin calls via YAML injection
 	ConfirmationBypass bool              `yaml:"-"` // skip confirmation check (set after user approved a pending tool call)
+	// policy is the confirmation gate's policy verdict for this call, carried
+	// into executeCall so the call is checked once; nil = not asked yet.
+	policy *policyVerdict
 }
 
 type ToolResult struct {
