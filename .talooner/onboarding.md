@@ -18,7 +18,7 @@ Changes here wait for a review before merge.
 
 ## AI review
 
-on — provider: openrouter, model: deepseek/deepseek-v4.1-flash-1017
+on — provider: OpenCode Go, model: deepseek-v4.1-flash
 
 ## Decision model
 
