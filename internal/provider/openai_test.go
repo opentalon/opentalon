@@ -469,3 +469,33 @@ func TestOpenAIMaxTokens(t *testing.T) {
 		})
 	}
 }
+
+// TestOpenAIToolCallWithoutArgumentsIsAnObject: a replayed tool call without
+// arguments (e.g. an approved write that takes none) must go out as "{}".
+// A nil map used to marshal to "null", which Anthropic's OpenAI-compatible
+// endpoint rejects, breaking every later turn of the session.
+func TestOpenAIToolCallWithoutArgumentsIsAnObject(t *testing.T) {
+	p := NewOpenAIProvider("openai", "http://localhost", "key", []ModelInfo{{ID: "m"}})
+	oai, err := p.toOAIRequest(&CompletionRequest{
+		Model: "m",
+		Messages: []Message{
+			{Role: RoleUser, Content: "restart my training"},
+			{Role: RoleAssistant, ToolCalls: []ToolCall{
+				{ID: "call_1", Name: "ryvel__reset-today-workout"},
+				{ID: "call_2", Name: "ryvel__get-today", Arguments: map[string]string{}},
+			}},
+			{Role: RoleTool, ToolCallID: "call_1", Content: "done"},
+			{Role: RoleTool, ToolCallID: "call_2", Content: "plan"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range oai.Messages {
+		for _, tc := range m.ToolCalls {
+			if tc.Function.Arguments != "{}" {
+				t.Errorf("%s arguments = %q, want {}", tc.ID, tc.Function.Arguments)
+			}
+		}
+	}
+}
