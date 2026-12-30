@@ -566,11 +566,6 @@ func (p *OpenAIProvider) toOAIRequest(req *CompletionRequest) (oaiRequest, error
 		}
 		// Native tool calling: pass tool_calls for assistant messages.
 		for _, tc := range m.ToolCalls {
-			// A call without arguments goes out as "{}", never "null": a nil map
-			// marshals to null, and Anthropic's OpenAI-compatible endpoint rejects
-			// the replayed call ("tool_use.input: Input should be an object"),
-			// which breaks every later turn of the session. Same guard as the
-			// native Anthropic provider.
 			callArgs := tc.Arguments
 			if callArgs == nil {
 				callArgs = map[string]string{}
