@@ -469,3 +469,34 @@ func TestOpenAIMaxTokens(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenAIToolCallWithoutArgumentsIsAnObject(t *testing.T) {
+	p := NewOpenAIProvider("openai", "http://localhost", "key", []ModelInfo{{ID: "m"}})
+	oai, err := p.toOAIRequest(&CompletionRequest{
+		Model: "m",
+		Messages: []Message{
+			{Role: RoleUser, Content: "restart my training"},
+			{Role: RoleAssistant, ToolCalls: []ToolCall{
+				{ID: "call_1", Name: "ryvel__reset-today-workout"},
+				{ID: "call_2", Name: "ryvel__get-today", Arguments: map[string]string{}},
+			}},
+			{Role: RoleTool, ToolCallID: "call_1", Content: "done"},
+			{Role: RoleTool, ToolCallID: "call_2", Content: "plan"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []oaiToolCall
+	for _, m := range oai.Messages {
+		calls = append(calls, m.ToolCalls...)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("tool calls = %d, want 2", len(calls))
+	}
+	for _, tc := range calls {
+		if tc.Function.Arguments != "{}" {
+			t.Errorf("%s arguments = %q, want {}", tc.ID, tc.Function.Arguments)
+		}
+	}
+}

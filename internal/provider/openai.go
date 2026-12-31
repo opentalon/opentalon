@@ -566,7 +566,11 @@ func (p *OpenAIProvider) toOAIRequest(req *CompletionRequest) (oaiRequest, error
 		}
 		// Native tool calling: pass tool_calls for assistant messages.
 		for _, tc := range m.ToolCalls {
-			args, _ := json.Marshal(tc.Arguments)
+			callArgs := tc.Arguments
+			if callArgs == nil {
+				callArgs = map[string]string{}
+			}
+			args, _ := json.Marshal(callArgs)
 			oMsg.ToolCalls = append(oMsg.ToolCalls, oaiToolCall{
 				ID:   tc.ID,
 				Type: "function",
